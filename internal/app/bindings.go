@@ -153,19 +153,7 @@ func (m *ClientManager) bindingAPI(w http.ResponseWriter, r *http.Request) {
 	s := m.bindings
 	identity := m.snapshot()
 	if r.Method == "GET" {
-		statuses := map[string]PeerStatus{}
-		m.peering.mu.Lock()
-		for id, rule := range m.peering.rules {
-			if rule.Binding != nil && rule.Consumer == identity.NodeID {
-				if status, ok := m.peering.statuses[id]; ok && status.Revision == rule.Revision {
-					statuses[rule.Binding.ID] = status
-				}
-			}
-		}
-		m.peering.mu.Unlock()
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		httpx.Reply(w, 200, map[string]any{"bindings": s.disk.Bindings, "resources": s.view, "valid_until": s.until, "statuses": statuses})
+		httpx.Reply(w, 200, m.bindingRead(identity.NodeID, time.Now()))
 		return
 	}
 	var in bindingRequest

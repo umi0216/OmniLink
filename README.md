@@ -30,7 +30,7 @@
 
 **统一连接平台：**研发基线见 [总体设计与分阶段验收](docs/architecture/connectivity-platform.md)。主程序新增 WireGuard + ICE/TURN 业务路径和 HTTPS 回退，启用方法与验收边界见 [连接内核接入](docs/guides/connectivity-kernel.md)。此前独立探针结果仍保留在 [历史技术验证](docs/validation/ice-turn-validation.md)，与主程序业务验收分开记录。
 
-**统一节点与应用出口：**新增 `-role node` 配置入口，可组合本机节点与协调能力，支持发布统一网络出口，由使用方选择 HTTP / SOCKS5 等接入。见 [组网与应用出口教程](docs/guides/application-exit.md)。Linux IPv4 TCP/UDP 整机出口、任意节点反代与三投票节点控制面已接入，见 [当前配置与边界](docs/guides/omnilink-network.md)；后续扩展按 [统一节点方案](docs/architecture/unified-nodes.md) 进行；以下旧角色仍兼容。
+**统一节点与应用出口：**新增 `-role node` 配置入口，可组合本机节点与协调能力，支持发布统一网络出口，由使用方选择 HTTP / SOCKS5 等接入。见 [组网与应用出口教程](docs/guides/application-exit.md)。Linux IPv4 TCP/UDP 出口、任意节点反代与可选 Raft 控制面已接入，见 [当前配置与边界](docs/guides/omnilink-network.md)；后续扩展按 [统一节点方案](docs/architecture/unified-nodes.md) 进行；以下旧角色仍兼容。
 
 **当前版本部署：**默认更新当前独立公网实验环境，原公网环境保留原样。入口、私有配置和更新命令见 [当前实验版本部署](docs/guides/current-experiment-deployment.md)。
 
@@ -193,7 +193,7 @@ ssh 公网用户@公网服务器 '/opt/stun-turn/bin/stun-turn -version'
 
 历史 Gateway / Agent 模式管理一台公网 Gateway 和一个或多个内网 Agent，多 Gateway 注册本身不复制状态。统一节点模式已接入单机/可选 Raft、角色与投票集合解耦、Active-Active 协调及安全成员管理；公网业务入口 IP / DNS 漂移、证书私钥复制和已有业务会话无损接管仍不包含在内。
 
-新入网节点的反代业务可选 HTTPS、WireGuard + ICE 直连、WireGuard + TURN UDP/TCP/TLS；旧静态 WireGuard Agent 保持原模式。业务流量仍经过公网入口。已支持固定 TCP 互访、Linux TUN 上的 IPv4 TCP/UDP 出口和三投票节点控制状态复制。完整双栈 Mesh、通用 UDP 服务发布、TAP、QUIC/SSH/Shadowsocks 适配及已有业务会话无损迁移尚未实现，按总体设计逐阶段交付。
+新入网节点的反代业务可选 HTTPS、WireGuard + ICE 直连、WireGuard + TURN UDP/TCP/TLS；旧静态 WireGuard Agent 保持原模式。业务流量仍经过公网入口。已支持固定 TCP 互访、Linux TUN 命令行接入的 IPv4 TCP/UDP 出口，以及角色与投票数量解耦的控制状态复制。完整双栈 Mesh、通用 UDP 服务发布、TAP、QUIC/SSH/Shadowsocks 适配及已有业务会话无损迁移尚未实现，按总体设计逐阶段交付。
 
 参考：[WireGuard](https://www.wireguard.com/quickstart/)、[Go ReverseProxy](https://pkg.go.dev/net/http/httputil)、[Certbot Webroot](https://eff-certbot.readthedocs.io/en/stable/using.html#webroot)。
 

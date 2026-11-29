@@ -19,6 +19,8 @@ const ref=(id)=>({network:'fixture-network',id,revision:'version1'});
 const remoteService={schema:1,ref:ref('remote-exit'),owner:'edge',kind:'egress',name:'公网出口',enabled:true,egress:{networks:['tcp'],families:['ipv4'],hosts:['*'],ports:{values:[80,443]},public_only:true}};
 const remoteGrant={ref:ref('grant'),service:remoteService.ref,provider:'edge',consumer:'self',enabled:true,limits:{sessions:32,by_payload:{stream:32}}};
 let resourceState={schema:1,network:'fixture-network',services:[{definition:remoteService,local:{id:'exit'}}],grants:[remoteGrant],migrations:[]},localBindings=[],resourceActive=true;
+let diagnosticOverride=null;
+const diagnostics=()=>Object.fromEntries(localBindings.map(b=>[b.ref.id,b.enabled?(diagnosticOverride||{code:'awaiting_assignment',phase:'assignment'}):{code:'stopped',phase:'local'}]));
 const choices=['http','socks5'].map(protocol=>({id:protocol,label:protocol==='http'?'HTTP 代理':'SOCKS5 代理',supported:true,access:{mode:'proxy',protocol,listen:'127.0.0.1:18080',networks:['tcp'],families:['ipv4']}}));
 choices.push({id:'packet-tcp',label:'IP 包 · TCP',supported:true,access:{mode:'packet-listener',protocol:'ipv4',listen:'127.0.0.1:18090',networks:['tcp'],families:['ipv4'],adapters:['ipv4-tcp-to-target-stream-v1']}},{id:'packet-udp',label:'IP 包 · TCP/UDP',supported:false,reason:'TCP only',access:{}});
 const context=await browser.newContext({viewport:{width:1440,height:1050}});
@@ -42,7 +44,7 @@ await context.route('**/api/**',async route=>{const req=route.request(),url=new 
  else if(key==='/local/binding-plan')data={preview_only:true,execution:{support:body.binding.access.adapters?'adapted':'native'},network_applied:false};
  else if(key==='/local/bindings'&&method==='POST'){data={...body.binding,ref:ref('binding-'+localBindings.length),consumer:'self'};localBindings.push(data);}
  else if(key.startsWith('/local/bindings/')&&method==='PUT'){const i=localBindings.findIndex(b=>b.ref.id===key.split('/').at(-1));localBindings[i]={...body.binding,ref:{...body.binding.ref,revision:'next'}};data=localBindings[i];}
- else if(key==='/local/bindings')data={bindings:localBindings,resources:resourceState,statuses:{}};
+ else if(key==='/local/bindings')data={bindings:localBindings,resources:resourceState,statuses:{},diagnostics:diagnostics()};
 
  else if(key==='/peers'&&method==='POST'){rules.push({...body,id:'new-grant',revision:'1'});data={ok:true};}
  else if(key==='/peers')data={rules,catalog:{self:{services:declarations,statuses:[]},edge:{services:[{id:'exit',name:'公网出口',kind:'exit',hosts:['*'],ports:[80,443],enabled:true}],statuses:[]}}};
@@ -72,6 +74,12 @@ try{
  await page.getByRole('button',{name:'预览',exact:true}).click();await page.locator('#srv-use-form [type=submit]:enabled').waitFor();await page.locator('#srv-use-form [name=listen]').fill('127.0.0.1:18081');assert(await page.locator('#srv-use-form [type=submit]').isDisabled());await page.getByRole('button',{name:'预览',exact:true}).click();await page.locator('#srv-use-form [type=submit]:enabled').click();await page.locator('#srv-use').waitFor({state:'hidden'});assert.equal(writes.at(-1).key,'/local/bindings');assert.equal(writes.at(-1).body.binding.grant.id,'grant');assert(!writes.some(w=>w.key==='/peers'&&w.method==='POST'));
  await page.getByRole('button',{name:'停止',exact:true}).click();await page.getByText('已停止',{exact:true}).waitFor();assert.equal(writes.at(-1).method,'PUT');assert.equal(resourceState.grants.length,2);
  await page.getByRole('tab',{name:'使用服务',exact:true}).click();await page.getByRole('button',{name:'新增接入',exact:true}).click();await page.locator('#srv-use-form [name=choice]').selectOption('packet-tcp');await page.getByRole('button',{name:'预览',exact:true}).click();await page.locator('#srv-use .form-error').filter({hasText:'请确认 IP 包适配'}).waitFor();await page.locator('#srv-use-form [name=adapt]').check();await page.getByRole('button',{name:'预览',exact:true}).click();await page.locator('#srv-use-form [type=submit]:enabled').click();await page.locator('#srv-use').waitFor({state:'hidden'});assert.equal(writes.at(-1).body.binding.access.mode,'packet-listener');assert.equal(localBindings.length,2);assert.equal(resourceState.grants.length,2);
+ // A ready-looking old observation must not override authoritative diagnostics.
+ diagnosticOverride={code:'authorization_expired',phase:'authorization'};await page.evaluate(()=>NodeServices.refresh());await page.getByText('授权缓存到期',{exact:true}).waitFor();
+ const detail=page.locator('[data-binding-diagnostic]').last();await detail.locator('summary').click();await page.evaluate(()=>NodeServices.refresh());assert(await detail.evaluate(el=>el.open));
+ diagnosticOverride={code:'retrying',phase:'connection',detail:'<img src=x onerror=alert(1)>'};await page.evaluate(()=>NodeServices.refresh());await page.getByText('正在重试',{exact:true}).waitFor();assert.equal(await detail.locator('img').count(),0);assert.match(await detail.innerText(),/<img src=x/);
+ diagnosticOverride={code:'status_stale',phase:'connection'};await page.evaluate(()=>NodeServices.refresh());await page.getByText('状态待更新',{exact:true}).waitFor();
+ diagnosticOverride=null;await page.evaluate(()=>NodeServices.refresh());await page.getByText('等待分配',{exact:true}).waitFor();
  await page.screenshot({path:path.join(screenshots,'services.png'),fullPage:true,animations:'disabled'});
  await page.getByRole('tab',{name:'本机反代'}).click();await page.getByRole('button',{name:'新建入口'}).click();assert.equal(await page.locator('[aria-label="入口证书"]').isDisabled(),true);await page.locator('#ingress-form [name=name]').fill('本机入口');await page.locator('#ingress-form [type=submit]').click();await page.locator('#ingress-editor').waitFor({state:'hidden'});assert.equal(writes.at(-1).key,'/local/ingresses');
  await page.locator('#nav a[href="#audit"]').click();await page.getByRole('searchbox',{name:'搜索日志'}).fill('开发');assert.equal(await page.locator('.audit-list li:visible').count(),1);
@@ -86,7 +94,7 @@ try{
  await nodePage.route('**/api/**',async route=>{const req=route.request(),key=new URL(req.url()).pathname.replace('/api','');let data;
   if(key==='/state')data={joined:true,connected:true,node_id:'self',name:'节点面板',gateway_url:'https://console.example.com',connection:'WireGuard'};
   else if(key==='/services')data={services:declarations,statuses:[]};
-  else if(key==='/bindings')data={bindings:localBindings,resources:resourceState,statuses:{}};
+  else if(key==='/bindings')data={bindings:localBindings,resources:resourceState,statuses:{},diagnostics:diagnostics()};
   else if(key==='/bindings/options')data={valid:true,offers:[{service:remoteService,grant:remoteGrant,choices}]};
   else if(key==='/bindings/plan')data={preview_only:true,execution:{support:'native'}};
   else if(key==='/ingresses')data={rules:[]};else {await route.fallback();return;}

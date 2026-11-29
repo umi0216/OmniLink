@@ -98,4 +98,6 @@ python3 scripts/deployment/deploy_connectivity.py \
 - 固定 TCP 服务、统一资源授权与控制面 v2 已接入。通用 UDP 端口发布、TAP/MAC 学习、IPv6 虚拟地址未实现；TUN 命令行与系统管理边界见[当前能力](capabilities.md)。
 - 实际阻断 UDP、长时间浸泡、低带宽压测、多个中继同时故障等需单独记录，不由强制 TURN 模式推断已验证。
 
-停用加速功能可把节点改为「仅 HTTPS」，或将公网 `connectivity.enabled` 改为 `false` 后重启公网服务。完整二进制回退前恢复部署脚本保存的初始公网配置（旧版本不识别新增字段），随后恢复 `stun-turn.before-connectivity`；节点身份与规则不需要删除。
+停用加速功能可把节点改为「仅 HTTPS」，或将公网 `connectivity.enabled` 改为 `false` 后重启相应服务。节点身份与服务声明保留。策略变更可能重建通道，已有业务连接可能中断。
+
+升级回退必须核对状态格式。已启用 schema v2 和独立资源状态的环境，不可直接换回旧二进制、覆盖旧配置或恢复旧 Raft 快照；优先使用兼容当前格式的前向修复。版本门槛和恢复边界见[独立资源验收](../validation/egress-resources.md)。

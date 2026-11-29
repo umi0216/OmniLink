@@ -29,6 +29,8 @@
 
 ## 技术验证
 
+- [稳定性与连接诊断](validation/stability.md)：状态含义、重启/持续流量及待验故障场景。
+
 - [服务界面切换验收](validation/egress-interface.md)：共用界面、授权选项、只读预览与部署验收边界。
 
 - [独立资源与迁移验收](validation/egress-resources.md)：E4 的发布、Grant/Binding 持久化、迁移恢复、版本门槛及多数派故障。
