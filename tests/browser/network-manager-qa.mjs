@@ -4,8 +4,8 @@ import {readFile,mkdir} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 const root=new URL('../../',import.meta.url),files=new Map();
-for(const path of ['shared/network.js','shared/style.css','console/workspace.css'])files.set('/'+path,await readFile(new URL('internal/webui/static/'+path,root)));
-const server=createServer((req,res)=>{if(files.has(req.url)){res.setHeader('Content-Type',req.url.endsWith('.js')?'application/javascript':'text/css');res.end(files.get(req.url));return;}res.setHeader('Content-Type','text/html');res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/shared/style.css"><link rel="stylesheet" href="/console/workspace.css"><div id="panel"></div><script src="/shared/network.js"></script></html>');});
+for(const path of ['shared/route-policy.js','shared/network.js','shared/style.css','console/workspace.css'])files.set('/'+path,await readFile(new URL('internal/webui/static/'+path,root)));
+const server=createServer((req,res)=>{if(files.has(req.url)){res.setHeader('Content-Type',req.url.endsWith('.js')?'application/javascript':'text/css');res.end(files.get(req.url));return;}res.setHeader('Content-Type','text/html');res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/shared/style.css"><link rel="stylesheet" href="/console/workspace.css"><div id="panel"></div><script src="/shared/route-policy.js"></script><script src="/shared/network.js"></script></html>');});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const browser=await chromium.launch({headless:true});const page=await browser.newPage({viewport:{width:1100,height:850}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
 try{
@@ -41,6 +41,21 @@ try{
  await page.getByRole('button',{name:'＋ 配置',exact:true}).click();await page.getByRole('checkbox',{name:/内核守卫/}).check();await page.getByRole('button',{name:'预览',exact:true}).click();await page.getByText('内核守卫需要包接入和目标网段',{exact:true}).waitFor();
  await page.getByLabel('接入',{exact:true}).selectOption('0');await page.getByLabel('目标网段').fill('8.8.8.0/24');await page.getByRole('button',{name:'预览',exact:true}).click();await page.getByText('4 项变更 · 应用后需确认').waitFor();
  const guard=await page.evaluate(()=>calls.filter(c=>c.path==='/network/plan').at(-1).body);assert.equal(guard.kernel_guard,true);assert.equal(guard.resources.some(r=>r.kind==='firewall'),false,'browser must not author ACLs or leases');await page.getByRole('button',{name:'关闭网络配置'}).click();
+ // Destination policy editor reuses the signed network transaction flow.
+ await page.getByRole('button',{name:'＋ 路由策略',exact:true}).click();
+ await page.getByLabel('接入',{exact:true}).selectOption('0');await page.getByLabel('接口 IP · 可多填').fill('198.18.99.2/32 fd42:40::2/128');
+ await page.getByLabel('目标 IP / 网段 1',{exact:true}).fill('0.0.0.0/0');await page.getByRole('button',{name:'预览',exact:true}).click();await page.getByText('默认路由尚未接入',{exact:true}).waitFor();
+ await page.getByLabel('目标 IP / 网段 1',{exact:true}).fill('8.8.8.8');await page.getByRole('button',{name:'＋ 添加网段',exact:true}).click();await page.getByLabel('目标 IP / 网段 2',{exact:true}).fill('8.8.8.0/24');await page.getByRole('button',{name:'预览',exact:true}).click();await page.getByText('目标网段重复或重叠',{exact:true}).waitFor();
+ await page.getByLabel('目标 IP / 网段 2',{exact:true}).fill('2606:4700::/32');await page.getByRole('button',{name:'预览',exact:true}).click();await page.getByText('6 项变更 · 应用后需确认').waitFor();
+ const visual=await page.evaluate(()=>calls.filter(c=>c.path==='/network/plan').at(-1).body);assert.equal(visual.resources[1].spec.routes[0].destination,'8.8.8.8/32');assert.equal(visual.resources[1].spec.routes[2].destination,'2606:4700::/32');assert.equal(visual.resources[0].spec.kind,undefined);assert.equal(visual.resources[0].kind,'tun');
+ assert.match(await page.locator('[data-route-path]').innerText(),/出口 A/);await page.screenshot({path:fileURLToPath(new URL('.local/screenshots/visual-routes-desktop.png',root)),fullPage:true,animations:'disabled'});
+ await page.setViewportSize({width:390,height:844});await page.locator('[data-route-path]').scrollIntoViewIfNeeded();await page.screenshot({path:fileURLToPath(new URL('.local/screenshots/visual-routes-mobile.png',root)),fullPage:true,animations:'disabled'});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ await page.getByRole('button',{name:'应用',exact:true}).click();await page.getByRole('button',{name:'确认保留',exact:true}).click();await page.getByRole('button',{name:'＋ 路由策略',exact:true}).click();assert.equal(await page.locator('select[name="binding"] option[value="0"]').isDisabled(),true,'owned binding must not be offered as a second transaction');await page.getByRole('button',{name:'关闭网络配置'}).click();await page.getByRole('button',{name:'撤回',exact:true}).click();
+ const checks=await page.evaluate(()=>{
+  const good=['192.0.2.1','2001:0db8:0000:0000:0000:0000:0000:0001/128','::/128','2001:db8::/32'].map(x=>RoutePolicy.parse(x).text);
+  const bad=['1.2.3.999','1.2.3.01','2001:db8::1/64','2001:::1','::ffff:c000:201','::/0','8.8.8.8/no','10.0.0.0/8/2'].map(x=>{try{RoutePolicy.parse(x);return false;}catch{return true;}});
+  return {good,bad};
+ });assert.deepEqual(checks.good,['192.0.2.1/32','2001:db8::1/128','::/128','2001:db8::/32']);assert.ok(checks.bad.every(Boolean));
  await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'＋ 配置',exact:true}).click();await page.getByRole('checkbox',{name:/内核守卫/}).scrollIntoViewIfNeeded();await page.screenshot({path:fileURLToPath(new URL('.local/screenshots/network-manager-mobile.png',root)),fullPage:true,animations:'disabled'});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'mobile page overflow');
  await page.getByRole('button',{name:'关闭网络配置'}).click();await page.evaluate(async()=>{netStatus={available:false,transactions:[]};await panel.refresh();});assert.equal(await page.getByRole('button',{name:'＋ 配置',exact:true}).isDisabled(),true);
