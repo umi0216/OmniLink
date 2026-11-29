@@ -96,6 +96,10 @@ func guardObjects(s GuardSpec, token string) []nftObject {
 		objects = append(objects, nftObject{"rule": nftObject{"family": "inet", "table": table, "chain": chain, "expr": expr}})
 	}
 	for _, direction := range []string{"outbound", "inbound"} {
+		reply := direction == "inbound"
+		if s.Direction == "provider" {
+			reply = !reply
+		}
 		iface := "oifname"
 		if direction == "inbound" {
 			iface = "iifname"
@@ -113,7 +117,7 @@ func guardObjects(s GuardSpec, token string) []nftObject {
 			for _, protocol := range s.Networks {
 				port := "dport"
 				expr := []any{nftMatch(nftMeta(iface), "@live", "==")}
-				if direction == "inbound" {
+				if reply {
 					expr = append(expr, nftMatch(nftObject{"ct": nftObject{"key": "state"}}, "established", "in"), nftMatch(nftObject{"ct": nftObject{"key": "direction"}}, "reply", "=="))
 					src, dst = dst, src
 					port = "sport"
@@ -131,7 +135,7 @@ func guardObjects(s GuardSpec, token string) []nftObject {
 				}
 				expr = append(expr, nftObject{"accept": nil})
 				rule(direction, expr)
-				if direction == "inbound" {
+				if reply {
 					src, dst = dst, src
 				}
 			}

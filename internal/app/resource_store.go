@@ -32,6 +32,7 @@ type resourceReceipt struct {
 }
 type resourceState struct {
 	Schema     int                       `json:"schema"`
+	Pools      []model.AddressPool       `json:"pools,omitempty"`
 	Addresses  []model.AddressAllocation `json:"addresses,omitempty"`
 	Network    string                    `json:"network"`
 	Services   []publishedService        `json:"services"`
@@ -66,6 +67,9 @@ func (s *resourceState) validate() error {
 	}
 	if (s.Schema < 1 || s.Schema > resourceVersion) || !namePattern.MatchString(s.Network) || len(s.Services) > 256 || len(s.Grants) > 256 || len(s.Migrations) > 256 || len(s.Receipts) > 512 {
 		return errors.New("invalid resource state version or limits")
+	}
+	if err := s.validatePools(); err != nil {
+		return err
 	}
 	if err := s.validateAddresses(); err != nil {
 		return err
@@ -121,7 +125,8 @@ func (s *resourceState) validate() error {
 		_, service := s.service(r.Ref)
 		_, grant := s.grant(r.Ref)
 		_, address := s.address(r.Ref)
-		if !dnsJobPattern.MatchString(r.ID) || receipts[r.ID] || !validDigest(r.Hash) || (!service && !grant && !address) {
+		_, pool := s.pool(r.Ref)
+		if !dnsJobPattern.MatchString(r.ID) || receipts[r.ID] || !validDigest(r.Hash) || (!service && !grant && !address && !pool) {
 			return errors.New("invalid resource receipt")
 		}
 		receipts[r.ID] = true
@@ -206,6 +211,9 @@ func resourceTransition(before, after *resourceState) error {
 	}
 	if before == nil {
 		return nil
+	}
+	if err := poolTransition(before, after); err != nil {
+		return err
 	}
 	if err := addressTransition(before, after); err != nil {
 		return err

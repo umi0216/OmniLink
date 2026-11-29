@@ -18,6 +18,7 @@
 - [服务发布与本机接入](guides/resource-services.md)：A 发布授权、B 选择接入、状态与旧规则迁移。
 
 - [性能看板与系统管理](guides/performance-system.md)：指标定义、网络状态和配置边界。
+- [自动地址池](guides/address-pools.md)：可视化池管理、双栈原子分配与撤销保留。
 - [地址授权与包接入](guides/address-authorization.md)：新版源范围分配、Grant 与 TUN 使用顺序。
 - [受管网络](guides/network-manager.md)：助手、事务、回滚及当前业务接入限制。
 
@@ -33,6 +34,7 @@
 
 ## 技术验证
 
+- [提供方策略与 IPAM 验收](validation/provider-routing-ipam.md)：原生内核方向策略、回程、自动分配和故障边界。
 - [新版地址授权验收](validation/address-authorization.md)：多源、防伪造、撤销及无多数派边界。
 - [Network Manager 验收](validation/network-manager.md)：隔离测试、业务失败及尚未通过的发布门槛。
 

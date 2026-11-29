@@ -11,14 +11,15 @@ import (
 // Records are immutable except for revocation. Tombstones retain ownership until
 // an explicitly implemented fenced-reuse protocol can safely release a prefix.
 type AddressAllocation struct {
-	Schema        int         `json:"schema"`
-	Ref           ResourceRef `json:"ref"`
-	RoutingDomain string      `json:"routing_domain"`
-	Owner         string      `json:"owner"`
-	Generation    uint64      `json:"generation"`
-	Prefixes      []string    `json:"prefixes"`
-	ExpiresAt     time.Time   `json:"expires_at"`
-	Enabled       bool        `json:"enabled"`
+	Pool          *ResourceRef `json:"pool,omitempty"`
+	Schema        int          `json:"schema"`
+	Ref           ResourceRef  `json:"ref"`
+	RoutingDomain string       `json:"routing_domain"`
+	Owner         string       `json:"owner"`
+	Generation    uint64       `json:"generation"`
+	Prefixes      []string     `json:"prefixes"`
+	ExpiresAt     time.Time    `json:"expires_at"`
+	Enabled       bool         `json:"enabled"`
 }
 
 // SourceAuthorization is issued with a Grant; a consumer cannot enlarge it by

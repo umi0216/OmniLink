@@ -9,10 +9,11 @@ import (
 	"time"
 )
 
-// GuardSpec is an outbound IP policy for an owned TUN, not a general firewall
+// GuardSpec is a directional IP policy for an owned TUN, not a general firewall
 // editor. The application derives it from a current Grant and explicit routes.
 // Return traffic additionally requires a matching conntrack reply.
 type GuardSpec struct {
+	Direction    string   `json:"direction,omitempty"`
 	Interface    string   `json:"interface"`
 	Sources      []string `json:"sources"`
 	Destinations []string `json:"destinations"`
@@ -31,6 +32,9 @@ type GuardDriver interface {
 }
 
 func ValidateGuard(s GuardSpec) error {
+	if s.Direction != "" && s.Direction != "consumer" && s.Direction != "provider" {
+		return errors.New("unsupported kernel guard direction")
+	}
 	if s.Interface == "" || len(s.Sources) == 0 || len(s.Sources) > 64 || len(s.Destinations) == 0 || len(s.Destinations) > 64 || len(s.Networks) == 0 || len(s.Networks) > 2 || len(s.Ports) > 256 {
 		return errors.New("invalid kernel guard scope")
 	}
@@ -119,4 +123,62 @@ func DecodeGuard(r Resource) (GuardSpec, error) {
 	var s GuardSpec
 	err := json.Unmarshal(r.Spec, &s)
 	return s, err
+}
+
+// ValidateProviderReturns requires explicit, owned return routes for every
+// authorized source. A provider cannot assume the physical default route will
+// return private/virtual addresses. This does not enable host IP forwarding.
+func ValidateProviderReturns(r Request) error {
+	for _, v := range r.Resources {
+		if v.Kind != Firewall {
+			continue
+		}
+		guard, err := DecodeGuard(v)
+		if err != nil {
+			return err
+		}
+		if guard.Direction != "provider" {
+			continue
+		}
+		for _, source := range guard.Sources {
+			src, _ := netip.ParsePrefix(source)
+			for _, target := range guard.Destinations {
+				dst, _ := netip.ParsePrefix(target)
+				if src.Overlaps(dst) {
+					return errors.New("provider source and target ranges overlap; isolated routing domain required")
+				}
+			}
+			covered := false
+			for _, res := range r.Resources {
+				if res.Kind != Route {
+					continue
+				}
+				var routes RouteSpec
+				if json.Unmarshal(res.Spec, &routes) != nil {
+					return errors.New("invalid provider return route")
+				}
+				for _, route := range routes.Routes {
+					if route.Blackhole || route.Interface != guard.Interface || route.Destination != source {
+						continue
+					}
+					for _, ruleRes := range r.Resources {
+						if ruleRes.Kind != Rule {
+							continue
+						}
+						var rule RuleSpec
+						if json.Unmarshal(ruleRes.Spec, &rule) != nil {
+							return errors.New("invalid provider return rule")
+						}
+						if !rule.BypassService && rule.Table == routes.Table && rule.Destination == source {
+							covered = true
+						}
+					}
+				}
+			}
+			if !covered {
+				return errors.New("each provider source prefix requires an explicit owned return route and PBR rule")
+			}
+		}
+	}
+	return nil
 }

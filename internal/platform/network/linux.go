@@ -207,7 +207,7 @@ func (l *Linux) Validate(r Request) error {
 	if r.KernelGuard && (len(guards) == 0 || len(guards) != len(interfaces)) {
 		return errors.New("each managed interface requires its own kernel guard")
 	}
-	return nil
+	return ValidateProviderReturns(r)
 }
 func (l *Linux) Keys(r Request) []string {
 	keys := []string{}

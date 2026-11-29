@@ -210,3 +210,5 @@ A 发布 TCP 服务并授权给 B，B 在「使用服务」创建本机回环入
 IPv6 包接入须显式授权并协商 v3，当前为 MTU 1280 的 TCP/UDP 用户态执行器，详见[双栈配置](docs/guides/dual-stack.md)；不等同于完整 IPv6 原生路由或 Mesh。
 
 受管 TUN 可选择[内核守卫](docs/guides/kernel-guard.md)：源地址、目标 CIDR、协议及端口 ACL，授权失效时由内核停止放行。需显式启用，不接管已有防火墙；完整原生 Mesh 仍按实施账本推进。
+
+地址管理支持[可视化地址池和双栈自动分配](docs/guides/address-pools.md)，分配与服务授权、网卡配置独立。提供方原生路由守卫已完成隔离内核验证，正式会话绑定和完整 Mesh 尚未接入，见[阶段边界](docs/validation/provider-routing-ipam.md)。

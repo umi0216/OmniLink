@@ -36,6 +36,9 @@ func (s *resourceState) validateAddresses() error {
 		}
 		ids[a.Ref.ID] = true
 		set, _ := model.ParseSourceSet(a.Prefixes)
+		if err := s.validatePooledAddress(a, set); err != nil {
+			return err
+		}
 		// No implicit reuse of revoked/expired addresses. A future fenced release is
 		// a separate authoritative operation, never a side effect of wall-clock time.
 		for _, other := range compiled[a.RoutingDomain] {
@@ -171,7 +174,7 @@ func (g *Gateway) activateDualStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := g.store.update(func(d *DiskState) error {
-		d.Resources.Schema = resourceVersion
+		d.Resources.Schema = max(d.Resources.Schema, 3)
 		audit(d, "dualstack.activate", d.Resources.Network)
 		return nil
 	})

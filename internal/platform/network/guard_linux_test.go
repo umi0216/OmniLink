@@ -291,3 +291,257 @@ func guardTraffic(t *testing.T, m *Transactions, l *Linux, r Request, s Status) 
 }
 
 func maybeJournal(m *Transactions) string { return filepath.Dir(m.path) }
+
+// Provider packets enter the TUN, reach the real host UDP stack, and replies
+// leave the TUN unchanged. No userspace TCP/UDP target connection is created.
+func TestProviderGuardNamespace(t *testing.T) {
+	if os.Getenv("OMNILINK_TEST_PROVIDER_NAMESPACE") != "1" {
+		if e := exec.Command("unshare", "-Urn", "true").Run(); e != nil {
+			t.Skip("user/network namespaces unavailable")
+		}
+		if _, e := exec.LookPath("nft"); e != nil {
+			t.Skip("nft unavailable")
+		}
+		exe, e := os.Executable()
+		if e != nil {
+			t.Fatal(e)
+		}
+		cmd := exec.Command("unshare", "-Urn", exe, "-test.run=^TestProviderGuardNamespace$", "-test.v")
+		cmd.Env = append(os.Environ(), "OMNILINK_TEST_PROVIDER_NAMESPACE=1")
+		if b, e := cmd.CombinedOutput(); e != nil {
+			t.Fatalf("%v\n%s", e, b)
+		} else {
+			t.Log(string(b))
+		}
+		return
+	}
+	ctx := context.Background()
+	ip, _ := exec.LookPath("ip")
+	l := &Linux{uid: 0, ip: ip}
+	if e := l.EnableKernelGuard(); e != nil {
+		t.Fatal(e)
+	}
+	m, e := Open(filepath.Join(t.TempDir(), "journal"), l, 30*time.Second)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer m.Close()
+	r := guardedRequest(t)
+	g, _ := DecodeGuard(r.Resources[1])
+	g.Direction = "provider"
+	g.Sources, g.Destinations = g.Destinations, g.Sources
+	r.Resources[1] = resourceSpec(t, Firewall, "guard", g)
+	p := txnPlan(t, m, r)
+	s := txnApply(t, m, p)
+	lease := func(d time.Duration) {
+		t.Helper()
+		until := time.Time{}
+		if d > 0 {
+			until = time.Now().Add(d)
+		}
+		if e := m.Renew(ctx, GuardLease{TransactionRef: TransactionRef{r.Owner, s.Transaction}, Until: until}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	lease(15 * time.Second)
+	if _, e = m.Confirm(ctx, r.Owner, s.Transaction); e != nil {
+		t.Fatal(e)
+	}
+	fd, e := unix.Open("/dev/net/tun", unix.O_RDWR|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer func() {
+		if fd >= 0 {
+			unix.Close(fd)
+		}
+	}()
+	req, _ := unix.NewIfreq("ol-check")
+	req.SetUint16(unix.IFF_TUN | unix.IFF_NO_PI)
+	if e = unix.IoctlIfreq(fd, unix.TUNSETIFF, req); e != nil {
+		t.Fatal(e)
+	}
+	command := func(args ...string) {
+		t.Helper()
+		if _, e := l.run(ctx, args...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	command("link", "set", "lo", "up")
+	// Test process is UID 0, matching the test driver's transport bypass. The
+	// namespace's main return routes therefore emulate unrelated host applications.
+	command("route", "add", "198.19.0.0/24", "dev", "ol-check")
+	command("-6", "route", "add", "fd42:41::/64", "dev", "ol-check")
+
+	read := func(want bool) []byte {
+		t.Helper()
+		poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+		n, e := unix.Poll(poll, 300)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if n == 0 {
+			if want {
+				t.Fatal("provider reply missing")
+			}
+			return nil
+		}
+		b := make([]byte, 1500)
+		n, e = unix.Read(fd, b)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if !want {
+			t.Fatalf("unsolicited provider packet escaped: %x", b[:n])
+		}
+		return b[:n]
+	}
+	inject := func(source, dest string, sport, dport uint16) {
+		t.Helper()
+		b := providerUDP(source, dest, sport, dport)
+		if _, e := unix.Write(fd, b); e != nil {
+			t.Fatal(e)
+		}
+	}
+	for _, pair := range [][2]string{{"198.19.0.1", "198.18.99.2"}, {"fd42:41::1", "fd42:40::2"}} {
+		lease(15 * time.Second)
+		c, e := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP(pair[1]), Port: 8080})
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer c.Close()
+		receive := func(want bool) *net.UDPAddr {
+			t.Helper()
+			c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+			b := make([]byte, 100)
+			_, peer, e := c.ReadFromUDP(b)
+			if want && e != nil {
+				t.Fatal("authorized native request blocked", e)
+			}
+			if !want && e == nil {
+				t.Fatal("unauthorized provider request delivered")
+			}
+			return peer
+		}
+		inject(pair[0], pair[1], 42000, 8080)
+		peer := receive(true)
+		if peer.IP.String() != pair[0] {
+			t.Fatal("source rewritten", peer)
+		}
+		if _, e = c.WriteToUDP([]byte("native-reply"), peer); e != nil {
+			t.Fatal(e)
+		}
+		b := read(true)
+		f, ok := packet.ParseFlow(b)
+		if !ok || f.Source.String() != pair[1] || f.Destination.String() != pair[0] {
+			t.Fatal("incorrect native return", f)
+		}
+		// Same authorized subnet, different source and flow, same session/interface.
+		second := pair[0][:len(pair[0])-1] + "2"
+		inject(second, pair[1], 42001, 8080)
+		receive(true)
+		spoof := "198.20.0.1"
+		if strings.Contains(pair[0], ":") {
+			spoof = "fd42:42::1"
+		}
+		inject(spoof, pair[1], 42000, 8080)
+		receive(false)
+		blocked, e := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP(pair[1]), Port: 8082})
+		if e != nil {
+			t.Fatal(e)
+		}
+		inject(pair[0], pair[1], 42000, 8082)
+		blocked.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+		if _, _, e = blocked.ReadFromUDP(make([]byte, 100)); e == nil {
+			t.Fatal("provider target port bypass")
+		}
+		blocked.Close()
+		// Provider cannot initiate even with allowed addresses and source port.
+		_, e = c.WriteToUDP([]byte("unsolicited"), &net.UDPAddr{IP: peer.IP, Port: 42002})
+		if e != nil && !errors.Is(e, unix.EPERM) {
+			t.Fatal(e)
+		}
+		read(false)
+		lease(0)
+		inject(pair[0], pair[1], 42000, 8080)
+		receive(false)
+		_, e = c.WriteToUDP([]byte("revoked"), peer)
+		if e != nil && !errors.Is(e, unix.EPERM) {
+			t.Fatal(e)
+		}
+		read(false)
+		lease(6 * time.Second)
+		time.Sleep(4 * time.Second)
+		inject(pair[0], pair[1], 42003, 8080)
+		receive(false)
+	}
+	unix.Close(fd)
+	fd = -1
+	command("route", "del", "198.19.0.0/24", "dev", "ol-check")
+	command("-6", "route", "del", "fd42:41::/64", "dev", "ol-check")
+	if _, e = m.Recover(ctx, r.Owner, s.Transaction); e != nil {
+		t.Fatal(e)
+	}
+	t.Log("provider native dual-stack delivery, multiple sources, preserved IPs, reply-only return, revocation, kernel expiry and cleanup passed")
+}
+func providerUDP(source, dest string, sport, dport uint16) []byte {
+	src, dst := net.ParseIP(source), net.ParseIP(dest)
+	h := 20
+	if src.To4() == nil {
+		h = 40
+	}
+	b := make([]byte, h+8+5)
+	copy(b[h+8:], "proof")
+	if h == 20 {
+		b[0] = 0x45
+		binary.BigEndian.PutUint16(b[2:4], uint16(len(b)))
+		b[8] = 64
+		b[9] = 17
+		copy(b[12:16], src.To4())
+		copy(b[16:20], dst.To4())
+		var sum uint32
+		for i := 0; i < 20; i += 2 {
+			sum += uint32(binary.BigEndian.Uint16(b[i : i+2]))
+		}
+		for sum>>16 != 0 {
+			sum = (sum & 65535) + (sum >> 16)
+		}
+		binary.BigEndian.PutUint16(b[10:12], ^uint16(sum))
+	} else {
+		b[0] = 0x60
+		binary.BigEndian.PutUint16(b[4:6], uint16(len(b)-40))
+		b[6] = 17
+		b[7] = 64
+		copy(b[8:24], src.To16())
+		copy(b[24:40], dst.To16())
+	}
+	binary.BigEndian.PutUint16(b[h:h+2], sport)
+	binary.BigEndian.PutUint16(b[h+2:h+4], dport)
+	binary.BigEndian.PutUint16(b[h+4:h+6], uint16(len(b)-h))
+	sum := packet.TransportChecksum(b, h)
+	if sum == 0 {
+		sum = 65535
+	}
+	binary.BigEndian.PutUint16(b[h+6:h+8], sum)
+	return b
+}
+func TestProviderReturnRoutesRequired(t *testing.T) {
+	l := &Linux{nft: "nft"}
+	r := guardedRequest(t)
+	g, _ := DecodeGuard(r.Resources[1])
+	g.Direction = "provider"
+	g.Sources, g.Destinations = g.Destinations, g.Sources
+	r.Resources[1] = resourceSpec(t, Firewall, "guard", g)
+	if e := l.Validate(r); e != nil {
+		t.Fatal(e)
+	}
+	g.Sources = append(g.Sources, "198.20.0.0/24")
+	r.Resources[1] = resourceSpec(t, Firewall, "guard", g)
+	if e := l.Validate(r); e == nil {
+		t.Fatal("provider missing return route accepted")
+	}
+	g.Direction = "unknown"
+	if ValidateGuard(g) == nil {
+		t.Fatal("unknown direction")
+	}
+}

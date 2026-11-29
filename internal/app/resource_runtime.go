@@ -222,5 +222,16 @@ func resourceViewFor(s *resourceState, node string) *resourceState {
 			out.Addresses = append(out.Addresses, a)
 		}
 	}
+	poolRefs := map[model.ResourceRef]bool{}
+	for _, a := range out.Addresses {
+		if a.Pool != nil {
+			poolRefs[*a.Pool] = true
+		}
+	}
+	for _, p := range s.Pools {
+		if poolRefs[p.Ref] {
+			out.Pools = append(out.Pools, p)
+		}
+	}
 	return out
 }
