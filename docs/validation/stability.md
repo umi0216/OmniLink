@@ -29,4 +29,10 @@
 
 真实清单、临时配置、鉴权凭据、发布摘要和原始日志只放 `.local/`。现场流程先检查部署保护策略、无端口冲突，结束撤销专用 Grant、删除 Binding/临时服务，保留正常业务配置；失败也执行清理。已激活资源格式后不能直接换回旧格式二进制或覆盖旧 Raft 快照。
 
+### 中继故障回归
+
+`TestPublishedBindingsRecoverAfterHTTPSRelayFailure` 在真实节点注册、资源授权、WireGuard 加密和 HTTPS 中继上，给同一个 Grant 建立 Proxy 与包入口。只切断测试中继，连续三次验证原会话关闭、故障期间入口拒绝连接、恢复后路径重建及实际载荷通过；Binding 与权威资源未改写。中继中断期间撤销 Grant，恢复后两个入口均不能重新访问目标。包入口载荷为 TCP，不替代 UDP 或宿主 TUN 验收。
+
+`TestPublishedBindingsForcedTURNNeverFallbackWithoutRelay` 验证 TURN UDP/TCP/TLS 缺少可用中继时保持失败，不能改走 HTTPS。它不是三种 TURN 服务的运行中断或凭据续租测试。两项纳入竞态测试；本机故障夹具不修改设备网络。
+
 Network Manager、TUN 自动启用、路由表、PBR、防火墙与 DNS/NAT 不在诊断变更中提前实现。
