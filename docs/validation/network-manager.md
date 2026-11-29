@@ -2,6 +2,13 @@
 
 沿用控制故障 T22 和出口 U08/U09，不新建授权或控制状态实现。网络事务是本机状态；权威服务与授权仍受原有故障矩阵约束。
 
+## 当前发布门槛
+
+- `7ccdbd5` 的完整检查曾通过；后续未发布地址兼容候选的全量 `make check` 在 `TestPublishedGrantNewLocalBindingWithoutQuorum` 等待节点状态处失败，尚未定位/解决，不能标记全量回归通过。
+- 真实节点受管 TUN 业务测试遇到新源地址被旧执行器拒绝，目标请求超时；清理一度因 TUN 被工作进程占用而保留恢复记录，随后自动清理完成。不能用隔离 echo 测试替代该业务用例。
+- 候选映射的专项测试及隔离内核验证已取得局部证据，但未完成多网卡真实并发、完整业务重验及地址授权。候选暂停发布，按[地址授权方案](../architecture/address-authorization.md)先调整边界。
+- 下表区分基础实现证据与候选证据；测试源码存在不等于所有后续 AA 验收已完成。设备和具体运行日志保留在私有目录。
+
 | 项目 | 证据 | 边界 |
 | --- | --- | --- |
 | 计划不可篡改、重放、过期和旧修订 | `TestNetworkTransactionsPreviewConfirmAndOwnership`、`TestNetworkTransactionsStalePlansAndDetachedViews` | 本机事务签名；重启后需重新预览 |
@@ -12,6 +19,7 @@
 | 拒绝扩大系统权限 | `TestLinuxPlanRejectsUnsafeScope` | 不接管物理接口、主表、旧 ol-exit；拒绝默认接管、无 blackhole 的路由、无服务 UID 绕行、命令字段与防火墙写入 |
 | HTTP 管理边界 | `TestNetworkManagementRequiresAdminAndCSRF`、`TestNetworkManagementDisabledByDefault` | 管理员会话、CSRF、本机固定 Unix socket；未配置时拒绝写入 |
 | 绑定归属与版本 | `TestManagedTUNRequiresExactAuthorizedPacketBinding` | 旧修订、外部节点、非 Packet 接入、失效授权不附着；实际数据继续通过原 Grant 执行器 |
+| 单源映射候选（未发布） | `TestTUNSessionAddressMappingPreservesChecksumsAndIsolation`、`TestMappedTUNTCPUDPUsesExistingExitPolicy`、`TestNetworkPlanUsesCurrentPacketAuthorization` | 局部映射/策略测试；不等于多网卡并发或地址所有权验收，映射职责待移出通用 TUN 层 |
 | UI | `tests/browser/network-manager-qa.mjs`、`workspace-qa.mjs` | 创建/预览/应用/显式确认/撤回、修改后计划失效、错误转义、手机布局 |
 | 实验服务器内核 | 私有 `network-manager-kernel-acceptance.json` | 独立 network namespace 中，真实助手超时回滚、被杀重启恢复、普通服务 UID 的 TUN UDP 往返与清理 |
 

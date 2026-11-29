@@ -18,6 +18,8 @@
 
 ## 1. 源码差距与保留资产
 
+后续地址专项审查见[地址授权与 Packet 会话](address-authorization.md)：通用 TUN 不固定单个源 IP，也不默认执行映射；旧单源适配器保留校验，新的多源授权、回程和原生 Packet 能力按该方案实施。本文中的 PacketEndpoint 为目标契约，当前 `DialPackets` 字节流兼容接口尚未完成该迁移。
+
 | 位置 | 当前事实 | 改造决定 |
 | --- | --- | --- |
 | `internal/model/service.go`、`app/peer_model.go` | 一个 `Service.Kind` 同时区分 `tcp`、`exit`、`network-exit`；`TCPService` 是这个混合模型的别名 | 端口服务与出口服务按业务能力区分；两类旧出口归一为 `egress`，接入方式从 Service 移出 |
