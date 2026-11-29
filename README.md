@@ -193,22 +193,22 @@ ssh 公网用户@公网服务器 '/opt/stun-turn/bin/stun-turn -version'
 
 历史 Gateway / Agent 模式管理一台公网 Gateway 和一个或多个内网 Agent，多 Gateway 注册本身不复制状态。统一节点模式已接入单机/可选 Raft、角色与投票集合解耦、Active-Active 协调及安全成员管理；公网业务入口 IP / DNS 漂移、证书私钥复制和已有业务会话无损接管仍不包含在内。
 
-新入网节点的反代业务可选 HTTPS、WireGuard + ICE 直连、WireGuard + TURN UDP/TCP/TLS；旧静态 WireGuard Agent 保持原模式。业务流量仍经过公网入口。已支持固定 TCP 互访、Linux 受管 TUN 接入的 IPv4/IPv6 TCP/UDP 出口，以及角色与投票数量解耦的控制状态复制。完整双栈 Mesh、通用 UDP 服务发布、TAP 二层互联、QUIC/SSH/Shadowsocks 适配及已有业务会话无损迁移尚未实现，按总体设计逐阶段交付。
+新入网节点的反代业务可选 HTTPS、WireGuard + ICE 直连、WireGuard + TURN UDP/TCP/TLS；旧静态 WireGuard Agent 保持原模式。反向代理流量经选定入口接入；Mesh 可在节点间直连。已支持固定 TCP 互访、Linux 受管 TUN 接入的 IPv4/IPv6 TCP/UDP 出口，以及角色与投票数量解耦的控制状态复制。已接入带授权的双栈原生 Mesh、内部 DNS 和多对端共享 TUN。通用 UDP 服务发布、TAP 二层互联、QUIC/SSH/Shadowsocks 适配及已有业务会话无损迁移尚未实现，按总体设计逐阶段交付。
 
 参考：[WireGuard](https://www.wireguard.com/quickstart/)、[Go ReverseProxy](https://pkg.go.dev/net/http/httputil)、[Certbot Webroot](https://eff-certbot.readthedocs.io/en/stable/using.html#webroot)。
 
 ## 远程操作
 
-公网面板新增「远程操作」：选择节点即可打开普通服务账号的交互式 Shell，并在独立收发目录上传、下载文件，或将文件复制到另一节点。复用现有 WireGuard / ICE / TURN / HTTPS 通道；节点需显式启用。安装、权限及限制见 [远程操作教程](docs/guides/remote-operations.md)。节点间复制由网关流式转发，Mesh 和被动互访仍待完善。
+公网面板新增「远程操作」：选择节点即可打开普通服务账号的交互式 Shell，并在独立收发目录上传、下载文件，或将文件复制到另一节点。复用现有 WireGuard / ICE / TURN / HTTPS 通道；节点需显式启用。安装、权限及限制见 [远程操作教程](docs/guides/remote-operations.md)。节点间复制由网关流式转发，被动互访可使用已授权的 Mesh 虚拟地址。
 
 ## 节点间 TCP 服务互访
 
 A 发布 TCP 服务并授权给 B，B 在「使用服务」创建本机回环入口。支持节点间 WireGuard / ICE 直连、TURN 中继和 WireGuard 加密的 HTTPS 兜底，可查看实际业务路径并撤销授权。使用步骤与当前边界见 [节点间服务互访教程](docs/guides/peer-services.md)。
 
-系统管理支持独立助手的接口、指定 IPv4/IPv6 路由/PBR 与确认回滚，见[受管网络](docs/guides/network-manager.md)。默认路由、完整 Mesh 及协议扩展进度见[实施账本](docs/architecture/network-mesh-roadmap.md)。
+系统管理支持独立助手的接口、指定 IPv4/IPv6 路由/PBR 与确认回滚，见[受管网络](docs/guides/network-manager.md)。默认路由及后续协议扩展进度见[实施账本](docs/architecture/network-mesh-roadmap.md)。
 
-IPv6 包接入须显式授权并协商 v3，当前为 MTU 1280 的 TCP/UDP 用户态执行器，详见[双栈配置](docs/guides/dual-stack.md)；不等同于完整 IPv6 原生路由或 Mesh。
+IPv6 包接入须显式授权并协商 v3，当前为 MTU 1280 的 TCP/UDP 用户态执行器，详见[双栈配置](docs/guides/dual-stack.md)；原生网络服务采用独立执行器，见[原生 Mesh](docs/guides/native-mesh.md)。
 
-受管 TUN 可选择[内核守卫](docs/guides/kernel-guard.md)：源地址、目标 CIDR、协议及端口 ACL，授权失效时由内核停止放行。需显式启用，不接管已有防火墙；完整原生 Mesh 仍按实施账本推进。
+受管 TUN 可选择[内核守卫](docs/guides/kernel-guard.md)：源地址、目标 CIDR、协议及端口 ACL，授权失效时由内核停止放行。需显式启用，不接管已有防火墙；原生 Mesh 的双向策略与限时许可复用该助手。
 
-地址管理支持[可视化地址池和双栈自动分配](docs/guides/address-pools.md)，分配与服务授权、网卡配置独立。提供方原生路由守卫已完成隔离内核验证，正式会话绑定和完整 Mesh 尚未接入，见[阶段边界](docs/validation/provider-routing-ipam.md)。
+地址管理支持[可视化地址池和双栈自动分配](docs/guides/address-pools.md)，分配与服务授权、网卡配置独立。提供方原生内核路由已绑定正式业务会话；配置与验收见[原生 Mesh](docs/guides/native-mesh.md)及[专项记录](docs/validation/native-mesh.md)。

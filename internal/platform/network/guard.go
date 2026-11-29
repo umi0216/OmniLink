@@ -13,12 +13,13 @@ import (
 // editor. The application derives it from a current Grant and explicit routes.
 // Return traffic additionally requires a matching conntrack reply.
 type GuardSpec struct {
-	Direction    string   `json:"direction,omitempty"`
-	Interface    string   `json:"interface"`
-	Sources      []string `json:"sources"`
-	Destinations []string `json:"destinations"`
-	Networks     []string `json:"networks"`
-	Ports        []uint16 `json:"ports,omitempty"`
+	Policies     []GuardSpec `json:"policies,omitempty"`
+	Direction    string      `json:"direction,omitempty"`
+	Interface    string      `json:"interface"`
+	Sources      []string    `json:"sources"`
+	Destinations []string    `json:"destinations"`
+	Networks     []string    `json:"networks"`
+	Ports        []uint16    `json:"ports,omitempty"`
 }
 
 const MaxGuardLease = 15 * time.Second
@@ -31,11 +32,37 @@ type GuardDriver interface {
 	RenewGuard(context.Context, Owner, string, Resource, time.Time) error
 }
 
+func GuardPolicies(s GuardSpec) []GuardSpec {
+	if len(s.Policies) == 0 {
+		return []GuardSpec{s}
+	}
+	out := append([]GuardSpec(nil), s.Policies...)
+	for i := range out {
+		out[i].Interface = s.Interface
+	}
+	return out
+}
 func ValidateGuard(s GuardSpec) error {
+	if len(s.Policies) > 0 {
+		if s.Interface == "" || len(s.Policies) > 64 || s.Direction != "" || len(s.Sources)+len(s.Destinations)+len(s.Networks)+len(s.Ports) != 0 {
+			return errors.New("invalid aggregate guard")
+		}
+		for _, p := range s.Policies {
+			if p.Interface != "" || len(p.Policies) > 0 {
+				return errors.New("nested kernel policy denied")
+			}
+			p.Interface = s.Interface
+			if err := ValidateGuard(p); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
 	if s.Direction != "" && s.Direction != "consumer" && s.Direction != "provider" {
 		return errors.New("unsupported kernel guard direction")
 	}
-	if s.Interface == "" || len(s.Sources) == 0 || len(s.Sources) > 64 || len(s.Destinations) == 0 || len(s.Destinations) > 64 || len(s.Networks) == 0 || len(s.Networks) > 2 || len(s.Ports) > 256 {
+	if s.Interface == "" || len(s.Sources) == 0 || len(s.Sources) > 64 || len(s.Destinations) == 0 || len(s.Destinations) > 64 || len(s.Networks) == 0 || len(s.Networks) > 3 || len(s.Ports) > 256 {
 		return errors.New("invalid kernel guard scope")
 	}
 	for _, list := range [][]string{s.Sources, s.Destinations} {
@@ -49,7 +76,7 @@ func ValidateGuard(s GuardSpec) error {
 		}
 	}
 	for i, n := range s.Networks {
-		if n != "tcp" && n != "udp" || slices.Contains(s.Networks[:i], n) {
+		if n != "tcp" && n != "udp" && n != "icmp" || slices.Contains(s.Networks[:i], n) {
 			return errors.New("unsupported kernel guard protocol")
 		}
 	}
@@ -89,6 +116,13 @@ func (m *Transactions) Renew(ctx context.Context, req GuardLease) error {
 	}
 	if t.Phase == "pending" && !m.now().Before(t.Deadline) {
 		return errors.New("network confirmation expired")
+	}
+	if d, ok := m.driver.(interface {
+		CheckRenewal(context.Context, Request) error
+	}); ok {
+		if err := d.CheckRenewal(ctx, t.Request); err != nil {
+			return err
+		}
 	}
 	for _, r := range t.Request.Resources {
 		if err := m.driver.Verify(ctx, req.Owner, t.Token, r); err != nil {
@@ -137,46 +171,48 @@ func ValidateProviderReturns(r Request) error {
 		if err != nil {
 			return err
 		}
-		if guard.Direction != "provider" {
-			continue
-		}
-		for _, source := range guard.Sources {
-			src, _ := netip.ParsePrefix(source)
-			for _, target := range guard.Destinations {
-				dst, _ := netip.ParsePrefix(target)
-				if src.Overlaps(dst) {
-					return errors.New("provider source and target ranges overlap; isolated routing domain required")
-				}
+		for _, guard := range GuardPolicies(guard) {
+			if guard.Direction != "provider" {
+				continue
 			}
-			covered := false
-			for _, res := range r.Resources {
-				if res.Kind != Route {
-					continue
+			for _, source := range guard.Sources {
+				src, _ := netip.ParsePrefix(source)
+				for _, target := range guard.Destinations {
+					dst, _ := netip.ParsePrefix(target)
+					if src.Overlaps(dst) {
+						return errors.New("provider source and target ranges overlap; isolated routing domain required")
+					}
 				}
-				var routes RouteSpec
-				if json.Unmarshal(res.Spec, &routes) != nil {
-					return errors.New("invalid provider return route")
-				}
-				for _, route := range routes.Routes {
-					if route.Blackhole || route.Interface != guard.Interface || route.Destination != source {
+				covered := false
+				for _, res := range r.Resources {
+					if res.Kind != Route {
 						continue
 					}
-					for _, ruleRes := range r.Resources {
-						if ruleRes.Kind != Rule {
+					var routes RouteSpec
+					if json.Unmarshal(res.Spec, &routes) != nil {
+						return errors.New("invalid provider return route")
+					}
+					for _, route := range routes.Routes {
+						if route.Blackhole || route.Interface != guard.Interface || route.Destination != source {
 							continue
 						}
-						var rule RuleSpec
-						if json.Unmarshal(ruleRes.Spec, &rule) != nil {
-							return errors.New("invalid provider return rule")
-						}
-						if !rule.BypassService && rule.Table == routes.Table && rule.Destination == source {
-							covered = true
+						for _, ruleRes := range r.Resources {
+							if ruleRes.Kind != Rule {
+								continue
+							}
+							var rule RuleSpec
+							if json.Unmarshal(ruleRes.Spec, &rule) != nil {
+								return errors.New("invalid provider return rule")
+							}
+							if !rule.BypassService && rule.Table == routes.Table && rule.Destination == source {
+								covered = true
+							}
 						}
 					}
 				}
-			}
-			if !covered {
-				return errors.New("each provider source prefix requires an explicit owned return route and PBR rule")
+				if !covered {
+					return errors.New("each provider source prefix requires an explicit owned return route and PBR rule")
+				}
 			}
 		}
 	}

@@ -266,7 +266,7 @@ func (m *ClientManager) importResourceBinding(w http.ResponseWriter, r *http.Req
 				httpx.Error(w, 409, errors.New("existing binding differs"))
 				return
 			}
-		} else if v.Enabled && v.Access.Listen == b.Access.Listen {
+		} else if v.Enabled && b.Access.Listen != "" && v.Access.Listen == b.Access.Listen {
 			s.mu.Unlock()
 			httpx.Error(w, 409, errors.New("local port already bound"))
 			return

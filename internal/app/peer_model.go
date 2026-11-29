@@ -14,6 +14,7 @@ import (
 type TCPService = model.Service
 
 type PeerRule struct {
+	Targets       *model.SourcePolicy          `json:"targets,omitempty"`
 	Sources       *model.SourcePolicy          `json:"sources,omitempty"`
 	ResourceGrant *model.AccessGrant           `json:"resource_grant,omitempty"`
 	Binding       *model.ResourceRef           `json:"binding,omitempty"`
@@ -66,6 +67,9 @@ func validateTCPService(s TCPService) error {
 	if _, err := model.NormalizeLegacyService("", "", s); err != nil {
 		return err
 	}
+	if s.Kind == "network" {
+		return nil
+	}
 	if s.Kind == "network-exit" {
 		return egress.ValidateNetwork(s)
 	}
@@ -87,7 +91,7 @@ func validateTCPService(s TCPService) error {
 	return nil
 }
 func validatePeerRule(p PeerRule, nodes []EnrolledNode) error {
-	if p.Protocol != "" && p.Protocol != "tcp" && p.Protocol != "http" && p.Protocol != "socks5" && p.Protocol != "ip" {
+	if p.Protocol != "" && p.Protocol != "tcp" && p.Protocol != "http" && p.Protocol != "socks5" && p.Protocol != "ip" && p.Protocol != "route" {
 		return errors.New("不支持的访问协议")
 	}
 	known := map[string]bool{}
@@ -96,7 +100,7 @@ func validatePeerRule(p PeerRule, nodes []EnrolledNode) error {
 	}
 	host, port, err := net.SplitHostPort(p.Listen)
 	n, e := strconv.Atoi(port)
-	if err != nil || e != nil || n < 1024 || n > 65535 || (host != "127.0.0.1" && host != "::1") {
+	if p.Protocol != "route" && (err != nil || e != nil || n < 1024 || n > 65535 || (host != "127.0.0.1" && host != "::1")) {
 		return errors.New("本地入口必须是 127.0.0.1 或 [::1]，端口为 1024–65535")
 	}
 	if !known[p.Provider] || !known[p.Consumer] || p.Provider == p.Consumer || p.Service == "" || len(p.Name) == 0 || len(p.Name) > 100 || !connectivity.ValidMode(p.Mode) {

@@ -71,7 +71,7 @@ func (g *Gateway) declaredService(p PeerRule) (model.Service, bool) {
 	return model.Service{}, false
 }
 func (g *Gateway) bindExecution(p *PeerRule) error {
-	if p.Protocol == "ip" || p.Access != nil && p.Access.Mode == "packet-listener" {
+	if (p.Protocol == "ip" || p.Protocol == "route") || p.Access != nil && (p.Access.Mode == "packet-listener" || p.Access.Mode == "mesh") {
 		return errors.New("packet access requires published address-authorized resources")
 	}
 	p.Sources = nil
@@ -137,6 +137,9 @@ func executionDigest(network string, p PeerRule) string {
 		parts := []any{executionDigest(network, legacy), p.ResourceGrant, p.Binding}
 		if p.Sources != nil {
 			parts = append(parts, p.Sources)
+			if p.Targets != nil {
+				parts = append(parts, p.Targets)
+			}
 		}
 		return model.Digest(parts)
 	}
@@ -155,7 +158,7 @@ func executionDigest(network string, p PeerRule) string {
 	}{connectivity.PlanDigest(network, p.ID, p.Revision, p.Provider, p.Consumer, *p.Execution), p.ServicePolicy, p.Access})
 }
 func validateExecution(p PeerRule) error {
-	packetAccess := p.Protocol == "ip" || p.Access != nil && p.Access.Mode == "packet-listener"
+	packetAccess := (p.Protocol == "ip" || p.Protocol == "route") || p.Access != nil && (p.Access.Mode == "packet-listener" || p.Access.Mode == "mesh")
 	if packetAccess {
 		if p.ResourceGrant == nil || p.ResourceGrant.Schema != 2 || p.Sources == nil {
 			return errors.New("packet v2 source authorization required")
@@ -176,9 +179,20 @@ func validateExecution(p PeerRule) error {
 		if err != nil || def.Ref != g.Service || !g.Enabled || g.Provider != p.Provider || g.Consumer != p.Consumer || !validResourceRef(g.Ref) || !validResourceRef(*p.Binding) || p.Binding.Network != g.Ref.Network || !validGrantLimits(g.Limits) {
 			return errors.New("invalid authoritative grant")
 		}
-		if def.Exit != nil {
+		if def.Network != nil {
+			if p.Targets == nil || p.Sources == nil || p.Targets.RoutingDomain != p.Sources.RoutingDomain {
+				return errors.New("native target policy required")
+			}
+			target, err := model.ResolveSources(g.Ref.Network, p.Provider, &def.Network.Targets, p.Targets.Allocations)
+			if err != nil || model.Digest(target) != model.Digest(p.Targets) {
+				return errors.New("invalid native target policy")
+			}
+		} else if p.Targets != nil {
+			return errors.New("unexpected native target policy")
+		}
+		if serviceFlowPolicy(def) != nil {
 			c := p.Execution.Pipeline
-			if c == nil || !scopeWithin(def.Exit, g.Scope) || !includesStrings(g.Scope.Networks, c.Networks) || !includesStrings(g.Scope.Families, c.Families) || c.DomainTarget && !g.Scope.DomainTarget {
+			if c == nil || !serviceScopeWithin(def, g.Scope) || !includesStrings(g.Scope.Networks, c.Networks) || !includesStrings(g.Scope.Families, c.Families) || c.DomainTarget && !g.Scope.DomainTarget {
 				return errors.New("execution exceeds authoritative scope")
 			}
 		}

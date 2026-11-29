@@ -53,6 +53,9 @@ func validSet(values, allowed []string) bool {
 // AccessCapability plans against service semantics, independently of its legacy
 // source kind. The caller must still negotiate both authenticated manifests.
 func AccessCapability(s model.ServiceDefinition, a model.AccessSpec) (string, Requirement, ExecutionCapability, error) {
+	if s.Kind == "network" {
+		return nativeAccessCapability(s, a)
+	}
 	var req Requirement
 	var cap ExecutionCapability
 	fail := func() (string, Requirement, ExecutionCapability, error) {

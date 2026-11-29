@@ -71,7 +71,23 @@ func resourceRule(state *resourceState, b model.AccessBinding) (PeerRule, error)
 		}
 		p.Sources = &sources
 	}
+	if service.Definition.Network != nil {
+		target, err := model.ResolveSources(state.Network, grant.Provider, &service.Definition.Network.Targets, state.Addresses)
+		if err != nil || !target.ExpiresAt.After(time.Now()) {
+			return p, errors.New("target ownership unavailable")
+		}
+		if p.Sources == nil || p.Sources.RoutingDomain != target.RoutingDomain {
+			return p, errors.New("source and target routing domains differ")
+		}
+		p.Targets = &target
+		if grant.Limits.ByPayload[model.Packet] < 1 {
+			return p, errors.New("native network requires packet budget")
+		}
+	}
 	for _, network := range p.Execution.Pipeline.Networks {
+		if p.Targets != nil {
+			continue
+		}
 		payload := model.Stream
 		if network == "udp" {
 			payload = model.Datagram
@@ -83,6 +99,9 @@ func resourceRule(state *resourceState, b model.AccessBinding) (PeerRule, error)
 	revision := []any{grant, b, service.Definition.Ref}
 	if p.Sources != nil {
 		revision = append(revision, p.Sources)
+		if p.Targets != nil {
+			revision = append(revision, p.Targets)
+		}
 	}
 	p.Revision = model.Digest(revision)
 	if err := validatePeerRule(p, []EnrolledNode{{ID: p.Provider}, {ID: p.Consumer}}); err != nil {
@@ -159,7 +178,7 @@ func (g *Gateway) runtimePeerRules() []PeerRule {
 			}
 			collision := false
 			for _, existing := range out {
-				if existing.Enabled && existing.Consumer == p.Consumer && existing.Listen == p.Listen {
+				if existing.Enabled && existing.Consumer == p.Consumer && p.Listen != "" && existing.Listen == p.Listen {
 					collision = true
 				}
 			}
@@ -213,6 +232,13 @@ func resourceViewFor(s *resourceState, node string) *resourceState {
 	for _, g := range out.Grants {
 		if g.Sources != nil {
 			for _, ref := range g.Sources.Allocations {
+				addressRefs[ref] = true
+			}
+		}
+	}
+	for _, service := range out.Services {
+		if service.Definition.Network != nil {
+			for _, ref := range service.Definition.Network.Targets.Allocations {
 				addressRefs[ref] = true
 			}
 		}

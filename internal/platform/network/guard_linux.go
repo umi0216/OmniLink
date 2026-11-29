@@ -96,52 +96,66 @@ func guardObjects(s GuardSpec, token string) []nftObject {
 		objects = append(objects, nftObject{"rule": nftObject{"family": "inet", "table": table, "chain": chain, "expr": expr}})
 	}
 	for _, direction := range []string{"outbound", "inbound"} {
-		reply := direction == "inbound"
-		if s.Direction == "provider" {
-			reply = !reply
-		}
 		iface := "oifname"
 		if direction == "inbound" {
 			iface = "iifname"
 		}
 		rule(direction, []any{nftMatch(nftMeta(iface), s.Interface, "!="), nftObject{"return": nil}})
-		for _, ipv6 := range []bool{false, true} {
-			src, dst := nftPrefixes(s.Sources, ipv6), nftPrefixes(s.Destinations, ipv6)
-			if len(src) == 0 || len(dst) == 0 {
-				continue
+		for _, scope := range GuardPolicies(s) {
+			reply := direction == "inbound"
+			if scope.Direction == "provider" {
+				reply = !reply
 			}
-			ip := "ip"
-			if ipv6 {
-				ip = "ip6"
-			}
-			for _, protocol := range s.Networks {
-				port := "dport"
-				expr := []any{nftMatch(nftMeta(iface), "@live", "==")}
+			for _, ipv6 := range []bool{false, true} {
+				src, dst := nftPrefixes(scope.Sources, ipv6), nftPrefixes(scope.Destinations, ipv6)
+				if len(src) == 0 || len(dst) == 0 {
+					continue
+				}
+				ip := "ip"
+				if ipv6 {
+					ip = "ip6"
+				}
 				if reply {
-					expr = append(expr, nftMatch(nftObject{"ct": nftObject{"key": "state"}}, "established", "in"), nftMatch(nftObject{"ct": nftObject{"key": "direction"}}, "reply", "=="))
 					src, dst = dst, src
-					port = "sport"
 				}
-				expr = append(expr, nftMatch(nftPayload(ip, "saddr"), nftSet(src), "=="), nftMatch(nftPayload(ip, "daddr"), nftSet(dst), "=="))
-				if len(s.Ports) == 0 {
-					expr = append(expr, nftMatch(nftPayload(protocol, port), 0, "!="))
-				}
-				if len(s.Ports) > 0 {
-					ps := make([]any, len(s.Ports))
-					for i, p := range s.Ports {
-						ps[i] = p
+				for _, protocol := range scope.Networks {
+					expr := []any{nftMatch(nftMeta(iface), "@live", "==")}
+					if reply {
+						expr = append(expr, nftMatch(nftObject{"ct": nftObject{"key": "state"}}, "established", "in"), nftMatch(nftObject{"ct": nftObject{"key": "direction"}}, "reply", "=="))
 					}
-					expr = append(expr, nftMatch(nftPayload(protocol, port), nftSet(ps), "=="))
-				}
-				expr = append(expr, nftObject{"accept": nil})
-				rule(direction, expr)
-				if reply {
-					src, dst = dst, src
+					expr = append(expr, nftMatch(nftPayload(ip, "saddr"), nftSet(src), "=="), nftMatch(nftPayload(ip, "daddr"), nftSet(dst), "=="))
+					if protocol == "icmp" {
+						proto, typ := "icmp", "echo-request"
+						if ipv6 {
+							proto = "icmpv6"
+						}
+						if reply {
+							typ = "echo-reply"
+						}
+						expr = append(expr, nftMatch(nftPayload(proto, "type"), typ, "=="), nftMatch(nftPayload(proto, "code"), 0, "=="))
+					} else {
+						port := "dport"
+						if reply {
+							port = "sport"
+						}
+						if len(scope.Ports) == 0 {
+							expr = append(expr, nftMatch(nftPayload(protocol, port), 0, "!="))
+						} else {
+							ps := make([]any, len(scope.Ports))
+							for i, p := range scope.Ports {
+								ps[i] = p
+							}
+							expr = append(expr, nftMatch(nftPayload(protocol, port), nftSet(ps), "=="))
+						}
+					}
+					expr = append(expr, nftObject{"accept": nil})
+					rule(direction, expr)
 				}
 			}
 		}
 		rule(direction, []any{nftObject{"drop": nil}})
 	}
+
 	return objects
 }
 func (l *Linux) createGuard(ctx context.Context, token string, r Resource) error {
@@ -234,6 +248,17 @@ func canonicalNFT(data []byte, iface string) (map[string][]string, error) {
 func normalizeNFT(v any) any {
 	switch x := v.(type) {
 	case map[string]any:
+		// nft 1.0.x prints code 0 symbolically even for Echo. Normalize only
+		// these exact protocol/field/value equivalents, never unknown expressions.
+		if match, ok := x["match"].(map[string]any); ok {
+			if left, ok := match["left"].(map[string]any); ok {
+				if payload, ok := left["payload"].(map[string]any); ok && payload["field"] == "code" {
+					if payload["protocol"] == "icmp" && match["right"] == "net-unreachable" || payload["protocol"] == "icmpv6" && match["right"] == "no-route" {
+						match["right"] = float64(0)
+					}
+				}
+			}
+		}
 		for k, value := range x {
 			x[k] = normalizeNFT(value)
 		}

@@ -1,0 +1,115 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"net"
+	"slices"
+	"sync"
+	"time"
+
+	"stunturn/internal/mesh"
+	"stunturn/internal/model"
+	"stunturn/internal/transport/budget"
+	"stunturn/internal/transport/packet"
+	"stunturn/internal/transport/stream"
+)
+
+func (m *ClientManager) nativeGuard(p PeerRule) *packet.NativeGuard {
+	sources, _ := model.ParseSourceSet(p.Sources.Prefixes)
+	targets, _ := model.ParseSourceSet(p.Targets.Prefixes)
+	return packet.NewNativeGuard(func(f packet.NativeFlow) error {
+		if err := m.nativeCurrent(p); err != nil {
+			return err
+		}
+		family := "ipv4"
+		if f.Source.Is6() {
+			family = "ipv6"
+		}
+		if !sources.Allows(f.Source) || !targets.Allows(f.Destination) || !slices.Contains(p.Execution.Pipeline.Families, family) || !slices.Contains(p.Execution.Pipeline.Networks, f.Network) {
+			return errors.New("packet exceeds native scope")
+		}
+		if f.Network != "icmp" && !p.ServicePolicy.Network.Ports.Allows(f.DestinationPort) {
+			return errors.New("native target port denied")
+		}
+		return nil
+	})
+}
+func (m *ClientManager) nativeBudget(p PeerRule) (func(), error) {
+	pc := m.peering
+	pc.mu.Lock()
+	defer pc.mu.Unlock()
+	if pc.budgets == nil {
+		pc.budgets = map[string]*budget.Pool{}
+	}
+	service := "native:" + p.Provider + ":" + p.Service
+	grant := "native-grant:" + model.Digest(p.ResourceGrant.Ref)
+	if pc.budgets[service] == nil {
+		pc.budgets[service] = budget.New(model.ResourceLimits{Sessions: 128, ByPayload: map[model.Payload]int{model.Packet: 128}})
+	}
+	if pc.budgets[grant] == nil {
+		pc.budgets[grant] = budget.New(p.ResourceGrant.Limits)
+	}
+	return budget.Group{pc.budgets[service], pc.budgets[grant]}.Acquire(model.Packet)
+}
+func (m *ClientManager) serveNative(ctx context.Context, c net.Conn, p PeerRule, provider bool) error {
+	if err := m.nativeCurrent(p); err != nil {
+		return err
+	}
+	release, err := m.nativeBudget(p)
+	if err != nil {
+		return err
+	}
+	defer release()
+	// Both ends may negotiate before the local helper has completed its plan.
+	deadline := time.NewTimer(45 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if err := m.nativeCurrent(p); err != nil {
+			return err
+		}
+		n := m.native
+		n.mu.Lock()
+		router := n.router
+		n.mu.Unlock()
+		if router != nil {
+			return router.Attach(ctx, mesh.Link{ID: p.ID, Provider: provider, Endpoint: packet.NewStream(stream.Guard(ctx, c, func() error { return m.nativeCurrent(p) }, nil)), Guard: m.nativeGuard(p)})
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return errors.New("native network helper not ready")
+		case <-tick.C:
+		}
+	}
+}
+
+// The consumer initiates one packet stream inside the authenticated transport.
+// There is no public/local TCP proxy listener for a native Mesh binding.
+type nativeListener struct {
+	ctx   context.Context
+	dial  func(context.Context) (net.Conn, error)
+	once  bool
+	stop  chan struct{}
+	close sync.Once
+}
+
+func (n *nativeListener) Accept() (net.Conn, error) {
+	if !n.once {
+		n.once = true
+		ctx, cancel := context.WithTimeout(n.ctx, 8*time.Second)
+		defer cancel()
+		return n.dial(ctx)
+	}
+	select {
+	case <-n.ctx.Done():
+		return nil, n.ctx.Err()
+	case <-n.stop:
+		return nil, net.ErrClosed
+	}
+}
+func (n *nativeListener) Close() error   { n.close.Do(func() { close(n.stop) }); return nil }
+func (n *nativeListener) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)} }

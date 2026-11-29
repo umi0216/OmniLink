@@ -87,6 +87,9 @@ func (l *Linux) Validate(r Request) error {
 			if stage != 0 || !interfaceName.MatchString(s.Name) || s.Name == "ol-exit" || interfaces[s.Name] || s.MTU < 576 || s.MTU > 9000 || len(s.Addresses) > 16 {
 				return errors.New("invalid, repeated or unordered managed interface")
 			}
+			if s.Forward && (!r.Mesh || !r.KernelGuard || v.Kind != TUN) {
+				return errors.New("forwarding requires guarded Mesh TUN")
+			}
 			addresses := map[string]bool{}
 			for _, a := range s.Addresses {
 				p, e := netip.ParsePrefix(a)
@@ -139,6 +142,31 @@ func (l *Linux) Validate(r Request) error {
 				if route.Metric < 1 || route.Metric > 65535 || (route.Blackhole && route.Interface != "") || (!route.Blackhole && !interfaces[route.Interface]) {
 					return errors.New("route must use an owned interface or blackhole")
 				}
+				if route.Source != "" {
+					a, err := netip.ParseAddr(route.Source)
+					if err != nil || a.Is4In6() || a.Is6() != p.Addr().Is6() || route.Blackhole {
+						return errors.New("invalid preferred source")
+					}
+					found := false
+					for _, v := range r.Resources {
+						if v.Kind != TUN {
+							continue
+						}
+						i, _ := spec[InterfaceSpec](v)
+						if i.Name != route.Interface {
+							continue
+						}
+						for _, text := range i.Addresses {
+							v, _ := netip.ParsePrefix(text)
+							if v.Addr() == a {
+								found = true
+							}
+						}
+					}
+					if !found {
+						return errors.New("route source must belong to its owned TUN")
+					}
+				}
 				k := route.Destination + ":" + strconv.Itoa(route.Metric)
 				if seen[k] {
 					return errors.New("duplicate route destination/metric")
@@ -166,6 +194,9 @@ func (l *Linux) Validate(r Request) error {
 				return e
 			}
 			stage = 3
+			if s.Mesh != r.Mesh || s.Mesh && s.BypassService {
+				return errors.New("invalid Mesh routing intent")
+			}
 			family := ruleFamily(s)
 			if family == "" {
 				return errors.New("invalid rule family")
@@ -179,7 +210,7 @@ func (l *Linux) Validate(r Request) error {
 				continue
 			}
 			p, e := prefix(s.Destination)
-			if bypassPriority[family] == 0 || s.Priority <= bypassPriority[family] {
+			if !s.Mesh && (bypassPriority[family] == 0 || s.Priority <= bypassPriority[family]) {
 				return errors.New("PBR requires a preceding service-UID bypass")
 			}
 			if e != nil || p.Bits() == 0 || !privateTable(s.Priority) || rules[s.Priority] {
@@ -206,6 +237,11 @@ func (l *Linux) Validate(r Request) error {
 	}
 	if r.KernelGuard && (len(guards) == 0 || len(guards) != len(interfaces)) {
 		return errors.New("each managed interface requires its own kernel guard")
+	}
+	if r.Mesh {
+		if !r.KernelGuard || len(interfaces) != 1 {
+			return errors.New("Mesh requires one guarded shared TUN")
+		}
 	}
 	return ValidateProviderReturns(r)
 }
@@ -267,6 +303,7 @@ type linkRecord struct {
 	} `json:"linkinfo"`
 }
 type routeRecord struct {
+	Source     string          `json:"prefsrc"`
 	Family     string          `json:"-"`
 	Preference string          `json:"pref"`
 	Unknown    bool            `json:"-"`
@@ -374,6 +411,11 @@ func (l *Linux) Check(ctx context.Context, r Request) error {
 	if e := l.Validate(r); e != nil {
 		return e
 	}
+	if r.Mesh {
+		if err := l.checkMeshPhysical(ctx, r); err != nil {
+			return err
+		}
+	}
 	links, e := l.links(ctx)
 	if e != nil {
 		return e
@@ -456,6 +498,9 @@ func routeArgs(action string, table int, r RouteEntry) []string {
 	if r.Interface != "" {
 		a = append(a, "dev", r.Interface)
 	}
+	if r.Source != "" {
+		a = append(a, "src", r.Source)
+	}
 	return a
 }
 func (l *Linux) ruleArgs(action string, s RuleSpec) []string {
@@ -509,6 +554,9 @@ func (l *Linux) Create(ctx context.Context, _ Owner, token string, r Resource) e
 				return e
 			}
 		}
+		if e = l.setForward(s); e != nil {
+			return e
+		}
 		return unix.IoctlSetInt(fd, unix.TUNSETPERSIST, 1)
 	case Route:
 		s, _ := spec[RouteSpec](r)
@@ -558,7 +606,7 @@ func routeMatches(x routeRecord, s RouteEntry) bool {
 	if familyOf(s.Destination) == "ipv6" && s.Blackhole && s.Interface == "" && x.Dev == "lo" && (x.Type == "blackhole" || x.Type == "6") {
 		x.Dev = ""
 	}
-	return dst == s.Destination && x.Dev == s.Interface && (x.Type == "blackhole" || x.Type == "6") == s.Blackhole && (x.Type == "" || x.Type == "unicast" || x.Type == "blackhole" || x.Type == "1" || x.Type == "6") && x.Metric == s.Metric && number(x.Protocol, 242) && x.Gateway == "" && len(x.Nexthops) == 0
+	return x.Source == s.Source && dst == s.Destination && x.Dev == s.Interface && (x.Type == "blackhole" || x.Type == "6") == s.Blackhole && (x.Type == "" || x.Type == "unicast" || x.Type == "blackhole" || x.Type == "1" || x.Type == "6") && x.Metric == s.Metric && number(x.Protocol, 242) && x.Gateway == "" && len(x.Nexthops) == 0
 }
 func (l *Linux) ruleMatches(x ruleRecord, s RuleSpec) bool {
 	if x.Family != "" && x.Family != ruleFamily(s) || x.Unknown || x.SrcLen != nil && *x.SrcLen != 0 {
@@ -608,6 +656,11 @@ func (l *Linux) inspect(ctx context.Context, token string, r Resource, complete 
 			}
 			if x.MTU != s.MTU || !slices.Contains(x.Flags, "UP") {
 				return errors.New("interface configuration changed")
+			}
+			if complete {
+				if err := l.checkForward(s); err != nil {
+					return err
+				}
 			}
 			return l.checkAddresses(ctx, s, complete)
 		}
@@ -792,7 +845,7 @@ func (v *routeRecord) UnmarshalJSON(b []byte) error {
 	}
 	for key := range fields {
 		switch key {
-		case "type", "dst", "dev", "table", "protocol", "scope", "metric", "flags", "pref":
+		case "type", "dst", "dev", "table", "protocol", "scope", "metric", "flags", "pref", "prefsrc":
 		default:
 			v.Unknown = true
 		}

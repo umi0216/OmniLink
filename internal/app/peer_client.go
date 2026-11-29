@@ -226,7 +226,7 @@ func (m *ClientManager) maintainPeers(ctx context.Context, state clientIdentity,
 					for _, s := range report.Services {
 						if s.ID == rule.Service && s.Enabled {
 							target = s.Target
-							if s.Kind == "exit" || s.Kind == "network-exit" {
+							if s.Kind == "exit" || s.Kind == "network-exit" || s.Kind == "network" {
 								target = "exit:" + s.ID
 							}
 						}
@@ -371,6 +371,11 @@ func (c *wsDatagrams) Write(b []byte) (int, error) {
 func (c *wsDatagrams) Close() error { return c.conn.CloseNow() }
 
 func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, client *http.Client, headers http.Header, rule PeerRule, target string) error {
+	if rule.Targets != nil {
+		var stop context.CancelFunc
+		parent, stop = context.WithDeadline(parent, rule.Targets.ExpiresAt)
+		defer stop()
+	}
 	if rule.Sources != nil {
 		var cancelSource context.CancelFunc
 		parent, cancelSource = context.WithDeadline(parent, rule.Sources.ExpiresAt)
@@ -534,11 +539,23 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 		if lastError == "" {
 			lastError = pathNote
 		}
-		m.peering.status(PeerStatus{Execution: rule.Execution, Negotiated: rule.Execution != nil, Name: rule.Name, Listen: rule.Listen, Role: peerRole(rule, state.NodeID), Rule: rule.ID, Revision: rule.Revision, State: "ready", Error: lastError, Path: observe(), RTT: float64(rtt.Load()) / 1e6, Active: active.Load()})
+		phase := "ready"
+		if rule.Protocol == "route" {
+			m.native.mu.Lock()
+			nativeReady := m.native.router != nil && m.native.router.HasLink(rule.ID)
+			m.native.mu.Unlock()
+			if !nativeReady {
+				phase = "connecting"
+				if lastError == "" {
+					lastError = "等待原生网络接口"
+				}
+			}
+		}
+		m.peering.status(PeerStatus{Execution: rule.Execution, Negotiated: rule.Execution != nil, Name: rule.Name, Listen: rule.Listen, Role: peerRole(rule, state.NodeID), Rule: rule.ID, Revision: rule.Revision, State: phase, Error: lastError, Path: observe(), RTT: float64(rtt.Load()) / 1e6, Active: active.Load()})
 	}
 	probeAddress := netip.AddrPortFrom(connectivity.GatewayIP, connectivity.TunnelPort+1)
 	var localAccess *access.Session
-	if !provider && rule.Access != nil {
+	if !provider && rule.Access != nil && rule.Protocol != "route" {
 		localAccess = m.newAccessSession(rule, tunnel)
 	}
 	var listener net.Listener
@@ -591,7 +608,11 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 			return errors.New("对端加密握手失败")
 		}
 		rtt.Store(time.Since(start).Nanoseconds())
-		if localAccess != nil {
+		if rule.Protocol == "route" {
+			listener = &nativeListener{ctx: ctx, stop: make(chan struct{}), dial: func(c context.Context) (net.Conn, error) {
+				return tunnel.Net.DialContextTCPAddrPort(c, netip.AddrPortFrom(connectivity.GatewayIP, connectivity.TunnelPort))
+			}}
+		} else if localAccess != nil {
 			listener, err = localAccess.Listen()
 		} else {
 			listener, err = net.Listen("tcp", rule.Listen)
@@ -625,6 +646,14 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 	for {
 		incoming, err := listener.Accept()
 		if err != nil {
+			if rule.Protocol == "route" {
+				errorMu.Lock()
+				message := dialError
+				errorMu.Unlock()
+				if message != "" {
+					return errors.New(message)
+				}
+			}
 			return err
 		}
 		select {
@@ -638,6 +667,17 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 			defer streams.Done()
 			defer func() { <-slots }()
 			defer incoming.Close()
+			if rule.Protocol == "route" {
+				active.Add(1)
+				defer active.Add(-1)
+				if e := m.serveNative(ctx, incoming, rule, provider); e != nil {
+					errorMu.Lock()
+					dialError = e.Error()
+					errorMu.Unlock()
+				}
+				cancel()
+				return
+			}
 			if localAccess != nil {
 				active.Add(1)
 				defer active.Add(-1)

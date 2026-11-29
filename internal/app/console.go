@@ -123,6 +123,8 @@ func (g *Gateway) ConsoleHandler() http.Handler {
 	mux.HandleFunc("POST /api/resources/activate", protected(g.activateResources))
 	mux.HandleFunc("POST /api/resources/addresses/activate", protected(g.activateAddresses))
 	mux.HandleFunc("POST /api/resources/dual-stack/activate", protected(g.activateDualStack))
+	mux.HandleFunc("POST /api/resources/mesh-grants", protected(g.meshGrants))
+	mux.HandleFunc("POST /api/resources/native-network/activate", protected(g.activateNativeNetwork))
 	mux.HandleFunc("POST /api/resources/ipam/activate", protected(g.activateIPAM))
 	mux.HandleFunc("POST /api/resources/pools", protected(g.createPool))
 	mux.HandleFunc("DELETE /api/resources/pools/{id}", protected(g.disablePool))

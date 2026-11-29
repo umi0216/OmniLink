@@ -28,6 +28,9 @@ RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
 RestrictNamespaces=true
 LockPersonality=true
 ReadWritePaths=/run/omnilink-network /var/lib/omnilink-network
+# Forwarding changes are limited by the helper to its owned ol-* interfaces.
+ReadWritePaths=/proc/sys/net/ipv4/conf -/proc/sys/net/ipv6/conf
+ReadOnlyPaths=/proc/sys/net/ipv4/conf/all /proc/sys/net/ipv4/conf/default -/proc/sys/net/ipv6/conf/all -/proc/sys/net/ipv6/conf/default
 
 [Install]
 WantedBy=multi-user.target

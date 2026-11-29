@@ -83,6 +83,11 @@ func (s *resourceState) validate() error {
 		if err != nil || validateTCPService(v.Local) != nil || v.Local.ID == "" || v.Definition.Owner == "" || !v.Local.Enabled || model.Digest(expected) != model.Digest(v.Definition) || seen[v.Definition.Ref] {
 			return errors.New("invalid immutable published service")
 		}
+		if v.Definition.Network != nil {
+			if _, err := s.networkTargetPolicy(v.Definition, false); err != nil {
+				return err
+			}
+		}
 		seen[v.Definition.Ref] = true
 	}
 	ids := map[string]bool{}
@@ -93,7 +98,7 @@ func (s *resourceState) validate() error {
 		}
 		ids[g.Ref.ID] = true
 		if g.Sources != nil {
-			if s.Schema < 2 || g.Schema != 2 || service.Definition.Kind != "egress" {
+			if s.Schema < 2 || g.Schema != 2 || (service.Definition.Kind != "egress" && service.Definition.Kind != "network") {
 				return errors.New("source grant requires address schema 2")
 			}
 			structural := append([]model.AddressAllocation(nil), s.Addresses...)
@@ -103,10 +108,10 @@ func (s *resourceState) validate() error {
 			if _, err := model.ResolveSources(s.Network, g.Consumer, g.Sources, structural); err != nil {
 				return err
 			}
-		} else if g.Schema == 2 {
+		} else if g.Schema == 2 || service.Definition.Network != nil {
 			return errors.New("source grant missing address policy")
 		}
-		if (service.Definition.Kind == "egress" && (g.Scope == nil || !scopeWithin(service.Definition.Exit, g.Scope))) || (service.Definition.Kind == "port" && g.Scope != nil) {
+		if ((service.Definition.Kind == "egress" || service.Definition.Kind == "network") && !serviceScopeWithin(service.Definition, g.Scope)) || (service.Definition.Kind == "port" && g.Scope != nil) {
 			return errors.New("invalid grant traffic scope")
 		}
 	}
@@ -275,7 +280,7 @@ func validGrantLimits(l model.ResourceLimits) bool {
 		return false
 	}
 	for k, n := range l.ByPayload {
-		if (k != model.Stream && k != model.Datagram) || n < 1 || n > 128 || (k == model.Datagram && n > 64) {
+		if (k != model.Stream && k != model.Datagram && k != model.Packet) || n < 1 || n > 128 || (k == model.Datagram && n > 64) {
 			return false
 		}
 	}

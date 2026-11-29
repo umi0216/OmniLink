@@ -74,9 +74,9 @@ func NewICE(c ICEConfig) (*ice.Agent, error) {
 	cfg := &ice.AgentConfig{Urls: urls, NetworkTypes: []ice.NetworkType{ice.NetworkTypeUDP4, ice.NetworkTypeUDP6},
 		CandidateTypes: types, MulticastDNSMode: ice.MulticastDNSModeDisabled, PortMin: c.PortMin, PortMax: c.PortMax,
 		DisconnectedTimeout: &disconnected, FailedTimeout: &failed, STUNGatherTimeout: &gather, IncludeLoopback: c.IncludeLoopback}
-	if c.Interface != "" {
-		cfg.InterfaceFilter = func(name string) bool { return name == c.Interface }
-	}
+	// Never bootstrap an underlying connection through OmniLink's own overlay.
+	// Managed interfaces have the reserved ol- prefix, including Mesh TUNs.
+	cfg.InterfaceFilter = func(name string) bool { return iceInterfaceAllowed(c.Interface, name) }
 	return ice.NewAgent(cfg)
 }
 
@@ -149,4 +149,8 @@ func Observe(a *ice.Agent, c *ice.Conn, id string, since time.Time) Path {
 		}
 	}
 	return p
+}
+
+func iceInterfaceAllowed(selected, name string) bool {
+	return !strings.HasPrefix(name, "ol-") && (selected == "" || name == selected)
 }

@@ -48,7 +48,7 @@ func (m *ClientManager) capabilities() NodeCapabilities {
 }
 func (m *ClientManager) serviceEnabled(s TCPService) bool {
 	c := m.capabilities()
-	if s.Kind == "network-exit" && !m.roles.Has("router") {
+	if (s.Kind == "network-exit" || s.Kind == "network") && !m.roles.Has("router") {
 		return false
 	}
 	if s.Kind == "exit" || s.Kind == "network-exit" {
@@ -69,6 +69,9 @@ func (m *ClientManager) peerReport() peerReport {
 	r.ExecutionCapabilities = append(r.ExecutionCapabilities, connectivity.PacketTCPCapability())
 	_, dual := connectivity.DualStackPacketCapability()
 	r.ExecutionCapabilities = append(r.ExecutionCapabilities, dual, connectivity.DualStackTCPCapability())
+	if m.config.NetworkSocket != "" {
+		r.ExecutionCapabilities = append(r.ExecutionCapabilities, connectivity.NativePacketCapability())
+	}
 	filtered := []TCPService{}
 	for _, s := range r.Services {
 		if m.serviceEnabled(s) {

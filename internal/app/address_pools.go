@@ -95,7 +95,7 @@ func (g *Gateway) activateIPAM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := g.store.update(func(d *DiskState) error {
-		d.Resources.Schema = 4
+		d.Resources.Schema = max(d.Resources.Schema, 4)
 		audit(d, "ipam.activate", d.Resources.Network)
 		return nil
 	})

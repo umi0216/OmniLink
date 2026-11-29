@@ -30,7 +30,11 @@ func bindingChoices(state *resourceState, g model.AccessGrant, consumer string) 
 		return nil
 	}
 	choices := []bindingChoice{}
-	if service.Definition.Kind == "port" {
+	if service.Definition.Network != nil {
+		if g.Scope != nil {
+			choices = append(choices, bindingChoice{ID: "mesh", Label: "原生 Mesh", Access: model.AccessSpec{Mode: "mesh", Protocol: "ip-native", Networks: g.Scope.Networks, Families: g.Scope.Families, Adapters: []string{connectivity.NativePacketAdapter}}})
+		}
+	} else if service.Definition.Kind == "port" {
 		choices = append(choices, bindingChoice{ID: "tcp", Label: "TCP 端口", Access: model.AccessSpec{Mode: "port", Protocol: "tcp", Listen: "127.0.0.1:18080"}})
 	} else {
 		families := []string{}
@@ -123,7 +127,7 @@ func (m *ClientManager) planBinding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, other := range s.disk.Bindings {
-		if other.Enabled && other.Access.Listen == b.Access.Listen {
+		if other.Enabled && b.Access.Listen != "" && other.Access.Listen == b.Access.Listen {
 			httpx.Error(w, 409, errors.New("本机入口已占用"))
 			return
 		}

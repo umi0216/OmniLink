@@ -57,14 +57,15 @@ type PortSpec struct {
 // The envelope is shared by all service types. Type-specific policy is not
 // inferred from the consumer's access mode. Unsupported specs fail closed.
 type ServiceDefinition struct {
-	Schema  int         `json:"schema"`
-	Ref     ResourceRef `json:"ref"`
-	Owner   string      `json:"owner"`
-	Kind    string      `json:"kind"`
-	Name    string      `json:"name"`
-	Enabled bool        `json:"enabled"`
-	Port    *PortSpec   `json:"port,omitempty"`
-	Exit    *ExitPolicy `json:"egress,omitempty"`
+	Network *NetworkPolicy `json:"network_service,omitempty"`
+	Schema  int            `json:"schema"`
+	Ref     ResourceRef    `json:"ref"`
+	Owner   string         `json:"owner"`
+	Kind    string         `json:"kind"`
+	Name    string         `json:"name"`
+	Enabled bool           `json:"enabled"`
+	Port    *PortSpec      `json:"port,omitempty"`
+	Exit    *ExitPolicy    `json:"egress,omitempty"`
 }
 type ResourceLimits struct {
 	Sessions  int             `json:"sessions"`
@@ -137,7 +138,19 @@ func NormalizeLegacyService(network, owner string, s Service) (ServiceDefinition
 			seen[f] = true
 		}
 	}
+	if s.Kind != "network" && s.Network != nil {
+		return d, errors.New("unexpected network policy")
+	}
 	switch s.Kind {
+	case "network":
+		if s.Network == nil || s.Target != "" || len(s.Hosts) > 0 || len(s.Ports) > 0 || s.Name == "" || len(s.Name) > 100 || len(s.ID) > 64 {
+			return d, errors.New("invalid network service")
+		}
+		if err := s.Network.Validate(); err != nil {
+			return d, err
+		}
+		d.Kind = "network"
+		d.Network = s.Network
 	case "", "tcp":
 		if s.Target == "" || len(s.Hosts) > 0 || len(s.Ports) > 0 {
 			return d, errors.New("invalid port service")

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -41,8 +42,25 @@ func operationsFixture(t *testing.T) (*Gateway, *httptest.Server, string, string
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewTLSServer(g.ConsoleHandler())
-	t.Cleanup(server.Close)
+	// HTTP Server.Close does not wait for hijacked WebSocket handlers. Let
+	// their deferred shell-close audit finish before removing the state dir.
+	var handlers sync.WaitGroup
+	handler := g.ConsoleHandler()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlers.Add(1)
+		defer handlers.Done()
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(func() {
+		server.Close()
+		done := make(chan struct{})
+		go func() { handlers.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("operation handlers did not finish before fixture cleanup")
+		}
+	})
 	cookie, csrf := login(t, g)
 	return g, server, cookie, csrf, dirs[0], dirs[1]
 }

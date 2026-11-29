@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const resourceVersion = 4
+const resourceVersion = 5
 
 func (p *nodePlane) resourcePeerReady(ctx context.Context, id string, minimum ...int) error {
 	if id == p.config.ID {
@@ -146,6 +146,11 @@ func (g *Gateway) publishService(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		if def.Network != nil {
+			if _, err := s.networkTargetPolicy(def, true); err != nil {
+				return err
+			}
+		}
 		ref = def.Ref
 		if v, exists := s.service(ref); exists {
 			if v.Definition.Owner != node.ID || v.Revoked {
@@ -192,25 +197,39 @@ func createResourceGrant(s *resourceState, in grantRequest) (model.AccessGrant, 
 	limits := in.Limits
 	if limits.Sessions == 0 && len(limits.ByPayload) == 0 {
 		limits = defaultGrantLimits()
+		if v.Definition.Network != nil {
+			limits = model.ResourceLimits{Sessions: 8, ByPayload: map[model.Payload]int{model.Packet: 8}}
+		}
 	}
 	if !validGrantLimits(limits) {
 		return model.AccessGrant{}, errors.New("invalid grant limits")
 	}
 	scope := in.Scope
-	if v.Definition.Exit != nil {
+	if policy := serviceFlowPolicy(v.Definition); policy != nil {
 		if scope == nil {
-			scope = &model.FlowScope{Networks: append([]string(nil), v.Definition.Exit.Networks...), Families: append([]string(nil), v.Definition.Exit.Families...), DomainTarget: true}
+			scope = &model.FlowScope{Networks: append([]string(nil), policy.Networks...), Families: append([]string(nil), policy.Families...), DomainTarget: v.Definition.Network == nil}
 		}
-		if !scopeWithin(v.Definition.Exit, scope) {
+		if !serviceScopeWithin(v.Definition, scope) {
 			return model.AccessGrant{}, errors.New("grant exceeds service capabilities")
 		}
 	} else if scope != nil {
 		return model.AccessGrant{}, errors.New("port grants do not have an exit scope")
 	}
+	if v.Definition.Network != nil {
+		if in.Sources == nil {
+			return model.AccessGrant{}, errors.New("native network source authorization required")
+		}
+		if _, err := s.networkTargetPolicy(v.Definition, true); err != nil {
+			return model.AccessGrant{}, err
+		}
+		if in.Sources.RoutingDomain != v.Definition.Network.Targets.RoutingDomain {
+			return model.AccessGrant{}, errors.New("network domains differ")
+		}
+	}
 	ref := model.ResourceRef{Network: s.Network, ID: resourceRefID(s.Network, "grant", in.ID), Revision: model.Digest(in)}
 	schema := 1
 	if in.Sources != nil {
-		if s.Schema < 2 || v.Definition.Kind != "egress" {
+		if s.Schema < 2 || (v.Definition.Kind != "egress" && v.Definition.Kind != "network") {
 			return model.AccessGrant{}, errors.New("source authorization requires address schema 2")
 		}
 		policy, err := model.ResolveSources(s.Network, in.Consumer, in.Sources, s.Addresses)

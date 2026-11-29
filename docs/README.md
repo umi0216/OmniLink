@@ -5,7 +5,7 @@
 - [工程结构、模块依赖与代码审查](architecture/engineering.md)：修改代码前先看这里。
 - [统一连接平台](architecture/connectivity-platform.md)：长期目标与分阶段验收，不能视为全部已经实现。
 - [统一节点设计](architecture/unified-nodes.md)：节点能力、出口与控制面演进。
-- [地址授权与 Packet 会话](architecture/address-authorization.md)：源 IP/CIDR、地址所有权、回程、旧协议适配边界及故障验收；新版源集合基础已实现，完整 Mesh/原生路由继续推进。
+- [地址授权与 Packet 会话](architecture/address-authorization.md)：源 IP/CIDR、地址所有权、回程、旧协议适配边界及故障验收；新版源集合与原生 Mesh 已接入。
 - [网络管理、Mesh 与协议扩展账本](architecture/network-mesh-roadmap.md)：统一实施顺序和各阶段真实状态。
 - [统一出口与流量接入解耦](architecture/egress-access-separation.md)：首版源码差距、统一服务/授权/接入模型、协议能力适配、兼容迁移及分阶段验收；基础契约、独立资源与迁移 API 已实现，界面已切换到独立资源流程。
 - [控制面与数据面统一重构方案](architecture/control-data-separation.md)：九条原则、角色与拓扑解耦、源码差距、实施顺序及故障测试；统一维护 schema v2 的实施进度及验收边界。
@@ -56,3 +56,6 @@
 
 - [双栈包接入](guides/dual-stack.md)
 - [双栈专项验收](validation/dual-stack.md)
+
+- [原生 Mesh 操作](guides/native-mesh.md)：虚拟地址、组网授权、共享 TUN 与内部 DNS。
+- [原生 Mesh 验收](validation/native-mesh.md)：真实六方向双栈互访、包安全与控制故障。

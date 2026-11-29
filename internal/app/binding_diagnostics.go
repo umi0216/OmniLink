@@ -95,10 +95,14 @@ func (m *ClientManager) bindingRead(consumer string, now time.Time) map[string]a
 	s := m.bindings
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	managed := []string{}
 	statuses := map[string]PeerStatus{}
 	diagnostics := map[string]bindingDiagnostic{}
 	valid := s.view != nil && s.lease.Valid(now)
 	for _, b := range s.disk.Bindings {
+		if b.Access.Mode == "mesh" && b.Ref.ID == meshBindingID(b.Ref.Network, consumer, b.Grant) {
+			managed = append(managed, b.Ref.ID)
+		}
 		rule := rules[b.Ref]
 		status := observed[rule.ID]
 		diagnostics[b.Ref.ID] = diagnoseBinding(b, consumer, s.view, valid, rule, status, now)
@@ -106,5 +110,5 @@ func (m *ClientManager) bindingRead(consumer string, now time.Time) map[string]a
 			statuses[b.Ref.ID] = status
 		}
 	}
-	return map[string]any{"bindings": append([]model.AccessBinding{}, s.disk.Bindings...), "resources": s.view, "valid_until": s.until, "authorization_valid": valid, "statuses": statuses, "diagnostics": diagnostics}
+	return map[string]any{"managed_by_mesh": managed, "bindings": append([]model.AccessBinding{}, s.disk.Bindings...), "resources": s.view, "valid_until": s.until, "authorization_valid": valid, "statuses": statuses, "diagnostics": diagnostics}
 }

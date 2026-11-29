@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
+	"strings"
 	"stunturn/internal/model"
 	"stunturn/internal/transport/packet"
 	"time"
@@ -66,6 +67,19 @@ func (m *ClientManager) networkAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		data, _ := json.Marshal(value)
+		r.Body = io.NopCloser(bytes.NewReader(data))
+	}
+	if r.Method == "POST" && (action == "recover" || action == "confirm") {
+		var ref network.TransactionRef
+		if err := httpx.Decode(w, r, &ref); err != nil {
+			httpx.Error(w, 400, err)
+			return
+		}
+		if strings.HasPrefix(ref.Owner.Binding, "mesh-") && m.native.config().Enabled {
+			httpx.Error(w, 409, errors.New("请在 Mesh 配置中停用自动管理"))
+			return
+		}
+		data, _ := json.Marshal(ref)
 		r.Body = io.NopCloser(bytes.NewReader(data))
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)

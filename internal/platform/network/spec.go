@@ -1,11 +1,13 @@
 package network
 
 type InterfaceSpec struct {
+	Forward   bool     `json:"forward,omitempty"`
 	Name      string   `json:"name"`
 	MTU       int      `json:"mtu"`
 	Addresses []string `json:"addresses"`
 }
 type RouteEntry struct {
+	Source      string `json:"source,omitempty"`
 	Destination string `json:"destination"`
 	Interface   string `json:"interface,omitempty"`
 	Blackhole   bool   `json:"blackhole,omitempty"`
@@ -16,6 +18,7 @@ type RouteSpec struct {
 	Routes []RouteEntry `json:"routes"`
 }
 type RuleSpec struct {
+	Mesh          bool   `json:"mesh,omitempty"`
 	Family        string `json:"family,omitempty"`
 	BypassService bool   `json:"bypass_service,omitempty"`
 	Table         int    `json:"table"`

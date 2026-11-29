@@ -40,6 +40,9 @@ func (m *ClientManager) authorizedPeerService(rule PeerRule) (model.Service, err
 
 // Caller holds p.mu. Authority is cached locally, never fetched per packet.
 func (p *peerClient) checkGrantLocked(rule PeerRule) error {
+	if rule.Targets != nil && !time.Now().Before(rule.Targets.ExpiresAt) {
+		return errors.New("target authorization expired")
+	}
 	if rule.Sources != nil && !time.Now().Before(rule.Sources.ExpiresAt) {
 		return errors.New("source authorization expired")
 	}

@@ -53,6 +53,7 @@ await context.route('**/api/**',async route=>{const req=route.request(),url=new 
  else if(key==='/local/binding-plan')data={preview_only:true,execution:{support:body.binding.access.adapters?'adapted':'native'},network_applied:false};
  else if(key==='/local/bindings'&&method==='POST'){data={...body.binding,ref:ref('binding-'+localBindings.length),consumer:'self'};localBindings.push(data);}
  else if(key.startsWith('/local/bindings/')&&method==='PUT'){const i=localBindings.findIndex(b=>b.ref.id===key.split('/').at(-1));localBindings[i]={...body.binding,ref:{...body.binding.ref,revision:'next'}};data=localBindings[i];}
+ else if(key==='/local/mesh')data={config:{enabled:false},state:'stopped',links:0,node_id:'self'};
  else if(key==='/local/bindings')data={bindings:localBindings,resources:resourceState,statuses:{},diagnostics:diagnostics()};
 
  else if(key==='/peers'&&method==='POST'){rules.push({...body,id:'new-grant',revision:'1'});data={ok:true};}

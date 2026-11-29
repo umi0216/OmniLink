@@ -57,6 +57,7 @@ type clientIdentity struct {
 	Token        string                `json:"token,omitempty"`
 }
 type ClientManager struct {
+	native   *nativeMesh
 	bindings *bindingStore
 	// Process-local dial dependency; never configurable over the node API.
 	exitDial      func(context.Context, string, string) (net.Conn, error)
@@ -128,6 +129,10 @@ func NewClientManager(c ClientConfig) (*ClientManager, error) {
 		return nil, err
 	}
 	m.bindings, err = openBindings(c.StatePath + ".bindings.json")
+	if err != nil {
+		return nil, err
+	}
+	m.native, err = openNativeMesh(c.StatePath + ".mesh.json")
 	if err != nil {
 		return nil, err
 	}
@@ -347,6 +352,9 @@ func (m *ClientManager) Handler() http.Handler {
 		httpx.Reply(w, 200, map[string]bool{"ok": true})
 	}))
 	mux.HandleFunc("GET /api/state", protected(m.state))
+	mux.HandleFunc("GET /api/mesh", protected(m.meshAPI))
+	mux.HandleFunc("POST /api/mesh", protected(m.meshAPI))
+	mux.HandleFunc("POST /api/mesh/{operation}", protected(m.meshAPI))
 	mux.HandleFunc("GET /api/network", protected(m.networkAPI))
 	mux.HandleFunc("POST /api/network/{operation}", protected(m.networkAPI))
 	mux.HandleFunc("GET /api/cluster", protected(func(w http.ResponseWriter, r *http.Request) {
@@ -492,7 +500,9 @@ func (m *ClientManager) maintain(ctx context.Context) {
 	networkCtx, networkCancel := context.WithCancel(ctx)
 	networkDone := make(chan struct{})
 	go func() { defer close(networkDone); m.maintainNetwork(networkCtx) }()
-	defer func() { networkCancel(); <-networkDone }()
+	meshDone := make(chan struct{})
+	go func() { defer close(meshDone); m.maintainMesh(networkCtx) }()
+	defer func() { networkCancel(); <-networkDone; <-meshDone }()
 	for ctx.Err() == nil {
 		m.mu.Lock()
 		state := m.identity

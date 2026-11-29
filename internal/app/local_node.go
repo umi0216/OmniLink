@@ -27,6 +27,12 @@ func (g *Gateway) localNodeAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.PathValue("action") {
+	case "mesh":
+		if r.Method == "GET" || r.Method == "POST" {
+			r.SetPathValue("operation", r.PathValue("id"))
+			g.local.meshAPI(w, r)
+			return
+		}
 	case "publish-service":
 		if r.Method == "POST" && r.PathValue("id") != "" {
 			g.local.publishLocalService(w, r)

@@ -40,6 +40,7 @@ type Resource struct {
 	Spec json.RawMessage `json:"spec"`
 }
 type Request struct {
+	Mesh        bool       `json:"mesh,omitempty"`
 	KernelGuard bool       `json:"kernel_guard,omitempty"`
 	Owner       Owner      `json:"owner"`
 	Revision    string     `json:"revision"`
