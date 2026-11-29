@@ -20,6 +20,18 @@ func Handler(m *Transactions) http.Handler {
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
 		httpx.Reply(w, 200, map[string]any{"available": true, "capabilities": m.Capabilities(r.Context()), "transactions": m.List()})
 	})
+	mux.HandleFunc("POST /lease", func(w http.ResponseWriter, r *http.Request) {
+		var v GuardLease
+		if e := httpx.Decode(w, r, &v); e != nil {
+			httpx.Error(w, 400, e)
+			return
+		}
+		if e := m.Renew(r.Context(), v); e != nil {
+			httpx.Error(w, 409, e)
+			return
+		}
+		httpx.Reply(w, 200, map[string]bool{"ok": true})
+	})
 	mux.HandleFunc("POST /plan", func(w http.ResponseWriter, r *http.Request) {
 		var v Request
 		if e := httpx.Decode(w, r, &v); e != nil {

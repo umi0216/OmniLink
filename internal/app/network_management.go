@@ -21,6 +21,10 @@ func (m *ClientManager) networkAPI(w http.ResponseWriter, r *http.Request) {
 	if action == "" {
 		action = "status"
 	}
+	if action == "lease" {
+		httpx.Error(w, 403, errors.New("内核许可仅由授权执行器续期"))
+		return
+	}
 	if m.config.NetworkSocket == "" {
 		if r.Method == "GET" && action == "status" {
 			httpx.Reply(w, 200, map[string]any{"available": false, "reason": "未启用网络助手", "transactions": []any{}})
@@ -37,6 +41,12 @@ func (m *ClientManager) networkAPI(w http.ResponseWriter, r *http.Request) {
 				httpx.Error(w, 400, err)
 				return
 			}
+			prepared, _, err := m.prepareKernelGuard(request, true)
+			if err != nil {
+				httpx.Error(w, 409, err)
+				return
+			}
+			request = prepared
 			value = request
 		} else {
 			var plan network.Plan
@@ -45,6 +55,10 @@ func (m *ClientManager) networkAPI(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			request = plan.Request
+			if _, _, err := m.prepareKernelGuard(request, false); err != nil {
+				httpx.Error(w, 409, err)
+				return
+			}
 			value = plan
 		}
 		if err := m.validateNetworkBinding(request); err != nil {
@@ -75,6 +89,9 @@ func (g *Gateway) networkAPI(w http.ResponseWriter, r *http.Request) {
 
 func (m *ClientManager) validateNetworkBinding(r network.Request) error {
 	if r.Owner.Network == "local-system" && r.Owner.Node == "local" {
+		if r.KernelGuard {
+			return errors.New("内核守卫需要已授权的包接入")
+		}
 		for _, v := range r.Resources {
 			if v.Kind != network.TUN && v.Kind != network.TAP {
 				return errors.New("路由配置需要本机包接入")

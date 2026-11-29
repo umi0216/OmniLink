@@ -22,10 +22,12 @@ import (
 )
 
 // Linux changes only newly allocated ol-* interfaces, private route tables and
-// explicit destination rules. No shell, sysctl, firewall, DNS or main-table writes.
+// explicit destination rules, with optional owned-interface kernel guards.
+// No shell, sysctl, user firewall, DNS or main-table writes.
 type Linux struct {
 	uid int
 	ip  string
+	nft string
 }
 
 var interfaceName = regexp.MustCompile(`^ol-[a-z0-9-]{1,12}$`)
@@ -42,7 +44,7 @@ func NewLinux(uid int) (*Linux, error) {
 }
 func (l *Linux) Capabilities(context.Context) []Capability {
 	_, err := os.Stat("/dev/net/tun")
-	return []Capability{{Kind: TUN, Available: err == nil}, {Kind: TAP, Available: err == nil}, {Kind: Route, Available: true}, {Kind: Rule, Available: true}, {Kind: Firewall, Reason: "disabled"}, {Kind: NAT, Reason: "disabled"}, {Kind: DNS, Reason: "not implemented"}}
+	return []Capability{{Kind: TUN, Available: err == nil}, {Kind: TAP, Available: err == nil}, {Kind: Route, Available: true}, {Kind: Rule, Available: true}, {Kind: Firewall, Available: l.nft != "", Reason: guardReason(l.nft)}, {Kind: NAT, Reason: "disabled"}, {Kind: DNS, Reason: "not implemented"}}
 }
 func spec[T any](r Resource) (T, error) {
 	var s T
@@ -73,6 +75,7 @@ func (l *Linux) Validate(r Request) error {
 	tables := map[int]RouteSpec{}
 	rules := map[int]bool{}
 	stage := 0
+	guards := map[string]bool{}
 	bypassPriority := map[string]int{}
 	for _, v := range r.Resources {
 		switch v.Kind {
@@ -97,15 +100,33 @@ func (l *Linux) Validate(r Request) error {
 			}
 			interfaces[s.Name] = true
 			mtus[s.Name] = s.MTU
+		case Firewall:
+			s, e := spec[GuardSpec](v)
+			if e != nil {
+				return e
+			}
+			if l.nft == "" || !r.KernelGuard || stage > 1 || !interfaces[s.Interface] || guards[s.Interface] {
+				return errors.New("guard requires opt-in and an owned interface before routes")
+			}
+			if e = ValidateGuard(s); e != nil {
+				return e
+			}
+			for _, i := range r.Resources {
+				if i.Kind == TAP {
+					return errors.New("kernel IP guard does not support TAP")
+				}
+			}
+			guards[s.Interface] = true
+			stage = 1
 		case Route:
 			s, e := spec[RouteSpec](v)
 			if e != nil {
 				return e
 			}
-			if stage > 1 || !privateTable(s.Table) || len(s.Routes) == 0 || len(s.Routes) > 64 {
+			if stage > 2 || !privateTable(s.Table) || len(s.Routes) == 0 || len(s.Routes) > 64 {
 				return errors.New("invalid or unordered private route table")
 			}
-			stage = 1
+			stage = 2
 			if _, ok := tables[s.Table]; ok {
 				return errors.New("duplicate route table")
 			}
@@ -144,7 +165,7 @@ func (l *Linux) Validate(r Request) error {
 			if e != nil {
 				return e
 			}
-			stage = 2
+			stage = 3
 			family := ruleFamily(s)
 			if family == "" {
 				return errors.New("invalid rule family")
@@ -183,6 +204,9 @@ func (l *Linux) Validate(r Request) error {
 			return fmt.Errorf("unsupported Linux network resource: %s", v.Kind)
 		}
 	}
+	if r.KernelGuard && (len(guards) == 0 || len(guards) != len(interfaces)) {
+		return errors.New("each managed interface requires its own kernel guard")
+	}
 	return nil
 }
 func (l *Linux) Keys(r Request) []string {
@@ -192,6 +216,9 @@ func (l *Linux) Keys(r Request) []string {
 		case TUN, TAP:
 			s, _ := spec[InterfaceSpec](v)
 			keys = append(keys, "interface:"+s.Name)
+		case Firewall:
+			s, _ := spec[GuardSpec](v)
+			keys = append(keys, "guard:"+guardTable(s))
 		case Route:
 			s, _ := spec[RouteSpec](v)
 			keys = append(keys, fmt.Sprint("table:", s.Table))
@@ -387,6 +414,15 @@ func (l *Linux) Check(ctx context.Context, r Request) error {
 					return errors.New("interface exists outside this transaction")
 				}
 			}
+		case Firewall:
+			s, _ := spec[GuardSpec](v)
+			exists, e := l.guardExists(ctx, s)
+			if e != nil {
+				return e
+			}
+			if exists {
+				return errors.New("kernel guard table already exists")
+			}
 		case Route:
 			s, _ := spec[RouteSpec](v)
 			for _, x := range routes {
@@ -431,6 +467,8 @@ func (l *Linux) ruleArgs(action string, s RuleSpec) []string {
 func (l *Linux) Create(ctx context.Context, _ Owner, token string, r Resource) error {
 	run := func(args ...string) error { _, e := l.run(ctx, args...); return e }
 	switch r.Kind {
+	case Firewall:
+		return l.createGuard(ctx, token, r)
 	case TUN, TAP:
 		s, _ := spec[InterfaceSpec](r)
 		// Keep the device ephemeral until it is tagged and configured. A crash
@@ -553,6 +591,8 @@ func (l *Linux) ruleMatches(x ruleRecord, s RuleSpec) bool {
 }
 func (l *Linux) inspect(ctx context.Context, token string, r Resource, complete bool) error {
 	switch r.Kind {
+	case Firewall:
+		return l.inspectGuard(ctx, token, r, complete)
 	case TUN, TAP:
 		s, _ := spec[InterfaceSpec](r)
 		rows, e := l.links(ctx)
@@ -662,6 +702,8 @@ func (l *Linux) Remove(ctx context.Context, _ Owner, token string, r Resource) e
 		return e
 	}
 	switch r.Kind {
+	case Firewall:
+		return l.removeGuard(ctx, token, r)
 	case TUN, TAP:
 		s, _ := spec[InterfaceSpec](r)
 		links, e := l.links(ctx)

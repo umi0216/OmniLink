@@ -18,11 +18,12 @@ import (
 )
 
 type HelperConfig struct {
-	ServiceUID     int    `json:"service_uid"`
-	ServiceGID     int    `json:"service_gid"`
-	Socket         string `json:"socket"`
-	StateDirectory string `json:"state_directory"`
-	ConfirmSeconds int    `json:"confirm_seconds"`
+	AllowKernelGuard bool   `json:"allow_kernel_guard,omitempty"`
+	ServiceUID       int    `json:"service_uid"`
+	ServiceGID       int    `json:"service_gid"`
+	Socket           string `json:"socket"`
+	StateDirectory   string `json:"state_directory"`
+	ConfirmSeconds   int    `json:"confirm_seconds"`
 }
 type credentialListener struct {
 	*net.UnixListener
@@ -56,6 +57,11 @@ func RunHelper(ctx context.Context, c HelperConfig) error {
 	driver, err := NewLinux(c.ServiceUID)
 	if err != nil {
 		return err
+	}
+	if c.AllowKernelGuard {
+		if err = driver.EnableKernelGuard(); err != nil {
+			return err
+		}
 	}
 	manager, err := Open(c.StateDirectory, driver, time.Duration(c.ConfirmSeconds)*time.Second)
 	if err != nil {

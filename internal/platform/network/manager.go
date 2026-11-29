@@ -40,9 +40,10 @@ type Resource struct {
 	Spec json.RawMessage `json:"spec"`
 }
 type Request struct {
-	Owner     Owner      `json:"owner"`
-	Revision  string     `json:"revision"`
-	Resources []Resource `json:"resources"`
+	KernelGuard bool       `json:"kernel_guard,omitempty"`
+	Owner       Owner      `json:"owner"`
+	Revision    string     `json:"revision"`
+	Resources   []Resource `json:"resources"`
 }
 type Plan struct {
 	Request      Request   `json:"request"`

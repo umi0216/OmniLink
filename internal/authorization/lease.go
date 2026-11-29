@@ -48,3 +48,12 @@ func (l *Lease) Revoke() {
 	l.deadline = time.Time{}
 	l.notAfter = time.Time{}
 }
+
+// Remaining respects both the monotonic runtime deadline and signed wall-clock
+// expiry. Derivative kernel leases must not outlive either of them.
+func (l *Lease) Remaining(now time.Time) time.Duration {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	remaining := min(l.deadline.Sub(now), l.notAfter.Sub(now))
+	return max(remaining, 0)
+}

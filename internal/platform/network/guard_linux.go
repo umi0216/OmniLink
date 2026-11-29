@@ -1,0 +1,336 @@
+//go:build linux
+
+package network
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os/exec"
+	"reflect"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type nftObject = map[string]any
+
+func guardTable(s GuardSpec) string {
+	h := sha256.Sum256([]byte(s.Interface))
+	return "omnilink_g_" + hex.EncodeToString(h[:12])
+}
+func (l *Linux) EnableKernelGuard() error {
+	p, e := exec.LookPath("nft")
+	if e != nil {
+		return e
+	}
+	l.nft = p
+	return nil
+}
+func (l *Linux) nftRun(ctx context.Context, input []byte, args ...string) ([]byte, error) {
+	if l.nft == "" {
+		return nil, errors.New("kernel guard disabled")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, l.nft, args...)
+	cmd.WaitDelay = 200 * time.Millisecond
+	cmd.Stdin = bytes.NewReader(input)
+	var out, stderr limitedOutput
+	cmd.Stdout = &out
+	cmd.Stderr = &stderr
+	if e := cmd.Run(); e != nil {
+		return nil, fmt.Errorf("nft: %w (%s)", e, strings.TrimSpace(stderr.String()))
+	}
+	return out.Bytes(), nil
+}
+func nftMatch(left, right any, op string) any {
+	return nftObject{"match": nftObject{"op": op, "left": left, "right": right}}
+}
+func nftMeta(key string) any { return nftObject{"meta": nftObject{"key": key}} }
+func nftPayload(protocol, field string) any {
+	return nftObject{"payload": nftObject{"protocol": protocol, "field": field}}
+}
+func nftSet(values []any) any {
+	if len(values) == 1 {
+		return values[0]
+	}
+	return nftObject{"set": values}
+}
+func nftPrefixes(prefixes []string, ipv6 bool) []any {
+	var out []any
+	for _, v := range prefixes {
+		p, _ := netip.ParsePrefix(v)
+		if p.Addr().Is6() != ipv6 {
+			continue
+		}
+		if p.Bits() == p.Addr().BitLen() {
+			out = append(out, p.Addr().String())
+		} else {
+			out = append(out, nftObject{"prefix": nftObject{"addr": p.Addr().String(), "len": p.Bits()}})
+		}
+	}
+	return out
+}
+
+// Generate both input and expected kernel structure. No raw expressions, device
+// names or commands arrive from protocol modules. Unknown kernel objects fail
+// verification; comments alone never constitute proof of ownership.
+func guardObjects(s GuardSpec, token string) []nftObject {
+	table := guardTable(s)
+	objects := []nftObject{{"table": nftObject{"family": "inet", "name": table, "comment": tag(token)}}}
+	for _, c := range []struct {
+		name, hook string
+		prio       int
+	}{{"outbound", "postrouting", -10}, {"inbound", "prerouting", -150}} {
+		objects = append(objects, nftObject{"chain": nftObject{"family": "inet", "table": table, "name": c.name, "type": "filter", "hook": c.hook, "prio": c.prio, "policy": "accept"}})
+	}
+	objects = append(objects, nftObject{"set": nftObject{"family": "inet", "table": table, "name": "live", "type": "ifname", "size": 1, "flags": []string{"timeout"}}})
+	rule := func(chain string, expr []any) {
+		objects = append(objects, nftObject{"rule": nftObject{"family": "inet", "table": table, "chain": chain, "expr": expr}})
+	}
+	for _, direction := range []string{"outbound", "inbound"} {
+		iface := "oifname"
+		if direction == "inbound" {
+			iface = "iifname"
+		}
+		rule(direction, []any{nftMatch(nftMeta(iface), s.Interface, "!="), nftObject{"return": nil}})
+		for _, ipv6 := range []bool{false, true} {
+			src, dst := nftPrefixes(s.Sources, ipv6), nftPrefixes(s.Destinations, ipv6)
+			if len(src) == 0 || len(dst) == 0 {
+				continue
+			}
+			ip := "ip"
+			if ipv6 {
+				ip = "ip6"
+			}
+			for _, protocol := range s.Networks {
+				port := "dport"
+				expr := []any{nftMatch(nftMeta(iface), "@live", "==")}
+				if direction == "inbound" {
+					expr = append(expr, nftMatch(nftObject{"ct": nftObject{"key": "state"}}, "established", "in"), nftMatch(nftObject{"ct": nftObject{"key": "direction"}}, "reply", "=="))
+					src, dst = dst, src
+					port = "sport"
+				}
+				expr = append(expr, nftMatch(nftPayload(ip, "saddr"), nftSet(src), "=="), nftMatch(nftPayload(ip, "daddr"), nftSet(dst), "=="))
+				if len(s.Ports) == 0 {
+					expr = append(expr, nftMatch(nftPayload(protocol, port), 0, "!="))
+				}
+				if len(s.Ports) > 0 {
+					ps := make([]any, len(s.Ports))
+					for i, p := range s.Ports {
+						ps[i] = p
+					}
+					expr = append(expr, nftMatch(nftPayload(protocol, port), nftSet(ps), "=="))
+				}
+				expr = append(expr, nftObject{"accept": nil})
+				rule(direction, expr)
+				if direction == "inbound" {
+					src, dst = dst, src
+				}
+			}
+		}
+		rule(direction, []any{nftObject{"drop": nil}})
+	}
+	return objects
+}
+func (l *Linux) createGuard(ctx context.Context, token string, r Resource) error {
+	s, e := spec[GuardSpec](r)
+	if e != nil {
+		return e
+	}
+	objects := guardObjects(s, token)
+	commands := []nftObject{}
+	for i, o := range objects {
+		action := "add"
+		if i == 0 {
+			action = "create"
+		}
+		commands = append(commands, nftObject{action: o})
+	}
+	input, _ := json.Marshal(nftObject{"nftables": commands})
+	_, e = l.nftRun(ctx, input, "-j", "-f", "-")
+	return e
+}
+
+// Canonicalize only known volatile fields and unordered sets. All additional
+// rules, flags, expressions and objects are compared, including rule order.
+func canonicalNFT(data []byte, iface string) (map[string][]string, error) {
+	var doc struct {
+		Objects []map[string]json.RawMessage `json:"nftables"`
+	}
+	if e := json.Unmarshal(data, &doc); e != nil {
+		return nil, e
+	}
+	result := map[string][]string{}
+	for _, o := range doc.Objects {
+		if len(o) != 1 {
+			return nil, errors.New("invalid nft object")
+		}
+		for kind, raw := range o {
+			if kind == "metainfo" {
+				continue
+			}
+			if kind != "table" && kind != "chain" && kind != "set" && kind != "rule" {
+				return nil, errors.New("foreign nft object")
+			}
+			var v map[string]any
+			if e := json.Unmarshal(raw, &v); e != nil {
+				return nil, e
+			}
+			delete(v, "handle")
+			if kind == "set" {
+				if elem, ok := v["elem"]; ok {
+					// Only the single bounded interface lease is mutable. Never ignore an
+					// unexpected element or a persistent (non-expiring) permission.
+					list, ok := elem.([]any)
+					if !ok || len(list) > 1 {
+						return nil, errors.New("foreign guard lease")
+					}
+					for _, item := range list {
+						m, ok := item.(map[string]any)
+						if !ok || len(m) != 1 {
+							return nil, errors.New("invalid guard lease")
+						}
+						v, ok := m["elem"].(map[string]any)
+						if !ok || len(v) != 3 || v["val"] != iface {
+							return nil, errors.New("invalid guard lease element")
+						}
+						timeout, tok := v["timeout"].(float64)
+						expires, eok := v["expires"].(float64)
+						if !tok || !eok || timeout <= 0 || timeout > MaxGuardLease.Seconds() || expires < 0 || expires > timeout {
+							return nil, errors.New("invalid guard lease lifetime")
+						}
+					}
+					delete(v, "elem")
+				}
+			}
+			key := kind
+			if kind == "rule" {
+				key += ":" + fmt.Sprint(v["chain"])
+			}
+			normalized := normalizeNFT(v)
+			b, _ := json.Marshal(normalized)
+			result[key] = append(result[key], string(b))
+		}
+	}
+	for kind, list := range result {
+		if !strings.HasPrefix(kind, "rule:") {
+			sort.Strings(list)
+		}
+	}
+	return result, nil
+}
+func normalizeNFT(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, value := range x {
+			x[k] = normalizeNFT(value)
+		}
+		if set, ok := x["set"].([]any); ok {
+			sort.Slice(set, func(i, j int) bool {
+				a, _ := json.Marshal(set[i])
+				b, _ := json.Marshal(set[j])
+				return string(a) < string(b)
+			})
+		}
+	case []any:
+		for i := range x {
+			x[i] = normalizeNFT(x[i])
+		}
+	}
+	return v
+}
+func (l *Linux) guardExists(ctx context.Context, s GuardSpec) (bool, error) {
+	data, e := l.nftRun(ctx, nil, "-j", "list", "tables")
+	if e != nil {
+		return false, e
+	}
+	var doc struct {
+		Objects []struct {
+			Table struct{ Family, Name string } `json:"table"`
+		} `json:"nftables"`
+	}
+	if e = json.Unmarshal(data, &doc); e != nil {
+		return false, e
+	}
+	for _, o := range doc.Objects {
+		if o.Table.Family == "inet" && o.Table.Name == guardTable(s) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+func (l *Linux) inspectGuard(ctx context.Context, token string, r Resource, complete bool) error {
+	s, e := spec[GuardSpec](r)
+	if e != nil {
+		return e
+	}
+	exists, e := l.guardExists(ctx, s)
+	if e != nil {
+		return e
+	}
+	if !exists {
+		if complete {
+			return errors.New("kernel guard missing")
+		}
+		return nil
+	}
+	data, e := l.nftRun(ctx, nil, "-j", "list", "table", "inet", guardTable(s))
+	if e != nil {
+		return e
+	}
+	actual, e := canonicalNFT(data, s.Interface)
+	if e != nil {
+		return e
+	}
+	expectedData, _ := json.Marshal(nftObject{"nftables": guardObjects(s, token)})
+	expected, e := canonicalNFT(expectedData, s.Interface)
+	if e != nil {
+		return e
+	}
+	if !reflect.DeepEqual(actual, expected) {
+		return errors.New("kernel guard contains external changes")
+	}
+	return nil
+}
+func (l *Linux) RenewGuard(ctx context.Context, _ Owner, token string, r Resource, until time.Time) error {
+	if e := l.inspectGuard(ctx, token, r, true); e != nil {
+		return e
+	}
+	s, _ := spec[GuardSpec](r)
+	command := "flush set inet " + guardTable(s) + " live\n"
+	// Subtract the entire maximum netlink command duration. A delayed command
+	// may expire early but cannot grant beyond the caller's absolute deadline.
+	seconds := min(int(time.Until(until).Seconds()), int(MaxGuardLease.Seconds())) - 3
+	if !until.IsZero() && seconds > 0 {
+		command += "add element inet " + guardTable(s) + " live { " + strconv.Quote(s.Interface) + " timeout " + strconv.Itoa(seconds) + "s }\n"
+	}
+	_, e := l.nftRun(ctx, []byte(command), "-f", "-")
+	return e
+}
+func (l *Linux) removeGuard(ctx context.Context, token string, r Resource) error {
+	if e := l.inspectGuard(ctx, token, r, false); e != nil {
+		return e
+	}
+	s, _ := spec[GuardSpec](r)
+	exists, e := l.guardExists(ctx, s)
+	if e != nil || !exists {
+		return e
+	}
+	_, e = l.nftRun(ctx, []byte("delete table inet "+guardTable(s)+"\n"), "-f", "-")
+	return e
+}
+
+func guardReason(path string) string {
+	if path == "" {
+		return "disabled"
+	}
+	return "owned TUN only; expiring ACL"
+}

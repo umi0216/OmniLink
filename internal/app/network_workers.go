@@ -88,7 +88,14 @@ func (m *ClientManager) maintainNetwork(ctx context.Context) {
 					}
 				}
 				m.bindings.mu.Unlock()
-				desired = managedTUNs(view.Transactions, allowed, node, valid)
+				guarded := make([]network.Status, 0, len(view.Transactions))
+				for _, s := range view.Transactions {
+					if err := m.renewNetworkGuard(ctx, s); err != nil {
+						continue
+					}
+					guarded = append(guarded, s)
+				}
+				desired = managedTUNs(guarded, allowed, node, valid)
 			}
 		}
 		for name, w := range active {

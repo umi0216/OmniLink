@@ -23,6 +23,7 @@ try{
   };panel.mount(document.querySelector('#panel'),api);
  });
  await page.getByRole('button',{name:'＋ 配置',exact:true}).click();
+ assert.equal(await page.getByRole('checkbox',{name:/内核守卫/}).isDisabled(),true);
  await page.getByLabel('接口',{exact:true}).fill('ol-qa');await page.getByLabel('接入',{exact:true}).selectOption('0');await page.getByLabel('目标网段').fill('198.19.0.0/24');
  await page.getByRole('button',{name:'预览',exact:true}).click();await page.getByText('4 项变更 · 应用后需确认').waitFor();
  const planned=await page.evaluate(()=>calls.find(c=>c.path==='/network/plan').body);
@@ -36,7 +37,11 @@ try{
  await page.getByRole('button',{name:'撤回',exact:true}).click();await page.getByText('暂无配置',{exact:true}).waitFor();
  await page.getByRole('button',{name:'＋ 配置',exact:true}).click();await page.getByLabel('接入',{exact:true}).selectOption('0');await page.getByLabel('接口 IP · 可多填').fill('198.18.99.2/32 fd42:40::2/128');await page.getByLabel('目标网段').fill('198.19.0.0/24\nfd42:41::/64');await page.getByRole('button',{name:'预览',exact:true}).click();await page.getByText('6 项变更 · 应用后需确认').waitFor();
  const dual=await page.evaluate(()=>calls.filter(c=>c.path==='/network/plan').at(-1).body);assert.equal(dual.resources[0].spec.mtu,1280);assert.deepEqual(dual.resources.filter(r=>r.spec.bypass_service).map(r=>r.spec.family),['ipv4','ipv6']);assert.equal(dual.resources[1].spec.routes.length,4);await page.getByRole('button',{name:'关闭网络配置'}).click();
- await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'＋ 配置',exact:true}).click();await page.screenshot({path:fileURLToPath(new URL('.local/screenshots/network-manager-mobile.png',root)),fullPage:true,animations:'disabled'});
+ await page.evaluate(async()=>{netStatus.capabilities=[{kind:'firewall',available:true}];await panel.refresh();});
+ await page.getByRole('button',{name:'＋ 配置',exact:true}).click();await page.getByRole('checkbox',{name:/内核守卫/}).check();await page.getByRole('button',{name:'预览',exact:true}).click();await page.getByText('内核守卫需要包接入和目标网段',{exact:true}).waitFor();
+ await page.getByLabel('接入',{exact:true}).selectOption('0');await page.getByLabel('目标网段').fill('8.8.8.0/24');await page.getByRole('button',{name:'预览',exact:true}).click();await page.getByText('4 项变更 · 应用后需确认').waitFor();
+ const guard=await page.evaluate(()=>calls.filter(c=>c.path==='/network/plan').at(-1).body);assert.equal(guard.kernel_guard,true);assert.equal(guard.resources.some(r=>r.kind==='firewall'),false,'browser must not author ACLs or leases');await page.getByRole('button',{name:'关闭网络配置'}).click();
+ await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'＋ 配置',exact:true}).click();await page.getByRole('checkbox',{name:/内核守卫/}).scrollIntoViewIfNeeded();await page.screenshot({path:fileURLToPath(new URL('.local/screenshots/network-manager-mobile.png',root)),fullPage:true,animations:'disabled'});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'mobile page overflow');
  await page.getByRole('button',{name:'关闭网络配置'}).click();await page.evaluate(async()=>{netStatus={available:false,transactions:[]};await panel.refresh();});assert.equal(await page.getByRole('button',{name:'＋ 配置',exact:true}).isDisabled(),true);
  assert.deepEqual(errors,[]);console.log('network-manager browser flow passed');

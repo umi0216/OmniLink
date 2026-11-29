@@ -172,3 +172,25 @@ func Request(ctx context.Context, c net.Conn, address string) (net.Conn, error) 
 	success = true
 	return c, nil
 }
+
+// PublicPrefix is the conservative CIDR compiler for kernel policies. It uses
+// the same exclusions as individual target access and rejects mixed ranges.
+func PublicPrefix(p netip.Prefix) bool {
+	if !p.IsValid() || p != p.Masked() || p.Addr().Is4In6() || !publicExitIP(p.Addr()) {
+		return false
+	}
+	if p.Addr().Is6() && p.Bits() < 3 {
+		return false
+	}
+	for _, blocked := range exitBlockedPrefixes {
+		if p.Overlaps(blocked) {
+			return false
+		}
+	}
+	for _, text := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "224.0.0.0/4"} {
+		if p.Overlaps(netip.MustParsePrefix(text)) {
+			return false
+		}
+	}
+	return true
+}
