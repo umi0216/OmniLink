@@ -69,7 +69,9 @@ func (g *Gateway) activateAddresses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := g.store.update(func(d *DiskState) error {
-		d.Resources.Schema = 2
+		if d.Resources.Schema < 2 {
+			d.Resources.Schema = 2
+		}
 		audit(d, "address.activate", d.Resources.Network)
 		return nil
 	})
@@ -112,7 +114,7 @@ func (g *Gateway) allocateAddress(w http.ResponseWriter, r *http.Request) {
 	var result model.AddressAllocation
 	err = g.store.update(func(d *DiskState) error {
 		s := d.Resources
-		if s.Schema != 2 {
+		if s.Schema < 2 {
 			return errors.New("activate address schema 2 first")
 		}
 		ref, done, err := s.receipt(in.ID, hash)
@@ -161,4 +163,21 @@ func (g *Gateway) revokeAddress(w http.ResponseWriter, r *http.Request) {
 	}
 	g.reconcileResourcePairs()
 	httpx.Reply(w, 200, map[string]bool{"ok": true})
+}
+
+func (g *Gateway) activateDualStack(w http.ResponseWriter, r *http.Request) {
+	if err := g.resourceWrites(); err != nil {
+		httpx.Error(w, 409, err)
+		return
+	}
+	err := g.store.update(func(d *DiskState) error {
+		d.Resources.Schema = resourceVersion
+		audit(d, "dualstack.activate", d.Resources.Network)
+		return nil
+	})
+	if err != nil {
+		httpx.Error(w, 409, err)
+		return
+	}
+	httpx.Reply(w, 200, g.store.snapshot().Resources)
 }

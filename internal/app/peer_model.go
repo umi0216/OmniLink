@@ -63,6 +63,9 @@ type peerAssignments struct {
 }
 
 func validateTCPService(s TCPService) error {
+	if _, err := model.NormalizeLegacyService("", "", s); err != nil {
+		return err
+	}
 	if s.Kind == "network-exit" {
 		return egress.ValidateNetwork(s)
 	}

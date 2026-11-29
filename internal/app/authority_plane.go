@@ -396,7 +396,7 @@ func (p *nodePlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if p.cluster != nil {
 			applied = p.cluster.AppliedIndex()
 		}
-		httpx.Reply(w, 200, map[string]any{"id": p.config.ID, "active": p.active, "applied_index": applied, "resource_version": 2})
+		httpx.Reply(w, 200, map[string]any{"id": p.config.ID, "active": p.active, "applied_index": applied, "resource_version": resourceVersion})
 	case control.InternalPrefix + "membership":
 		if !peer.Has("controller") {
 			httpx.Error(w, 403, errors.New("controller role required"))

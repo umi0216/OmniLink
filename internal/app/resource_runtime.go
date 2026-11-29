@@ -66,8 +66,8 @@ func resourceRule(state *resourceState, b model.AccessBinding) (PeerRule, error)
 			return p, errors.New("source ownership expired")
 		}
 		set, _ := model.ParseSourceSet(sources.Prefixes)
-		if !includesStrings(p.Execution.Pipeline.Families, set.Families()) {
-			return p, errors.New("packet executor cannot carry all authorized source families")
+		if !includesStrings(p.Execution.Pipeline.Families, set.Families()) || !includesStrings(set.Families(), p.Execution.Pipeline.Families) {
+			return p, errors.New("packet source authorization must match requested address families")
 		}
 		p.Sources = &sources
 	}

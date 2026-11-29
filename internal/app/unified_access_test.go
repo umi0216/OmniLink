@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/header"
 	"gvisor.dev/gvisor/pkg/tcpip/link/channel"
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv6"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
@@ -30,15 +32,22 @@ import (
 	"stunturn/internal/transport/packet"
 )
 
-func accessTestAddress(t *testing.T) string {
+func accessTestAddress(t *testing.T) string { return accessTestAddresses(t, 1)[0] }
+
+// Reserve related listeners simultaneously: closing the first ephemeral listener
+// before allocating the second can yield the same port twice on a busy kernel.
+func accessTestAddresses(t *testing.T, count int) []string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	var out []string
+	for i := 0; i < count; i++ {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		out = append(out, l.Addr().String())
 	}
-	address := l.Addr().String()
-	l.Close()
-	return address
+	return out
 }
 func accessTestProxy(t *testing.T, address, target string) net.Conn {
 	t.Helper()
@@ -69,7 +78,12 @@ func accessTestEcho(t *testing.T, c net.Conn, message string) {
 
 // A packet-producing client exercises the same framed interface as the existing
 // Linux TUN bridge, without modifying the developer machine's routes/interfaces.
-func accessTestPackets(t *testing.T, parent context.Context, address string) *stack.Stack {
+func accessTestPackets(t *testing.T, parent context.Context, address string, v6 ...bool) *stack.Stack {
+	dual := len(v6) > 0 && v6[0]
+	proto, subnet, local := ipv4.ProtocolNumber, header.IPv4EmptySubnet, tcpip.AddrFrom4([4]byte{10, 40, 0, 2})
+	if dual {
+		proto, subnet, local = ipv6.ProtocolNumber, header.IPv6EmptySubnet, tcpip.AddrFrom16(netip.MustParseAddr("fd42:40::2").As16())
+	}
 	t.Helper()
 	ctx, cancel := context.WithCancel(parent)
 	c, err := net.DialTimeout("tcp", address, 3*time.Second)
@@ -77,15 +91,15 @@ func accessTestPackets(t *testing.T, parent context.Context, address string) *st
 		cancel()
 		t.Fatal(err)
 	}
-	ep := channel.New(256, 1200, "")
-	s := stack.New(stack.Options{NetworkProtocols: []stack.NetworkProtocolFactory{ipv4.NewProtocol}, TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol}})
+	ep := channel.New(256, 1280, "")
+	s := stack.New(stack.Options{NetworkProtocols: []stack.NetworkProtocolFactory{ipv4.NewProtocol, ipv6.NewProtocol}, TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol}})
 	if err := s.CreateNIC(1, ep); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AddProtocolAddress(1, tcpip.ProtocolAddress{Protocol: ipv4.ProtocolNumber, AddressWithPrefix: tcpip.AddrFrom4([4]byte{10, 40, 0, 2}).WithPrefix()}, stack.AddressProperties{}); err != nil {
+	if err := s.AddProtocolAddress(1, tcpip.ProtocolAddress{Protocol: proto, AddressWithPrefix: local.WithPrefix()}, stack.AddressProperties{}); err != nil {
 		t.Fatal(err)
 	}
-	s.SetRouteTable([]tcpip.Route{{Destination: header.IPv4EmptySubnet, NIC: 1}})
+	s.SetRouteTable([]tcpip.Route{{Destination: subnet, NIC: 1}})
 	var workers sync.WaitGroup
 	workers.Add(2)
 	go func() {
@@ -112,7 +126,7 @@ func accessTestPackets(t *testing.T, parent context.Context, address string) *st
 				return
 			}
 			p := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(b)})
-			ep.InjectInbound(ipv4.ProtocolNumber, p)
+			ep.InjectInbound(proto, p)
 			p.DecRef()
 		}
 	}()
@@ -126,7 +140,17 @@ func TestUnpublishedPacketAccessCannotBypassAddressAuthority(t *testing.T) {
 func TestPublishedGrantWithIndependentProxyAndPacketBindings(t *testing.T) {
 	testOneServiceAccess(t, true)
 }
-func testOneServiceAccess(t *testing.T, persisted bool) {
+func TestPublishedIPv6GrantWithIndependentProxyAndPacketBindings(t *testing.T) {
+	testOneServiceAccess(t, true, true)
+}
+func testOneServiceAccess(t *testing.T, persisted bool, v6 ...bool) {
+	dual := len(v6) > 0 && v6[0]
+	targetIP, family, sourcePrefix := "8.8.8.8", "ipv4", "10.40.0.0/24"
+	proto := ipv4.ProtocolNumber
+	if dual {
+		targetIP, family, sourcePrefix = "2606:4700:4700::1111", "ipv6", "fd42:40::/64"
+		proto = ipv6.ProtocolNumber
+	}
 	for _, kind := range []string{"exit", "network-exit"} {
 		t.Run(kind, func(t *testing.T) {
 			g, server := enrollmentFixture(t)
@@ -136,7 +160,7 @@ func testOneServiceAccess(t *testing.T, persisted bool) {
 			source, dest := managerFixture(t), managerFixture(t)
 			var tcpDials, udpDials atomic.Int32
 			source.exitDial = func(_ context.Context, network, address string) (net.Conn, error) {
-				if (network == "tcp" && address != "8.8.8.8:443") || (network == "udp" && address != "8.8.8.8:53") {
+				if (network == "tcp" && address != net.JoinHostPort(targetIP, "443")) || (network == "udp" && address != net.JoinHostPort(targetIP, "53")) {
 					return nil, errors.New("unexpected approved destination")
 				}
 				if network == "udp" {
@@ -177,6 +201,9 @@ func testOneServiceAccess(t *testing.T, persisted bool) {
 			}
 			localAuth := clientLogin(t, source)
 			service := TCPService{Kind: kind, Name: "one-exit", Hosts: []string{"*"}, Ports: []uint16{443, 53}, Enabled: true}
+			if dual {
+				service.Families = []string{"ipv4", "ipv6"}
+			}
 			if r := call(source.Handler(), "POST", "/api/services", service, localAuth); r.Code != 200 {
 				t.Fatal(r.Body.String())
 			}
@@ -188,11 +215,19 @@ func testOneServiceAccess(t *testing.T, persisted bool) {
 			})
 			cookie, csrf := login(t, g)
 			auth := map[string]string{"Cookie": cookie, "X-CSRF-Token": csrf}
-			proxy := model.AccessSpec{Mode: "proxy", Protocol: "http", Listen: accessTestAddress(t), Networks: []string{"tcp"}, Families: []string{"ipv4"}}
-			packets := model.AccessSpec{Mode: "packet-listener", Protocol: "ipv4", Listen: accessTestAddress(t), Networks: []string{"tcp"}, Families: []string{"ipv4"}, Adapters: []string{connectivity.PacketTCPAdapter}}
+			listeners := accessTestAddresses(t, 2)
+			proxy := model.AccessSpec{Mode: "proxy", Protocol: "http", Listen: listeners[0], Networks: []string{"tcp"}, Families: []string{family}}
+			packets := model.AccessSpec{Mode: "packet-listener", Protocol: "ipv4", Listen: listeners[1], Networks: []string{"tcp"}, Families: []string{family}, Adapters: []string{connectivity.PacketTCPAdapter}}
 			if kind == "network-exit" {
 				packets.Networks = []string{"tcp", "udp"}
 				packets.Adapters = []string{"ipv4-packet-over-stream-v2"}
+			}
+			if dual {
+				packets.Protocol = "ip"
+				packets.Adapters = []string{connectivity.DualStackTCPAdapter}
+				if kind == "network-exit" {
+					packets.Adapters = []string{connectivity.DualStackPacketAdapter}
+				}
 			}
 			rules := []PeerRule{}
 			bindings := []model.AccessBinding{}
@@ -200,8 +235,14 @@ func testOneServiceAccess(t *testing.T, persisted bool) {
 			localDestAuth := clientLogin(t, dest)
 			if persisted {
 				activateTestResources(t, g, auth, "test-network")
+				if dual {
+					r := call(g.ConsoleHandler(), "POST", "/api/resources/dual-stack/activate", map[string]bool{}, auth)
+					if r.Code != 200 {
+						t.Fatal(r.Body.String())
+					}
+				}
 				ref := publishTestResource(t, source, service.ID)
-				grant = grantTestResource(t, g, auth, ref, dest.snapshot().NodeID)
+				grant = grantTestResource(t, g, auth, ref, dest.snapshot().NodeID, sourcePrefix)
 				waitFor(t, func() bool {
 					dest.bindings.mu.Lock()
 					defer dest.bindings.mu.Unlock()
@@ -285,13 +326,13 @@ func testOneServiceAccess(t *testing.T, persisted bool) {
 				}
 				time.Sleep(25 * time.Millisecond)
 			}
-			httpConn := accessTestProxy(t, proxy.Listen, "8.8.8.8:443")
+			httpConn := accessTestProxy(t, proxy.Listen, net.JoinHostPort(targetIP, "443"))
 			defer httpConn.Close()
 			accessTestEcho(t, httpConn, "proxy")
-			network := accessTestPackets(t, ctx, packets.Listen)
-			target := tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFrom4([4]byte{8, 8, 8, 8}), Port: 443}
+			network := accessTestPackets(t, ctx, packets.Listen, dual)
+			target := tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFromSlice(netip.MustParseAddr(targetIP).AsSlice()), Port: 443}
 			dial, done := context.WithTimeout(ctx, 8*time.Second)
-			tcpConn, err := gonet.DialContextTCP(dial, network, target, ipv4.ProtocolNumber)
+			tcpConn, err := gonet.DialContextTCP(dial, network, target, proto)
 			done()
 			if err != nil {
 				t.Fatal("packet TCP", err)
@@ -300,7 +341,7 @@ func testOneServiceAccess(t *testing.T, persisted bool) {
 			accessTestEcho(t, tcpConn, "packet TCP")
 			udpTarget := target
 			udpTarget.Port = 53
-			udpConn, err := gonet.DialUDP(network, nil, &udpTarget, ipv4.ProtocolNumber)
+			udpConn, err := gonet.DialUDP(network, nil, &udpTarget, proto)
 			if err != nil {
 				t.Fatal(err)
 			}

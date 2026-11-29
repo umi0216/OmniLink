@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+const resourceVersion = 3
+
 func (p *nodePlane) resourcePeerReady(ctx context.Context, id string, minimum ...int) error {
 	if id == p.config.ID {
 		return nil
@@ -35,7 +37,7 @@ func (p *nodePlane) resourcePeerReady(ctx context.Context, id string, minimum ..
 	if len(minimum) > 0 {
 		required = minimum[0]
 	}
-	if v.ResourceVersion < required || v.ResourceVersion > 2 {
+	if v.ResourceVersion < required || v.ResourceVersion > resourceVersion {
 		return errors.New("all authority/coordination readers must be upgraded")
 	}
 	return nil
@@ -129,6 +131,9 @@ func (g *Gateway) publishService(w http.ResponseWriter, r *http.Request) {
 		if s == nil {
 			return errors.New("resource state missing")
 		}
+		if len(in.Service.Families) > 0 && s.Schema < 3 {
+			return errors.New("activate dual-stack resource schema first")
+		}
 		prior, done, err := s.receipt(in.ID, hash)
 		if err != nil {
 			return err
@@ -205,7 +210,7 @@ func createResourceGrant(s *resourceState, in grantRequest) (model.AccessGrant, 
 	ref := model.ResourceRef{Network: s.Network, ID: resourceRefID(s.Network, "grant", in.ID), Revision: model.Digest(in)}
 	schema := 1
 	if in.Sources != nil {
-		if s.Schema != 2 || v.Definition.Kind != "egress" {
+		if s.Schema < 2 || v.Definition.Kind != "egress" {
 			return model.AccessGrant{}, errors.New("source authorization requires address schema 2")
 		}
 		policy, err := model.ResolveSources(s.Network, in.Consumer, in.Sources, s.Addresses)

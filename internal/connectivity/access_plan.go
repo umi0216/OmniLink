@@ -9,6 +9,16 @@ import (
 )
 
 const PacketTCPAdapter = "ipv4-tcp-to-target-stream-v2"
+const DualStackTCPAdapter = "ip-tcp-to-target-stream-v3"
+
+func DualStackTCPCapability() ExecutionCapability {
+	c := PacketTCPCapability()
+	c.Version = 3
+	c.Families = []string{"ipv4", "ipv6"}
+	c.Adapters = []string{DualStackTCPAdapter}
+	c.Limitations = []string{"authority-source-set-required", "source-terminated-at-consumer", "no-udp", "no-icmp", "no-fragments", "no-ip-options", "no-ipv6-extensions", "ipv6-mtu-1280", "consumer-userspace-tcp-termination"}
+	return c
+}
 
 // PacketTCPCapability is a local IPv4 TCP stack adaptation, carried by the
 // existing target stream protocol. It introduces no new remote wire protocol.
@@ -66,7 +76,7 @@ func AccessCapability(s model.ServiceDefinition, a model.AccessSpec) (string, Re
 		req.DomainTarget = true
 		return a.Protocol, req, cap, nil
 	case "packet-listener":
-		if a.Protocol != "ipv4" || !slices.Equal(req.Families, []string{"ipv4"}) {
+		if (a.Protocol != "ipv4" && a.Protocol != "ip") || (a.Protocol == "ipv4" && !slices.Equal(req.Families, []string{"ipv4"})) {
 			return fail()
 		}
 		// A packet carries no trustworthy original DNS name. Do not plan a usable
@@ -86,10 +96,16 @@ func AccessCapability(s model.ServiceDefinition, a model.AccessSpec) (string, Re
 		req.Input = Packet
 		if slices.Contains(req.Networks, "udp") {
 			_, cap = PacketCapability()
+			if a.Protocol == "ip" {
+				_, cap = DualStackPacketCapability()
+			}
 			req.AddressMode, req.SourcePolicy = cap.AddressMode, cap.SourcePolicy
 			return "ip", req, cap, nil
 		}
 		cap = PacketTCPCapability()
+		if a.Protocol == "ip" {
+			cap = DualStackTCPCapability()
+		}
 		req.AddressMode, req.SourcePolicy = cap.AddressMode, cap.SourcePolicy
 		return "http", req, cap, nil
 	default:

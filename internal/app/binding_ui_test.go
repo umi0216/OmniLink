@@ -53,6 +53,9 @@ func TestBindingUIOptionsAndPreviewDoNotGrantOrListen(t *testing.T) {
 	if !supported["packet-tcp"] || supported["packet-udp"] {
 		t.Fatal("source authorization or executor capability ignored", supported)
 	}
+	if supported["packet-dual-tcp"] || supported["packet-ipv6-tcp"] {
+		t.Fatal("IPv4-only source authorization offered incomplete IPv6 access", supported)
+	}
 	b.Access.Listen = accessTestAddress(t)
 	before := model.Digest(m.bindings.disk)
 	r = call(m.Handler(), "POST", "/api/bindings/plan", bindingRequest{Binding: b}, auth)

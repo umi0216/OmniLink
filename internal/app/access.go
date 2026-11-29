@@ -76,7 +76,7 @@ func (m *ClientManager) newAccessSession(rule PeerRule, tunnel *connectivity.Wir
 		ok = true
 		return stream.Guard(ctx, out, func() error { return check(network, address) }, release), nil
 	}
-	if rule.Execution.Pipeline.Encoding == "ipv4-packet-v2" {
+	if rule.Execution.Pipeline.Encoding == "ipv4-packet-v2" || rule.Execution.Pipeline.Encoding == "ip-packet-v3" {
 		session.DialPackets = func(ctx context.Context) (packet.Endpoint, error) {
 			live := func() error { _, err := policy.Current(); return err }
 			if err := live(); err != nil {

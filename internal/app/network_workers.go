@@ -29,7 +29,7 @@ func managedTUNs(states []network.Status, bindings []model.AccessBinding, node s
 			continue
 		}
 		for _, b := range bindings {
-			if !b.Enabled || b.Consumer != node || s.Owner.Network != b.Ref.Network || s.Owner.Binding != b.Ref.ID || s.AppliedRevision != b.Ref.Revision || b.Access.Mode != "packet-listener" || b.Access.Protocol != "ipv4" {
+			if !b.Enabled || b.Consumer != node || s.Owner.Network != b.Ref.Network || s.Owner.Binding != b.Ref.ID || s.AppliedRevision != b.Ref.Revision || b.Access.Mode != "packet-listener" || (b.Access.Protocol != "ipv4" && b.Access.Protocol != "ip") {
 				continue
 			}
 			host, _, err := net.SplitHostPort(b.Access.Listen)

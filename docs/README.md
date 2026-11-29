@@ -51,3 +51,6 @@
 
 - [控制面 v2 配置与升级](guides/control-plane-v2.md)：独立角色、动态成员 API、缓存及迁移。
 - [控制运行时重构验收](validation/control-runtime.md)：已执行测试与未覆盖的故障细项。
+
+- [双栈包接入](guides/dual-stack.md)
+- [双栈专项验收](validation/dual-stack.md)

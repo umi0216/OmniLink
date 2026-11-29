@@ -7,7 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"slices"
 	"stunturn/internal/model"
+	"stunturn/internal/transport/packet"
 	"time"
 
 	"stunturn/internal/httpx"
@@ -109,6 +111,22 @@ func (m *ClientManager) validateNetworkBinding(r network.Request) error {
 			if v.Kind == network.TAP {
 				return errors.New("当前执行器不支持二层帧")
 			}
+			if v.Kind == network.Route {
+				var spec network.RouteSpec
+				if json.Unmarshal(v.Spec, &spec) != nil {
+					return errors.New("路由配置无效")
+				}
+				for _, route := range spec.Routes {
+					prefix, err := netip.ParsePrefix(route.Destination)
+					family := "ipv4"
+					if prefix.Addr().Is6() {
+						family = "ipv6"
+					}
+					if err != nil || !slices.Contains(b.Access.Families, family) {
+						return errors.New("路由地址族超出接入能力")
+					}
+				}
+			}
 			if v.Kind != network.TUN {
 				continue
 			}
@@ -117,10 +135,13 @@ func (m *ClientManager) validateNetworkBinding(r network.Request) error {
 			if json.Unmarshal(v.Spec, &spec) != nil {
 				return errors.New("网卡配置无效")
 			}
+			if slices.Contains(b.Access.Families, "ipv6") && spec.MTU != packet.IPv6MTU {
+				return errors.New("当前 IPv6 包执行器需要 MTU 1280")
+			}
 			for _, text := range spec.Addresses {
 				address, err := netip.ParsePrefix(text)
-				if err != nil || !address.Addr().Is4() || !allowed.Allows(address.Addr()) {
-					return errors.New("网卡地址不在获准的 IPv4 源范围内")
+				if err != nil || !allowed.Allows(address.Addr()) {
+					return errors.New("网卡地址不在获准的源范围内")
 				}
 			}
 		}

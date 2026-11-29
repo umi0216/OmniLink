@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 )
 
 // Payload describes data semantics, not a protocol or an operating-system device.
@@ -121,6 +122,21 @@ func Digest(v any) string {
 // resource, merge IDs, grant access, or start a listener/route.
 func NormalizeLegacyService(network, owner string, s Service) (ServiceDefinition, error) {
 	d := ServiceDefinition{Schema: 1, Ref: ResourceRef{Network: network, ID: s.ID, Revision: Digest(s)}, Owner: owner, Name: s.Name, Enabled: s.Enabled}
+	if len(s.Families) > 0 {
+		if s.Kind != "exit" && s.Kind != "network-exit" {
+			return d, errors.New("families require an exit service")
+		}
+		if len(s.Families) > 2 {
+			return d, errors.New("invalid service address families")
+		}
+		seen := map[string]bool{}
+		for _, f := range s.Families {
+			if f != "ipv4" && f != "ipv6" || seen[f] {
+				return d, errors.New("invalid service address families")
+			}
+			seen[f] = true
+		}
+	}
 	switch s.Kind {
 	case "", "tcp":
 		if s.Target == "" || len(s.Hosts) > 0 || len(s.Ports) > 0 {
@@ -148,6 +164,10 @@ func NormalizeLegacyService(network, owner string, s Service) (ServiceDefinition
 			if port == 0 {
 				return d, errors.New("invalid exit port")
 			}
+		}
+		if len(s.Families) > 0 {
+			p.Families = append([]string(nil), s.Families...)
+			slices.Sort(p.Families)
 		}
 		d.Exit = p
 	default:

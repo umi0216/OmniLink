@@ -43,7 +43,7 @@ func (s *Session) Handle(ctx context.Context, c net.Conn) {
 		}
 		ServeProxy(ctx, c, s.Spec.Protocol, func(ctx context.Context, address string) (net.Conn, error) { return s.DialFlow(ctx, "tcp", address) })
 	case "packet-listener":
-		if s.Spec.Protocol != "ipv4" || s.CheckSource == nil || s.Check == nil {
+		if (s.Spec.Protocol != "ipv4" && s.Spec.Protocol != "ip") || s.CheckSource == nil || s.Check == nil {
 			return
 		}
 		if s.DialPackets != nil {

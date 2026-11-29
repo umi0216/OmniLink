@@ -32,8 +32,11 @@ func publishTestResource(t *testing.T, m *ClientManager, id string) model.Resour
 	}
 	return ref
 }
-func grantTestResource(t *testing.T, g *Gateway, auth map[string]string, ref model.ResourceRef, consumer string) model.AccessGrant {
+func grantTestResource(t *testing.T, g *Gateway, auth map[string]string, ref model.ResourceRef, consumer string, prefixes ...string) model.AccessGrant {
 	t.Helper()
+	if len(prefixes) == 0 {
+		prefixes = []string{"10.40.0.0/24"}
+	}
 	req := grantRequest{ID: security.RandomID(), Service: ref, Consumer: consumer}
 	service, _ := g.store.snapshot().Resources.service(ref)
 	if service.Definition.Kind == "egress" {
@@ -48,7 +51,7 @@ func grantTestResource(t *testing.T, g *Gateway, auth map[string]string, ref mod
 			}
 		}
 		if a.Ref.ID == "" {
-			input := addressRequest{ID: security.RandomID(), Owner: consumer, RoutingDomain: "mesh", Prefixes: []string{"10.40.0.0/24"}, ExpiresAt: time.Now().Add(time.Hour)}
+			input := addressRequest{ID: security.RandomID(), Owner: consumer, RoutingDomain: "mesh", Prefixes: prefixes, ExpiresAt: time.Now().Add(time.Hour)}
 			r := call(g.ConsoleHandler(), "POST", "/api/resources/addresses", input, auth)
 			if r.Code != 200 {
 				t.Fatal(r.Body.String())

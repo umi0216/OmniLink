@@ -58,8 +58,8 @@ func spec[T any](r Resource) (T, error) {
 }
 func prefix(s string) (netip.Prefix, error) {
 	p, e := netip.ParsePrefix(s)
-	if e != nil || !p.Addr().Is4() || p != p.Masked() {
-		return netip.Prefix{}, errors.New("expected canonical IPv4 prefix")
+	if e != nil || p.Addr().Is4In6() || p != p.Masked() || p.String() != s {
+		return netip.Prefix{}, errors.New("expected canonical IP prefix")
 	}
 	return p, nil
 }
@@ -69,10 +69,11 @@ func (l *Linux) Validate(r Request) error {
 		return err
 	}
 	interfaces := map[string]bool{}
+	mtus := map[string]int{}
 	tables := map[int]RouteSpec{}
 	rules := map[int]bool{}
 	stage := 0
-	bypassPriority := 0
+	bypassPriority := map[string]int{}
 	for _, v := range r.Resources {
 		switch v.Kind {
 		case TUN, TAP:
@@ -86,12 +87,16 @@ func (l *Linux) Validate(r Request) error {
 			addresses := map[string]bool{}
 			for _, a := range s.Addresses {
 				p, e := netip.ParsePrefix(a)
-				if e != nil || !p.Addr().Is4() || p.Addr().IsUnspecified() || p.Addr().IsMulticast() || p.Addr().IsLoopback() || addresses[a] {
-					return errors.New("invalid interface IPv4 address")
+				if e != nil || p.Addr().Is4In6() || p.String() != a || p.Addr().IsLinkLocalUnicast() || p.Addr().IsUnspecified() || p.Addr().IsMulticast() || p.Addr().IsLoopback() || addresses[a] {
+					return errors.New("invalid interface IP address")
+				}
+				if p.Addr().Is6() && s.MTU < 1280 {
+					return errors.New("IPv6 requires MTU at least 1280")
 				}
 				addresses[a] = true
 			}
 			interfaces[s.Name] = true
+			mtus[s.Name] = s.MTU
 		case Route:
 			s, e := spec[RouteSpec](v)
 			if e != nil {
@@ -119,6 +124,9 @@ func (l *Linux) Validate(r Request) error {
 				}
 				seen[k] = true
 				if !route.Blackhole {
+					if p.Addr().Is6() && mtus[route.Interface] < 1280 {
+						return errors.New("IPv6 route requires interface MTU at least 1280")
+					}
 					guard := false
 					for _, other := range s.Routes {
 						if other.Blackhole && other.Destination == route.Destination && other.Metric > route.Metric {
@@ -137,16 +145,20 @@ func (l *Linux) Validate(r Request) error {
 				return e
 			}
 			stage = 2
+			family := ruleFamily(s)
+			if family == "" {
+				return errors.New("invalid rule family")
+			}
 			if s.BypassService {
-				if bypassPriority != 0 || s.Table != 254 || s.Destination != "" || !privateTable(s.Priority) || rules[s.Priority] {
+				if bypassPriority[family] != 0 || s.Table != 254 || s.Destination != "" || !privateTable(s.Priority) || rules[s.Priority] {
 					return errors.New("invalid service traffic bypass")
 				}
-				bypassPriority = s.Priority
+				bypassPriority[family] = s.Priority
 				rules[s.Priority] = true
 				continue
 			}
 			p, e := prefix(s.Destination)
-			if bypassPriority == 0 || s.Priority <= bypassPriority {
+			if bypassPriority[family] == 0 || s.Priority <= bypassPriority[family] {
 				return errors.New("PBR requires a preceding service-UID bypass")
 			}
 			if e != nil || p.Bits() == 0 || !privateTable(s.Priority) || rules[s.Priority] {
@@ -228,18 +240,21 @@ type linkRecord struct {
 	} `json:"linkinfo"`
 }
 type routeRecord struct {
-	Unknown  bool            `json:"-"`
-	Flags    []string        `json:"flags"`
-	Dst      string          `json:"dst"`
-	Dev      string          `json:"dev"`
-	Table    any             `json:"table"`
-	Protocol any             `json:"protocol"`
-	Type     string          `json:"type"`
-	Metric   int             `json:"metric"`
-	Gateway  string          `json:"gateway"`
-	Nexthops json.RawMessage `json:"nexthops"`
+	Family     string          `json:"-"`
+	Preference string          `json:"pref"`
+	Unknown    bool            `json:"-"`
+	Flags      []string        `json:"flags"`
+	Dst        string          `json:"dst"`
+	Dev        string          `json:"dev"`
+	Table      any             `json:"table"`
+	Protocol   any             `json:"protocol"`
+	Type       string          `json:"type"`
+	Metric     int             `json:"metric"`
+	Gateway    string          `json:"gateway"`
+	Nexthops   json.RawMessage `json:"nexthops"`
 }
 type ruleRecord struct {
+	Family   string          `json:"-"`
 	Unknown  bool            `json:"-"`
 	UIDStart *int            `json:"uid_start"`
 	UIDEnd   *int            `json:"uid_end"`
@@ -275,11 +290,58 @@ func number(v any, n int) bool { return fmt.Sprint(v) == strconv.Itoa(n) }
 func (l *Linux) links(ctx context.Context) ([]linkRecord, error) {
 	return queryRows[linkRecord](ctx, l, "-N", "-d", "-j", "link", "show")
 }
+func familyOf(prefix string) string {
+	if strings.Contains(prefix, ":") {
+		return "ipv6"
+	}
+	return "ipv4"
+}
+func familyFlag(family string) string {
+	if family == "ipv6" {
+		return "-6"
+	}
+	return "-4"
+}
+func ruleFamily(s RuleSpec) string {
+	f := s.Family
+	if f == "" {
+		if s.BypassService {
+			return "ipv4"
+		}
+		f = familyOf(s.Destination)
+	}
+	if f != "ipv4" && f != "ipv6" || !s.BypassService && f != familyOf(s.Destination) {
+		return ""
+	}
+	return f
+}
 func (l *Linux) routes(ctx context.Context) ([]routeRecord, error) {
-	return queryRows[routeRecord](ctx, l, "-N", "-4", "-j", "route", "show", "table", "all")
+	var all []routeRecord
+	for _, f := range []string{"ipv4", "ipv6"} {
+		rows, err := queryRows[routeRecord](ctx, l, "-N", familyFlag(f), "-j", "route", "show", "table", "all")
+		if err != nil {
+			return nil, err
+		}
+		for i := range rows {
+			rows[i].Family = f
+		}
+		all = append(all, rows...)
+	}
+	return all, nil
 }
 func (l *Linux) rules(ctx context.Context) ([]ruleRecord, error) {
-	return queryRows[ruleRecord](ctx, l, "-N", "-4", "-j", "rule", "show")
+	var all []ruleRecord
+	for _, f := range []string{"ipv4", "ipv6"} {
+		rows, err := queryRows[ruleRecord](ctx, l, "-N", familyFlag(f), "-j", "rule", "show")
+		if err != nil {
+			return nil, err
+		}
+		for i := range rows {
+			rows[i].Family = f
+		}
+		all = append(all, rows...)
+	}
+	return all, nil
 }
 func (l *Linux) Check(ctx context.Context, r Request) error {
 	if e := l.Validate(r); e != nil {
@@ -302,7 +364,7 @@ func (l *Linux) Check(ctx context.Context, r Request) error {
 	}
 	existing, e := queryRows[struct {
 		Addresses []addr `json:"addr_info"`
-	}](ctx, l, "-4", "-j", "address", "show")
+	}](ctx, l, "-j", "address", "show")
 	if e != nil {
 		return e
 	}
@@ -350,7 +412,7 @@ func (l *Linux) Check(ctx context.Context, r Request) error {
 }
 func tag(token string) string { return "omnilink:" + token }
 func routeArgs(action string, table int, r RouteEntry) []string {
-	a := []string{"-4", "route", action}
+	a := []string{familyFlag(familyOf(r.Destination)), "route", action}
 	if r.Blackhole {
 		a = append(a, "blackhole")
 	}
@@ -362,9 +424,9 @@ func routeArgs(action string, table int, r RouteEntry) []string {
 }
 func (l *Linux) ruleArgs(action string, s RuleSpec) []string {
 	if s.BypassService {
-		return []string{"-4", "rule", action, "priority", strconv.Itoa(s.Priority), "uidrange", fmt.Sprintf("%d-%d", l.uid, l.uid), "lookup", "main", "protocol", "242"}
+		return []string{familyFlag(ruleFamily(s)), "rule", action, "priority", strconv.Itoa(s.Priority), "uidrange", fmt.Sprintf("%d-%d", l.uid, l.uid), "lookup", "main", "protocol", "242"}
 	}
-	return []string{"-4", "rule", action, "priority", strconv.Itoa(s.Priority), "to", s.Destination, "lookup", strconv.Itoa(s.Table), "protocol", "242"}
+	return []string{familyFlag(ruleFamily(s)), "rule", action, "priority", strconv.Itoa(s.Priority), "to", s.Destination, "lookup", strconv.Itoa(s.Table), "protocol", "242"}
 }
 func (l *Linux) Create(ctx context.Context, _ Owner, token string, r Resource) error {
 	run := func(args ...string) error { _, e := l.run(ctx, args...); return e }
@@ -394,11 +456,18 @@ func (l *Linux) Create(ctx context.Context, _ Owner, token string, r Resource) e
 		if e = unix.IoctlSetInt(fd, unix.TUNSETOWNER, l.uid); e != nil {
 			return e
 		}
+		if e = run("link", "set", "dev", s.Name, "addrgenmode", "none"); e != nil {
+			return e
+		}
 		if e = run("link", "set", "dev", s.Name, "alias", tag(token), "mtu", strconv.Itoa(s.MTU), "up"); e != nil {
 			return e
 		}
 		for _, a := range s.Addresses {
-			if e = run("-4", "address", "add", a, "dev", s.Name, "noprefixroute"); e != nil {
+			args := []string{familyFlag(familyOf(a)), "address", "add", a, "dev", s.Name, "noprefixroute"}
+			if familyOf(a) == "ipv6" {
+				args = append(args, "nodad")
+			}
+			if e = run(args...); e != nil {
 				return e
 			}
 		}
@@ -424,7 +493,7 @@ func (l *Linux) Create(ctx context.Context, _ Owner, token string, r Resource) e
 	return nil
 }
 func routeMatches(x routeRecord, s RouteEntry) bool {
-	if x.Unknown {
+	if x.Unknown || x.Family != "" && x.Family != familyOf(s.Destination) || x.Preference != "" && x.Preference != "medium" {
 		return false
 	}
 	for _, flag := range x.Flags {
@@ -435,14 +504,26 @@ func routeMatches(x routeRecord, s RouteEntry) bool {
 	dst := x.Dst
 	if dst == "default" {
 		dst = "0.0.0.0/0"
+		if familyOf(s.Destination) == "ipv6" {
+			dst = "::/0"
+		}
 	}
 	if !strings.Contains(dst, "/") {
-		dst += "/32"
+		if familyOf(s.Destination) == "ipv6" {
+			dst += "/128"
+		} else {
+			dst += "/32"
+		}
+	}
+	// Linux reports its implicit discard device as lo for IPv6 blackholes.
+	// Only this exact kernel representation is equivalent to an omitted device.
+	if familyOf(s.Destination) == "ipv6" && s.Blackhole && s.Interface == "" && x.Dev == "lo" && (x.Type == "blackhole" || x.Type == "6") {
+		x.Dev = ""
 	}
 	return dst == s.Destination && x.Dev == s.Interface && (x.Type == "blackhole" || x.Type == "6") == s.Blackhole && (x.Type == "" || x.Type == "unicast" || x.Type == "blackhole" || x.Type == "1" || x.Type == "6") && x.Metric == s.Metric && number(x.Protocol, 242) && x.Gateway == "" && len(x.Nexthops) == 0
 }
 func (l *Linux) ruleMatches(x ruleRecord, s RuleSpec) bool {
-	if x.Unknown || x.SrcLen != nil && *x.SrcLen != 0 {
+	if x.Family != "" && x.Family != ruleFamily(s) || x.Unknown || x.SrcLen != nil && *x.SrcLen != 0 {
 		return false
 	}
 	if s.BypassService {
@@ -453,15 +534,22 @@ func (l *Linux) ruleMatches(x ruleRecord, s RuleSpec) bool {
 		x.UIDEnd = nil
 		x.Dst = "0.0.0.0/0"
 		s.Destination = "0.0.0.0/0"
+		if ruleFamily(s) == "ipv6" {
+			x.Dst, s.Destination = "::/0", "::/0"
+		}
 	}
 	dst := x.Dst
 	if x.DstLen != nil && !strings.Contains(dst, "/") {
 		dst += "/" + strconv.Itoa(*x.DstLen)
 	}
 	if !strings.Contains(dst, "/") {
-		dst += "/32"
+		if familyOf(s.Destination) == "ipv6" {
+			dst += "/128"
+		} else {
+			dst += "/32"
+		}
 	}
-	return x.Priority == s.Priority && number(x.Table, s.Table) && number(x.Protocol, 242) && (x.Src == "all" || x.Src == "0.0.0.0/0") && dst == s.Destination && x.Fwmark == nil && x.IIF == "" && x.OIF == "" && x.IPProto == nil && len(x.UID) == 0 && x.UIDStart == nil && x.UIDEnd == nil && x.Sport == nil && x.Dport == nil && x.Suppress == nil && len(x.Flags) == 0 && (x.Action == "" || x.Action == "to_tbl")
+	return x.Priority == s.Priority && number(x.Table, s.Table) && number(x.Protocol, 242) && (x.Src == "all" || x.Src == "0.0.0.0/0" && ruleFamily(s) == "ipv4" || x.Src == "::/0" && ruleFamily(s) == "ipv6") && dst == s.Destination && x.Fwmark == nil && x.IIF == "" && x.OIF == "" && x.IPProto == nil && len(x.UID) == 0 && x.UIDStart == nil && x.UIDEnd == nil && x.Sport == nil && x.Dport == nil && x.Suppress == nil && len(x.Flags) == 0 && (x.Action == "" || x.Action == "to_tbl")
 }
 func (l *Linux) inspect(ctx context.Context, token string, r Resource, complete bool) error {
 	switch r.Kind {
@@ -547,7 +635,7 @@ func (l *Linux) checkAddresses(ctx context.Context, s InterfaceSpec, complete bo
 	}
 	rows, e := queryRows[struct {
 		Addresses []address `json:"addr_info"`
-	}](ctx, l, "-4", "-j", "address", "show", "dev", s.Name)
+	}](ctx, l, "-j", "address", "show", "dev", s.Name)
 	if e != nil {
 		return e
 	}
@@ -662,7 +750,7 @@ func (v *routeRecord) UnmarshalJSON(b []byte) error {
 	}
 	for key := range fields {
 		switch key {
-		case "type", "dst", "dev", "table", "protocol", "scope", "metric", "flags":
+		case "type", "dst", "dev", "table", "protocol", "scope", "metric", "flags", "pref":
 		default:
 			v.Unknown = true
 		}

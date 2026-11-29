@@ -67,6 +67,8 @@ func (m *ClientManager) peerReport() peerReport {
 	_, packetCapability := connectivity.PacketCapability()
 	r.ExecutionCapabilities = append(r.ExecutionCapabilities, packetCapability)
 	r.ExecutionCapabilities = append(r.ExecutionCapabilities, connectivity.PacketTCPCapability())
+	_, dual := connectivity.DualStackPacketCapability()
+	r.ExecutionCapabilities = append(r.ExecutionCapabilities, dual, connectivity.DualStackTCPCapability())
 	filtered := []TCPService{}
 	for _, s := range r.Services {
 		if m.serviceEnabled(s) {

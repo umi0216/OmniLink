@@ -2,6 +2,21 @@ package connectivity
 
 import "testing"
 
+func TestDualStackCapabilityCannotDowngradeToIPv4(t *testing.T) {
+	r, dual := DualStackPacketCapability()
+	_, old := PacketCapability()
+	if Negotiate(r, []ExecutionCapability{dual}, []ExecutionCapability{old}).Support != Unsupported {
+		t.Fatal("dual-stack request fell back to IPv4")
+	}
+	if p := Negotiate(r, []ExecutionCapability{dual}, []ExecutionCapability{dual}); p.Support != Adapted || p.Pipeline.Version != 3 || len(p.Pipeline.Families) != 2 {
+		t.Fatal("dual-stack semantics missing", p)
+	}
+	r.Families = []string{"ipv6"}
+	if p := Negotiate(r, []ExecutionCapability{dual}, []ExecutionCapability{dual}); p.Pipeline == nil || len(p.Pipeline.Families) != 1 || p.Pipeline.Families[0] != "ipv6" {
+		t.Fatal("explicit IPv6 requirement widened", p)
+	}
+}
+
 func TestCapabilitiesDoNotDowngradeOrInventAdapters(t *testing.T) {
 	req, cap := PacketCapability()
 	p := Negotiate(req, []ExecutionCapability{cap}, []ExecutionCapability{cap})

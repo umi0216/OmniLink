@@ -16,6 +16,7 @@ type RouteSpec struct {
 	Routes []RouteEntry `json:"routes"`
 }
 type RuleSpec struct {
+	Family        string `json:"family,omitempty"`
 	BypassService bool   `json:"bypass_service,omitempty"`
 	Table         int    `json:"table"`
 	Priority      int    `json:"priority"`

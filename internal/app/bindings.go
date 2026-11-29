@@ -359,7 +359,7 @@ func validBindingShape(b model.AccessBinding) error {
 			return errors.New("invalid proxy protocol")
 		}
 	case "packet-listener":
-		if a.Protocol != "ipv4" {
+		if a.Protocol != "ipv4" && a.Protocol != "ip" {
 			return errors.New("invalid packet access")
 		}
 	default:

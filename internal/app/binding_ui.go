@@ -47,6 +47,16 @@ func bindingChoices(state *resourceState, g model.AccessGrant, consumer string) 
 		choices = append(choices,
 			bindingChoice{ID: "packet-tcp", Label: "IP 包 · TCP", Access: model.AccessSpec{Mode: "packet-listener", Protocol: "ipv4", Listen: "127.0.0.1:18090", Networks: []string{"tcp"}, Families: []string{"ipv4"}, Adapters: []string{connectivity.PacketTCPAdapter}}},
 			bindingChoice{ID: "packet-udp", Label: "IP 包 · TCP/UDP", Access: model.AccessSpec{Mode: "packet-listener", Protocol: "ipv4", Listen: "127.0.0.1:18090", Networks: []string{"tcp", "udp"}, Families: []string{"ipv4"}, Adapters: []string{"ipv4-packet-over-stream-v2"}}})
+
+		for _, fs := range [][]string{{"ipv6"}, {"ipv4", "ipv6"}} {
+			id, label := "ipv6", "IPv6"
+			if len(fs) == 2 {
+				id, label = "dual", "双栈"
+			}
+			choices = append(choices,
+				bindingChoice{ID: "packet-" + id + "-tcp", Label: label + " · TCP", Access: model.AccessSpec{Mode: "packet-listener", Protocol: "ip", Listen: "127.0.0.1:18090", Networks: []string{"tcp"}, Families: fs, Adapters: []string{connectivity.DualStackTCPAdapter}}},
+				bindingChoice{ID: "packet-" + id + "-udp", Label: label + " · TCP/UDP", Access: model.AccessSpec{Mode: "packet-listener", Protocol: "ip", Listen: "127.0.0.1:18090", Networks: []string{"tcp", "udp"}, Families: fs, Adapters: []string{connectivity.DualStackPacketAdapter}}})
+		}
 	}
 	for i := range choices {
 		b := model.AccessBinding{Schema: 1, Ref: model.ResourceRef{Network: state.Network, ID: security.RandomID(), Revision: security.RandomID()}, Grant: g.Ref, Consumer: consumer, Access: choices[i].Access, Profile: "omnilink-wireguard-v1", PathPolicy: "auto", Enabled: true}

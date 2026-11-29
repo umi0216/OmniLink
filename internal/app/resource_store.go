@@ -64,7 +64,7 @@ func (s *resourceState) validate() error {
 	if s == nil {
 		return nil
 	}
-	if (s.Schema != 1 && s.Schema != 2) || !namePattern.MatchString(s.Network) || len(s.Services) > 256 || len(s.Grants) > 256 || len(s.Migrations) > 256 || len(s.Receipts) > 512 {
+	if (s.Schema < 1 || s.Schema > resourceVersion) || !namePattern.MatchString(s.Network) || len(s.Services) > 256 || len(s.Grants) > 256 || len(s.Migrations) > 256 || len(s.Receipts) > 512 {
 		return errors.New("invalid resource state version or limits")
 	}
 	if err := s.validateAddresses(); err != nil {
@@ -72,6 +72,9 @@ func (s *resourceState) validate() error {
 	}
 	seen := map[model.ResourceRef]bool{}
 	for _, v := range s.Services {
+		if len(v.Local.Families) > 0 && s.Schema < 3 {
+			return errors.New("explicit service families require resource schema 3")
+		}
 		expected, err := publishedDefinition(s.Network, v.Definition.Owner, v.Local)
 		if err != nil || validateTCPService(v.Local) != nil || v.Local.ID == "" || v.Definition.Owner == "" || !v.Local.Enabled || model.Digest(expected) != model.Digest(v.Definition) || seen[v.Definition.Ref] {
 			return errors.New("invalid immutable published service")
@@ -86,7 +89,7 @@ func (s *resourceState) validate() error {
 		}
 		ids[g.Ref.ID] = true
 		if g.Sources != nil {
-			if s.Schema != 2 || g.Schema != 2 || service.Definition.Kind != "egress" {
+			if s.Schema < 2 || g.Schema != 2 || service.Definition.Kind != "egress" {
 				return errors.New("source grant requires address schema 2")
 			}
 			structural := append([]model.AddressAllocation(nil), s.Addresses...)

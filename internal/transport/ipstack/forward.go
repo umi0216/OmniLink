@@ -16,6 +16,7 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/header"
 	"gvisor.dev/gvisor/pkg/tcpip/link/channel"
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv6"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 	"gvisor.dev/gvisor/pkg/waiter"
@@ -24,7 +25,7 @@ import (
 	"stunturn/internal/transport/stream"
 )
 
-// Packet exits terminate IPv4 TCP/UDP in userspace; they require no host NAT or
+// Packet exits terminate IPv4/IPv6 TCP/UDP in userspace; they require no host NAT or
 // forwarding firewall rules. ICMP and fragmented packets are deliberately rejected.
 func internetChecksum(b []byte) uint16 {
 	var sum uint32
@@ -41,22 +42,40 @@ func internetChecksum(b []byte) uint16 {
 	return ^uint16(sum)
 }
 func udpReply(request, payload []byte) []byte {
-	b := make([]byte, 28+len(payload))
-	b[0] = 0x45
-	b[8] = 64
-	b[9] = 17
-	binary.BigEndian.PutUint16(b[2:4], uint16(len(b)))
-	copy(b[12:16], request[16:20])
-	copy(b[16:20], request[12:16])
-	binary.BigEndian.PutUint16(b[10:12], internetChecksum(b[:20]))
-	copy(b[20:22], request[22:24])
-	copy(b[22:24], request[20:22])
-	binary.BigEndian.PutUint16(b[24:26], uint16(8+len(payload)))
-	copy(b[28:], payload)
+	f, ok := packet.ParseFlow(request)
+	if !ok || f.Protocol != 17 {
+		return nil
+	}
+	h := f.HeaderLength
+	if h == 40 && h+8+len(payload) > packet.IPv6MTU {
+		return nil
+	}
+	b := make([]byte, h+8+len(payload))
+	if h == 20 {
+		b[0], b[8], b[9] = 0x45, 64, 17
+		binary.BigEndian.PutUint16(b[2:4], uint16(len(b)))
+		copy(b[12:16], request[16:20])
+		copy(b[16:20], request[12:16])
+		binary.BigEndian.PutUint16(b[10:12], internetChecksum(b[:20]))
+	} else {
+		b[0], b[6], b[7] = 0x60, 17, 64
+		binary.BigEndian.PutUint16(b[4:6], uint16(len(b)-40))
+		copy(b[8:24], request[24:40])
+		copy(b[24:40], request[8:24])
+	}
+	copy(b[h:h+2], request[h+2:h+4])
+	copy(b[h+2:h+4], request[h:h+2])
+	binary.BigEndian.PutUint16(b[h+4:h+6], uint16(8+len(payload)))
+	copy(b[h+8:], payload)
+	sum := packet.TransportChecksum(b, h)
+	if sum == 0 {
+		sum = 0xffff
+	}
+	binary.BigEndian.PutUint16(b[h+6:h+8], sum)
 	return b
 }
 
-// Forward retains the IPv4 packet executor. Check and Dial are supplied by
+// Forward implements the negotiated TCP/UDP userspace executor. Check and Dial are supplied by
 // the owning access/egress boundary; it neither owns policy nor host routes.
 func Forward(parent context.Context, c packet.Endpoint, sourceCheck func(netip.Addr) error, check func(string, string) error, dial func(context.Context, string, string) (net.Conn, error)) {
 	if sourceCheck == nil || check == nil || dial == nil {
@@ -66,8 +85,8 @@ func Forward(parent context.Context, c packet.Endpoint, sourceCheck func(netip.A
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
-	ep := channel.New(256, 1200, "")
-	s := stack.New(stack.Options{NetworkProtocols: []stack.NetworkProtocolFactory{ipv4.NewProtocol}, TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol}})
+	ep := channel.New(256, packet.IPv6MTU, "")
+	s := stack.New(stack.Options{NetworkProtocols: []stack.NetworkProtocolFactory{ipv4.NewProtocol, ipv6.NewProtocol}, TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol}})
 	defer s.Close()
 	defer ep.Close()
 	if s.CreateNIC(1, ep) != nil {
@@ -75,19 +94,18 @@ func Forward(parent context.Context, c packet.Endpoint, sourceCheck func(netip.A
 	}
 	_ = s.SetPromiscuousMode(1, true)
 	_ = s.SetSpoofing(1, true)
-	s.SetRouteTable([]tcpip.Route{{Destination: header.IPv4EmptySubnet, NIC: 1}})
+	s.SetRouteTable([]tcpip.Route{{Destination: header.IPv4EmptySubnet, NIC: 1}, {Destination: header.IPv6EmptySubnet, NIC: 1}})
 	var output sync.Mutex
 	send := func(b []byte) error {
-		if len(b) < 24 || sourceCheck(netip.AddrFrom4([4]byte(b[16:20]))) != nil {
+		f, ok := packet.ParseFlow(b)
+		if !ok || sourceCheck(f.Destination) != nil {
 			return errors.New("invalid output packet")
 		}
 		proto := "tcp"
-		if b[9] == 17 {
+		if f.Protocol == 17 {
 			proto = "udp"
-		} else if b[9] != 6 {
-			return errors.New("unsupported output packet")
 		}
-		target := net.JoinHostPort(net.IP(b[12:16]).String(), strconv.Itoa(int(binary.BigEndian.Uint16(b[20:22]))))
+		target := net.JoinHostPort(f.Source.String(), strconv.Itoa(int(f.SourcePort)))
 		if err := check(proto, target); err != nil {
 			return err
 		}
@@ -162,7 +180,8 @@ func Forward(parent context.Context, c packet.Endpoint, sourceCheck func(netip.A
 		if err != nil {
 			return
 		}
-		source, dest, protocol, ok := packet.IPv4Flow(b)
+		flow, ok := packet.ParseFlow(b)
+		source, dest, protocol := flow.Source, flow.Destination, flow.Protocol
 		if !ok || sourceCheck(source) != nil || (protocol != 6 && protocol != 17) || len(b) < 28 {
 			continue
 		}
@@ -170,30 +189,21 @@ func Forward(parent context.Context, c packet.Endpoint, sourceCheck func(netip.A
 		if protocol == 17 {
 			network = "udp"
 		}
-		target := net.JoinHostPort(dest.String(), strconv.Itoa(int(binary.BigEndian.Uint16(b[22:24]))))
+		target := net.JoinHostPort(dest.String(), strconv.Itoa(int(flow.DestinationPort)))
 		if check(network, target) != nil {
 			continue
 		}
 		if protocol == 6 {
 			p := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(b)})
-			ep.InjectInbound(ipv4.ProtocolNumber, p)
+			proto := ipv4.ProtocolNumber
+			if source.Is6() {
+				proto = ipv6.ProtocolNumber
+			}
+			ep.InjectInbound(proto, p)
 			p.DecRef()
 			continue
 		}
-		if int(binary.BigEndian.Uint16(b[24:26])) != len(b)-20 {
-			continue
-		}
-		if binary.BigEndian.Uint16(b[26:28]) != 0 {
-			pseudo := make([]byte, 12+len(b)-20)
-			copy(pseudo, b[12:20])
-			pseudo[9] = 17
-			binary.BigEndian.PutUint16(pseudo[10:12], uint16(len(b)-20))
-			copy(pseudo[12:], b[20:])
-			if internetChecksum(pseudo) != 0 {
-				continue
-			}
-		}
-		key := string(b[12:24])
+		key := netip.AddrPortFrom(source, flow.SourcePort).String() + "|" + netip.AddrPortFrom(dest, flow.DestinationPort).String()
 		mu.Lock()
 		session := sessions[key]
 		capacity := len(sessions) < 64
@@ -206,7 +216,7 @@ func Forward(parent context.Context, c packet.Endpoint, sourceCheck func(netip.A
 			if e != nil {
 				continue
 			}
-			session = &udpSession{out, append([]byte{}, b[:28]...)}
+			session = &udpSession{out, append([]byte{}, b...)}
 			mu.Lock()
 			sessions[key] = session
 			mu.Unlock()
@@ -230,7 +240,11 @@ func Forward(parent context.Context, c packet.Endpoint, sourceCheck func(netip.A
 					if err != nil {
 						return
 					}
-					if send(udpReply(v.template, data[:n])) != nil {
+					reply := udpReply(v.template, data[:n])
+					if reply == nil {
+						continue
+					}
+					if send(reply) != nil {
 						cancel()
 						return
 					}
@@ -238,6 +252,6 @@ func Forward(parent context.Context, c packet.Endpoint, sourceCheck func(netip.A
 			}(key, session)
 		}
 		_ = session.conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
-		_, _ = session.conn.Write(b[28:])
+		_, _ = session.conn.Write(b[flow.HeaderLength+8:])
 	}
 }

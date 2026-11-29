@@ -150,3 +150,17 @@ func PacketCapability() (Requirement, ExecutionCapability) {
 	r = Requirement{AddressMode: c.AddressMode, SourcePolicy: c.SourcePolicy, Input: Packet, Networks: []string{"tcp", "udp"}, Families: []string{"ipv4"}, AllowedAdapters: append([]string(nil), c.Adapters...)}
 	return r, c
 }
+
+const DualStackPacketAdapter = "ip-packet-over-stream-v3"
+
+// DualStackPacketCapability is explicitly negotiated. IPv4 v2 sessions retain
+// their prior semantics; a v3 request cannot silently fall back to IPv4.
+func DualStackPacketCapability() (Requirement, ExecutionCapability) {
+	r, c := PacketCapability()
+	c.Version, c.Encoding = 3, "ip-packet-v3"
+	c.Families = []string{"ipv4", "ipv6"}
+	c.Adapters = []string{DualStackPacketAdapter}
+	c.Limitations = []string{"source-preserving", "authority-source-set-required", "no-icmp", "no-fragments", "no-ip-options", "no-ipv6-extensions", "ipv6-mtu-1280", "userspace-ip-termination", "reliable-stream-carrier"}
+	r.Families, r.AllowedAdapters = append([]string(nil), c.Families...), append([]string(nil), c.Adapters...)
+	return r, c
+}

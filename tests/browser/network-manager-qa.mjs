@@ -14,7 +14,7 @@ try{
   window.calls=[];window.netStatus={available:true,transactions:[]};window.panel=NetworkManagement.create();
   window.api=async(path,options={})=>{const body=options.body?JSON.parse(options.body):null;calls.push({path,body});
    if(path==='/network')return structuredClone(netStatus);
-   if(path==='/bindings')return{bindings:[{name:'出口 A',enabled:true,consumer:'B',ref:{network:'n',id:'b',revision:'r'},access:{mode:'packet-listener',protocol:'ipv4'}}]};
+   if(path==='/bindings')return{bindings:[{name:'出口 A',enabled:true,consumer:'B',ref:{network:'n',id:'b',revision:'r'},access:{mode:'packet-listener',protocol:'ip',families:['ipv4','ipv6']}}]};
    if(path==='/network/plan')return{id:'plan',request:body};
    if(path==='/network/apply'){netStatus.transactions=[{owner:body.request.owner,applied_revision:'r',transaction:'token',phase:'pending',confirm_before:new Date(Date.now()+60000).toISOString(),owned:body.request.resources}];return netStatus.transactions[0];}
    if(path==='/network/confirm'){netStatus.transactions[0].phase='confirmed';delete netStatus.transactions[0].confirm_before;return netStatus.transactions[0];}
@@ -34,6 +34,8 @@ try{
  await page.evaluate(async()=>{netStatus.transactions[0].error='<img src=x onerror="window.injected=1">';await panel.refresh();});assert.equal(await page.locator('#panel img').count(),0);
  await mkdir(new URL('.local/screenshots/',root),{recursive:true});await page.screenshot({path:fileURLToPath(new URL('.local/screenshots/network-manager-desktop.png',root)),fullPage:true,animations:'disabled'});
  await page.getByRole('button',{name:'撤回',exact:true}).click();await page.getByText('暂无配置',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'＋ 配置',exact:true}).click();await page.getByLabel('接入',{exact:true}).selectOption('0');await page.getByLabel('接口 IP · 可多填').fill('198.18.99.2/32 fd42:40::2/128');await page.getByLabel('目标网段').fill('198.19.0.0/24\nfd42:41::/64');await page.getByRole('button',{name:'预览',exact:true}).click();await page.getByText('6 项变更 · 应用后需确认').waitFor();
+ const dual=await page.evaluate(()=>calls.filter(c=>c.path==='/network/plan').at(-1).body);assert.equal(dual.resources[0].spec.mtu,1280);assert.deepEqual(dual.resources.filter(r=>r.spec.bypass_service).map(r=>r.spec.family),['ipv4','ipv6']);assert.equal(dual.resources[1].spec.routes.length,4);await page.getByRole('button',{name:'关闭网络配置'}).click();
  await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'＋ 配置',exact:true}).click();await page.screenshot({path:fileURLToPath(new URL('.local/screenshots/network-manager-mobile.png',root)),fullPage:true,animations:'disabled'});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'mobile page overflow');
  await page.getByRole('button',{name:'关闭网络配置'}).click();await page.evaluate(async()=>{netStatus={available:false,transactions:[]};await panel.refresh();});assert.equal(await page.getByRole('button',{name:'＋ 配置',exact:true}).isDisabled(),true);

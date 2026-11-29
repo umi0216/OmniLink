@@ -29,6 +29,52 @@ func linuxRequest(t *testing.T) Request {
 		resourceSpec(t, Rule, "policy", RuleSpec{Table: 20300, Priority: 20300, Destination: "198.19.0.0/24"}),
 	}}
 }
+func dualStackRequest(t *testing.T) Request {
+	r := linuxRequest(t)
+	r.Resources[0] = resourceSpec(t, TUN, "device", InterfaceSpec{Name: "ol-check", MTU: 1280, Addresses: []string{"198.18.99.2/32", "fd42:40::2/128"}})
+	routes, _ := spec[RouteSpec](r.Resources[1])
+	routes.Routes = append(routes.Routes, RouteEntry{Destination: "fd42:41::/64", Interface: "ol-check", Metric: 10}, RouteEntry{Destination: "fd42:41::/64", Blackhole: true, Metric: 32760})
+	r.Resources[1] = resourceSpec(t, Route, "routes", routes)
+	r.Resources = append(r.Resources, resourceSpec(t, Rule, "bypass6", RuleSpec{Table: 254, Priority: 20301, BypassService: true, Family: "ipv6"}), resourceSpec(t, Rule, "policy6", RuleSpec{Table: 20300, Priority: 20302, Destination: "fd42:41::/64"}))
+	return r
+}
+func TestDualStackNetworkRequiresFamilyBypassAndMTU(t *testing.T) {
+	l := &Linux{}
+	if err := l.Validate(dualStackRequest(t)); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*Request){
+		"missing IPv6 bypass": func(r *Request) { r.Resources = append(r.Resources[:4], r.Resources[5]) },
+		"wrong family": func(r *Request) {
+			s, _ := spec[RuleSpec](r.Resources[5])
+			s.Family = "ipv4"
+			r.Resources[5] = resourceSpec(t, Rule, "policy6", s)
+		},
+		"small MTU": func(r *Request) {
+			s, _ := spec[InterfaceSpec](r.Resources[0])
+			s.MTU = 1200
+			r.Resources[0] = resourceSpec(t, TUN, "device", s)
+		},
+		"default IPv6": func(r *Request) {
+			s, _ := spec[RouteSpec](r.Resources[1])
+			s.Routes[2].Destination = "::/0"
+			r.Resources[1] = resourceSpec(t, Route, "routes", s)
+		},
+		"link local": func(r *Request) {
+			s, _ := spec[InterfaceSpec](r.Resources[0])
+			s.Addresses = []string{"fe80::1/64"}
+			r.Resources[0] = resourceSpec(t, TUN, "device", s)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := dualStackRequest(t)
+			change(&r)
+			if l.Validate(r) == nil {
+				t.Fatal("unsafe dual-stack plan")
+			}
+		})
+	}
+}
 func TestLinuxPlanRejectsUnsafeScope(t *testing.T) {
 	l := &Linux{}
 	good := linuxRequest(t)
@@ -144,6 +190,29 @@ func TestLinuxNetworkNamespaceLifecycle(t *testing.T) {
 	}
 	if len(after) != len(before) {
 		t.Fatalf("routes leaked: %#v", after)
+	}
+	// Dual-stack tables, family-specific UID bypasses, and /128 kernel output
+	// all pass the same journal ownership and rollback path.
+	r = dualStackRequest(t)
+	s = txnApply(t, m, txnPlan(t, m, r))
+	if _, e = m.Confirm(ctx, r.Owner, s.Transaction); e != nil {
+		t.Fatal("dual-stack confirm", e)
+	}
+	if _, e = l.run(ctx, "-6", "rule", "add", "priority", "20302", "to", "fd42:42::/64", "table", "20300"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = m.Recover(ctx, r.Owner, s.Transaction); e == nil {
+		t.Fatal("foreign IPv6 rule deleted")
+	}
+	if _, e = l.run(ctx, "-6", "rule", "del", "priority", "20302", "to", "fd42:42::/64", "table", "20300"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = m.Recover(ctx, r.Owner, s.Transaction); e != nil {
+		t.Fatal("dual-stack recovery", e)
+	}
+	after, e = l.routes(ctx)
+	if e != nil || len(after) != len(before) {
+		t.Fatal("IPv6 routes leaked", after, e)
 	}
 	// A foreign edit stops cleanup before its dependent interface is removed.
 	r = linuxRequest(t)
