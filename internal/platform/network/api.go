@@ -1,0 +1,75 @@
+package network
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"stunturn/internal/httpx"
+)
+
+type TransactionRef struct {
+	Owner       Owner  `json:"owner"`
+	Transaction string `json:"transaction"`
+}
+
+// Handler is only served over the helper's UID-authenticated Unix socket. The
+// application separately enforces its administrator session and CSRF checks.
+func Handler(m *Transactions) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
+		httpx.Reply(w, 200, map[string]any{"available": true, "capabilities": m.Capabilities(r.Context()), "transactions": m.List()})
+	})
+	mux.HandleFunc("POST /plan", func(w http.ResponseWriter, r *http.Request) {
+		var v Request
+		if e := httpx.Decode(w, r, &v); e != nil {
+			httpx.Error(w, 400, e)
+			return
+		}
+		p, e := m.Plan(r.Context(), v)
+		if e != nil {
+			httpx.Error(w, 409, e)
+			return
+		}
+		httpx.Reply(w, 200, p)
+	})
+	mux.HandleFunc("POST /apply", func(w http.ResponseWriter, r *http.Request) {
+		var v Plan
+		if e := httpx.Decode(w, r, &v); e != nil {
+			httpx.Error(w, 400, e)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+		defer cancel()
+		s, e := m.Apply(ctx, v)
+		if e != nil {
+			httpx.Reply(w, 409, map[string]any{"error": e.Error(), "status": s})
+			return
+		}
+		httpx.Reply(w, 200, s)
+	})
+	for _, action := range []string{"confirm", "recover"} {
+		mux.HandleFunc("POST /"+action, func(w http.ResponseWriter, r *http.Request) {
+			var v TransactionRef
+			if e := httpx.Decode(w, r, &v); e != nil {
+				httpx.Error(w, 400, e)
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+			defer cancel()
+			var s Status
+			var e error
+			if action == "confirm" {
+				s, e = m.Confirm(ctx, v.Owner, v.Transaction)
+			} else {
+				s, e = m.Recover(ctx, v.Owner, v.Transaction)
+			}
+			if e != nil {
+				httpx.Reply(w, 409, map[string]any{"error": e.Error(), "status": s})
+				return
+			}
+			httpx.Reply(w, 200, s)
+		})
+	}
+	return mux
+}

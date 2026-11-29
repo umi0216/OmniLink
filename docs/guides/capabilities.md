@@ -12,7 +12,7 @@
 | 控制面 | 单机/可选 Raft、角色独立、Active-Active、动态成员 API、有界授权缓存 | 成员替换向导、灾难恢复自动化、全部崩溃点穷举 |
 | 远程服务 | 普通服务账号 PTY、独立目录上传/下载/跨节点复制 | 终端恢复、断点续传、多用户权限体系 |
 | 可观测性 | 本机一小时内存性能曲线、审计搜索、连接状态 | 持久指标、集中运行/访问日志、告警 |
-| 系统网络 | 接口/路由/防火墙只读；Linux TUN 命令行工具 | 面板写配置、统一 PBR/DNS/NAT、持久化恢复 |
+| 系统网络 | 只读快照；独立助手管理 TUN/TAP、指定 IPv4 路由/PBR、预览/确认/回滚与持久账本 | 默认路由、DNS/NAT/防火墙写入、宿主重启后自动重放 |
 | 完整 Mesh | 已有授权 TCP 服务互访 | 虚拟 IP、内部 DNS、子网路由、站点互联 |
 | 其他协议与二层 | 有类型承载和适配边界 | SSH 隧道、Shadowsocks、QUIC、IPsec、TAP/VXLAN/MAC 学习 |
 
@@ -31,6 +31,6 @@ Linux 包出口目前支持 IPv4 TCP/UDP；不转发 ICMP、IPv6 或分片。TUN
 3. **Network Manager**：统一 TUN/TAP、路由表、PBR、防火墙、DNS/NAT 的权限和资源归属；先实现预览、冲突检测、应用验证、确认/超时回滚，再接面板。各协议不能自行改系统网络配置。
 4. **Mesh 与扩展**：虚拟地址/内部 DNS、子网与站点互联，然后按需求增加协议和二层能力。
 
-TUN 自动启用不在节点服务模块单独补做。Network Manager 当前只有基础契约，不能把该顺序理解为已经交付系统配置功能。
+TUN 自动启用不在节点服务模块单独补做。Network Manager 已接入受管接口和指定网段；默认接管、Mesh 与协议扩展按[实施账本](../architecture/network-mesh-roadmap.md)继续推进。
 
-当前操作：[服务发布与接入](resource-services.md)、[控制面 v2](control-plane-v2.md)、[性能与系统状态](performance-system.md)。
+系统配置见[受管网络](network-manager.md)。当前操作：[服务发布与接入](resource-services.md)、[控制面 v2](control-plane-v2.md)、[性能与系统状态](performance-system.md)。

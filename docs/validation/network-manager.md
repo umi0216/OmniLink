@@ -1,0 +1,20 @@
+# Network Manager 验收
+
+沿用控制故障 T22 和出口 U08/U09，不新建授权或控制状态实现。网络事务是本机状态；权威服务与授权仍受原有故障矩阵约束。
+
+| 项目 | 证据 | 边界 |
+| --- | --- | --- |
+| 计划不可篡改、重放、过期和旧修订 | `TestNetworkTransactionsPreviewConfirmAndOwnership`、`TestNetworkTransactionsStalePlansAndDetachedViews` | 本机事务签名；重启后需重新预览 |
+| 先落盘后修改、失败逆序清理 | `TestNetworkTransactionsFailureAndCrashRecovery`、`TestNetworkTransactionsLedgerFailureAndExclusiveWriter` | 内存驱动精确检查账本顺序；磁盘失败不允许继续修改 |
+| 超时及外部资源保护 | `TestNetworkTransactionsTimeoutAndExternalChanges` | 归属或配置变化时保留记录与依赖资源 |
+| 已确认配置重启 | `TestNetworkTransactionsConfirmedRestartNeverReplaysOSWrites` | 缺失报告异常，不盲目重放 |
+| Linux 创建、路由/PBR 与清理 | `TestLinuxNetworkNamespaceLifecycle` | 真内核、独立 user/network namespace；包括 TUN、TAP、外部规则冲突 |
+| 拒绝扩大系统权限 | `TestLinuxPlanRejectsUnsafeScope` | 不接管物理接口、主表、旧 ol-exit；拒绝默认接管、无 blackhole 的路由、无服务 UID 绕行、命令字段与防火墙写入 |
+| HTTP 管理边界 | `TestNetworkManagementRequiresAdminAndCSRF`、`TestNetworkManagementDisabledByDefault` | 管理员会话、CSRF、本机固定 Unix socket；未配置时拒绝写入 |
+| 绑定归属与版本 | `TestManagedTUNRequiresExactAuthorizedPacketBinding` | 旧修订、外部节点、非 Packet 接入、失效授权不附着；实际数据继续通过原 Grant 执行器 |
+| UI | `tests/browser/network-manager-qa.mjs`、`workspace-qa.mjs` | 创建/预览/应用/显式确认/撤回、修改后计划失效、错误转义、手机布局 |
+| 实验服务器内核 | 私有 `network-manager-kernel-acceptance.json` | 独立 network namespace 中，真实助手超时回滚、被杀重启恢复、普通服务 UID 的 TUN UDP 往返与清理 |
+
+完整 `make check` 包括既有单机/真实 Raft、资源迁移、控制面故障、代理与包出口回归。UI 检查和 namespace 验证不替代完整 Mesh、默认路由、DNS/IPv6、域名/应用分流或跨 NAT 验收；后续仍需独立验证。实验服务器测试在隔离网络空间内完成，没有改动已有主机路由或用户防火墙。
+
+本阶段使用系统已有 `ip` 和 TUN 设备；特权助手仅接受声明的服务 UID 和 root 的 Unix peer。数据进程以普通服务账号运行，不能因 UI 登录获得通用 root 命令执行接口。真实设备、版本、SSH 与发布记录留在 `.local/`。

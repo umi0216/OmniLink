@@ -14,7 +14,7 @@ import (
 	"stunturn/internal/operations"
 )
 
-var ErrRole = errors.New("specify -role node, gateway, agent, client or tun and -config PATH")
+var ErrRole = errors.New("specify -role node, gateway, agent, client, tun or network-manager and -config PATH")
 var namePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 
 type GatewayConfig struct {

@@ -154,6 +154,8 @@ func (g *Gateway) ConsoleHandler() http.Handler {
 	mux.HandleFunc("GET /api/state", protected(g.consoleState))
 	mux.HandleFunc("GET /api/metrics", protected(g.performance))
 	mux.HandleFunc("GET /api/system", protected(g.systemStatus))
+	mux.HandleFunc("GET /api/system/network", protected(g.networkAPI))
+	mux.HandleFunc("POST /api/system/network/{operation}", protected(g.networkAPI))
 	for _, method := range []string{"GET", "POST", "PUT", "DELETE"} {
 		mux.HandleFunc(method+" /api/local/{action}", protected(g.localNodeAPI))
 		mux.HandleFunc(method+" /api/local/{action}/{id}", protected(g.localNodeAPI))

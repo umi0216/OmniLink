@@ -10,11 +10,12 @@ import (
 	"syscall"
 
 	"stunturn/internal/app"
+	"stunturn/internal/platform/network"
 	"stunturn/internal/platform/tun"
 )
 
 func Main(version string) {
-	role := flag.String("role", "", "node (unified), gateway, agent, client or tun")
+	role := flag.String("role", "", "node (unified), gateway, agent, client, tun or network-manager")
 	config := flag.String("config", "", "JSON configuration file")
 	showVersion := flag.Bool("version", false, "print build version")
 	flag.Parse()
@@ -27,6 +28,11 @@ func Main(version string) {
 	defer stop()
 	var err error
 	switch *role {
+	case "network-manager":
+		var c network.HelperConfig
+		if err = app.LoadConfig(*config, &c); err == nil {
+			err = network.RunHelper(ctx, c)
+		}
 	case "tun":
 		var c tun.Config
 		if err = app.LoadConfig(*config, &c); err == nil {

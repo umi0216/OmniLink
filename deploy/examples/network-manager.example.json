@@ -1,0 +1,7 @@
+{
+  "service_uid": 1001,
+  "service_gid": 1001,
+  "socket": "/run/omnilink-network/control.sock",
+  "state_directory": "/var/lib/omnilink-network",
+  "confirm_seconds": 60
+}

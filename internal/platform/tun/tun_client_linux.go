@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"regexp"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -20,16 +21,16 @@ type Config struct {
 }
 
 func Run(ctx context.Context, c Config) error {
-	if c.Interface != "ol-exit" {
-		return errors.New("only the pre-created ol-exit TUN is supported")
+	if !regexp.MustCompile(`^ol-[a-z0-9-]{1,12}$`).MatchString(c.Interface) {
+		return errors.New("TUN requires a pre-created managed ol-* interface")
 	}
 	h, _, err := net.SplitHostPort(c.Endpoint)
 	ip := net.ParseIP(h)
 	if err != nil || ip == nil || (!ip.IsLoopback() && !ip.IsPrivate() && !ip.IsLinkLocalUnicast()) {
 		return errors.New("TUN endpoint must be a local node packet listener")
 	}
-	if _, err := os.Stat("/sys/class/net/" + c.Interface); err != nil {
-		return errors.New("create the persistent ol-exit TUN for the service account first")
+	if _, err := net.InterfaceByName(c.Interface); err != nil {
+		return errors.New("create the persistent managed TUN for the service account first")
 	}
 	for ctx.Err() == nil {
 		conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", c.Endpoint)

@@ -1,0 +1,33 @@
+[Unit]
+Description=OmniLink owned network transaction helper
+After=network.target
+
+[Service]
+Type=simple
+User=root
+Group=stunturn
+ExecStart=/usr/local/lib/omnilink/omnilink -role network-manager -config /etc/omnilink/network-manager.json
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=40
+UMask=0077
+RuntimeDirectory=omnilink-network
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+StateDirectory=omnilink-network
+StateDirectoryMode=0700
+NoNewPrivileges=true
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_CHOWN CAP_DAC_OVERRIDE
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+RestrictNamespaces=true
+LockPersonality=true
+ReadWritePaths=/run/omnilink-network /var/lib/omnilink-network
+
+[Install]
+WantedBy=multi-user.target

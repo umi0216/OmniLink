@@ -1,0 +1,41 @@
+import {chromium} from '../../.local/qa/node_modules/playwright/index.mjs';
+import {createServer} from 'node:http';
+import {readFile,mkdir} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import assert from 'node:assert/strict';
+const root=new URL('../../',import.meta.url),files=new Map();
+for(const path of ['shared/network.js','shared/style.css','console/workspace.css'])files.set('/'+path,await readFile(new URL('internal/webui/static/'+path,root)));
+const server=createServer((req,res)=>{if(files.has(req.url)){res.setHeader('Content-Type',req.url.endsWith('.js')?'application/javascript':'text/css');res.end(files.get(req.url));return;}res.setHeader('Content-Type','text/html');res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/shared/style.css"><link rel="stylesheet" href="/console/workspace.css"><div id="panel"></div><script src="/shared/network.js"></script></html>');});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+const browser=await chromium.launch({headless:true});const page=await browser.newPage({viewport:{width:1100,height:850}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+try{
+ await page.goto('http://127.0.0.1:'+server.address().port);
+ await page.evaluate(()=>{
+  window.calls=[];window.netStatus={available:true,transactions:[]};window.panel=NetworkManagement.create();
+  window.api=async(path,options={})=>{const body=options.body?JSON.parse(options.body):null;calls.push({path,body});
+   if(path==='/network')return structuredClone(netStatus);
+   if(path==='/bindings')return{bindings:[{name:'出口 A',enabled:true,consumer:'B',ref:{network:'n',id:'b',revision:'r'},access:{mode:'packet-listener',protocol:'ipv4'}}]};
+   if(path==='/network/plan')return{id:'plan',request:body};
+   if(path==='/network/apply'){netStatus.transactions=[{owner:body.request.owner,applied_revision:'r',transaction:'token',phase:'pending',confirm_before:new Date(Date.now()+60000).toISOString(),owned:body.request.resources}];return netStatus.transactions[0];}
+   if(path==='/network/confirm'){netStatus.transactions[0].phase='confirmed';delete netStatus.transactions[0].confirm_before;return netStatus.transactions[0];}
+   if(path==='/network/recover'){netStatus.transactions=[];return{phase:'idle'};}
+   throw Error('unexpected request '+path);
+  };panel.mount(document.querySelector('#panel'),api);
+ });
+ await page.getByRole('button',{name:'＋ 配置',exact:true}).click();
+ await page.getByLabel('接口',{exact:true}).fill('ol-qa');await page.getByLabel('接入',{exact:true}).selectOption('0');await page.getByLabel('目标网段').fill('198.19.0.0/24');
+ await page.getByRole('button',{name:'预览',exact:true}).click();await page.getByText('4 项变更 · 应用后需确认').waitFor();
+ const planned=await page.evaluate(()=>calls.find(c=>c.path==='/network/plan').body);
+ assert.deepEqual(planned.owner,{network:'n',node:'B',binding:'b'});assert.equal(planned.resources[2].spec.bypass_service,true);assert.equal(planned.resources[1].spec.routes[1].blackhole,true);
+ await page.getByLabel('MTU',{exact:true}).fill('1300');assert.equal(await page.getByRole('button',{name:'应用',exact:true}).isDisabled(),true);
+ await page.getByRole('button',{name:'预览',exact:true}).click();await page.getByRole('button',{name:'应用',exact:true}).click();await page.getByRole('button',{name:'确认保留',exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/network/confirm')),false,'application must not auto-confirm');
+ await page.getByRole('button',{name:'确认保留',exact:true}).click();await page.getByText('已应用',{exact:true}).waitFor();
+ await page.evaluate(async()=>{netStatus.transactions[0].error='<img src=x onerror="window.injected=1">';await panel.refresh();});assert.equal(await page.locator('#panel img').count(),0);
+ await mkdir(new URL('.local/screenshots/',root),{recursive:true});await page.screenshot({path:fileURLToPath(new URL('.local/screenshots/network-manager-desktop.png',root)),fullPage:true,animations:'disabled'});
+ await page.getByRole('button',{name:'撤回',exact:true}).click();await page.getByText('暂无配置',{exact:true}).waitFor();
+ await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'＋ 配置',exact:true}).click();await page.screenshot({path:fileURLToPath(new URL('.local/screenshots/network-manager-mobile.png',root)),fullPage:true,animations:'disabled'});
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'mobile page overflow');
+ await page.getByRole('button',{name:'关闭网络配置'}).click();await page.evaluate(async()=>{netStatus={available:false,transactions:[]};await panel.refresh();});assert.equal(await page.getByRole('button',{name:'＋ 配置',exact:true}).isDisabled(),true);
+ assert.deepEqual(errors,[]);console.log('network-manager browser flow passed');
+}finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

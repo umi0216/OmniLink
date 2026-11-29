@@ -35,6 +35,7 @@ import (
 )
 
 type ClientConfig struct {
+	NetworkSocket          string            `json:"network_socket,omitempty"`
 	CoordinatorConnections int               `json:"coordinator_connections,omitempty"`
 	Capabilities           *NodeCapabilities `json:"capabilities,omitempty"`
 	Operations             OperationsConfig  `json:"operations,omitempty"`
@@ -346,6 +347,8 @@ func (m *ClientManager) Handler() http.Handler {
 		httpx.Reply(w, 200, map[string]bool{"ok": true})
 	}))
 	mux.HandleFunc("GET /api/state", protected(m.state))
+	mux.HandleFunc("GET /api/network", protected(m.networkAPI))
+	mux.HandleFunc("POST /api/network/{operation}", protected(m.networkAPI))
 	mux.HandleFunc("GET /api/cluster", protected(func(w http.ResponseWriter, r *http.Request) {
 		if m.cluster == nil {
 			httpx.Reply(w, 200, map[string]any{"enabled": false})
@@ -486,6 +489,10 @@ func (m *ClientManager) serveLink(ctx context.Context, state clientIdentity, gen
 	return srv.Serve(sess)
 }
 func (m *ClientManager) maintain(ctx context.Context) {
+	networkCtx, networkCancel := context.WithCancel(ctx)
+	networkDone := make(chan struct{})
+	go func() { defer close(networkDone); m.maintainNetwork(networkCtx) }()
+	defer func() { networkCancel(); <-networkDone }()
 	for ctx.Err() == nil {
 		m.mu.Lock()
 		state := m.identity
