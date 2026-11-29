@@ -18,9 +18,9 @@
 
 ## 整机出口：Linux IPv4 TCP/UDP
 
-提供方声明「整机 IPv4 TCP/UDP 出口」，公网目标填写 `*`。允许端口可列举，留空允许全部 TCP/UDP 端口。私有、回环、链路本地和保留目标仍被出口端拒绝。
+A 在「提供服务」发布网络出口，选择 TCP/UDP、IPv4 能力并授权给 B；B 在「使用服务」创建 IP 包接入，预览后启用。当前步骤见[服务发布与接入](resource-services.md)。这与 Proxy 接入使用相同的服务和授权模型。
 
-在「节点互访」选择该出口，指定访问节点与本地入口（例如 `127.0.0.1:18090`），协议选择「整机 IPv4 TCP/UDP」。传输仍使用 WireGuard 加密，并按授权策略通过 ICE 直连、TURN 或 HTTPS 中继。路径变化需要重连，现有连接不会无缝迁移。
+只有包入口建立后，才可通过下面的兼容工具显式接入宿主 TUN。包入口本身不会修改路由。本工具的面板管理后续与路由表、防火墙、PBR 一起建设。
 
 设备管理员再配置本机路由；远程授权本身不会修改设备默认路由：
 
@@ -53,40 +53,10 @@ sudo python3 scripts/runtime/whole_exit.py run \
 
 这是显式启动的临时配置，重启设备后不会自动启用。不要把它当作永久强制断网策略。支持 IPv4 TCP、UDP 和通过 UDP/TCP 的 DNS；不转发 ICMP、IPv6 或 IP 分片。默认模式阻断 IPv6 默认路由，特定 IPv6 路由和服务账号的 IPv6 保持原样。需要跨平台、完整 IP 协议和持久化启动策略时，应继续扩展，不能把本版当成完整 VPN 协议覆盖。
 
-## 三投票节点控制面
+## 控制面与部署拓扑
 
-本节保留 **schema v1 历史部署说明**，其中跟随 Leader、固定证书执行位置和静态成员配置描述仅适用于旧模式。schema v2 已接入独立角色、动态成员管理、Active-Active 和显式证书归属，当前使用方式见[控制面 v2 指南](control-plane-v2.md)，状态与验收见[统一总方案](../architecture/control-data-separation.md)。下列示例不是新版部署建议。
+schema v2 支持单机和可选 Raft，投票身份与 Controller、Coordinator、Gateway、Relay 等角色独立。协调入口 Active-Active，不因 Leader 改变而停用网络能力；失去多数派拒绝权威写入，业务在有效授权缓存范围内继续，到期关闭。
 
-使用 HashiCorp Raft 复制入网码、节点身份、互访授权、代理元数据和审计记录。三台设备各保存自己的 Raft 日志与快照，至少两票在线才能提交配置。两台可托管协调控制台，第三台可以仅投票，并主动向两个有地址的节点建立独立 WSS 通道；该通道不依赖业务连接或当前主节点。
+成员通过受支持的加入、追赶、提升、移除和端点更新 API 管理，不能覆盖配置重新初始化集群。当前配置与升级步骤见[控制面 v2](control-plane-v2.md)，测试范围见[运行时验收](../validation/control-runtime.md)。
 
-在 `-role node` 的配置中加入 `cluster`：
-
-```json
-{
-  "schema_version": 1,
-  "local_config": "/etc/omnilink/local.json",
-  "coordinator_config": "/etc/omnilink/coordinator.json",
-  "coordinator_tls_listen": "0.0.0.0:8443",
-  "cluster": {
-    "id": "coordinator-a",
-    "network": "replace-with-a-unique-network-id",
-    "directory": "/var/lib/omnilink/raft",
-    "bootstrap": true,
-    "peers": [
-      {"id":"coordinator-a","url":"https://node-a.example.com:18443","pin":"SHA256_OF_NODE_CERTIFICATE","public_key":"BASE64URL_ED25519_PUBLIC_KEY","control_url":"https://node-a.example.com:8443","control_pin":"SHA256_OF_CONTROL_CERTIFICATE"},
-      {"id":"coordinator-b","url":"https://node-b.example.com:18443","pin":"SHA256_OF_NODE_CERTIFICATE","public_key":"BASE64URL_ED25519_PUBLIC_KEY","control_url":"https://node-b.example.com:8443","control_pin":"SHA256_OF_CONTROL_CERTIFICATE"},
-      {"id":"witness","public_key":"BASE64URL_ED25519_PUBLIC_KEY"}
-    ]
-  }
-}
-```
-
-每台修改自己的 `id` 和目录。只有首次建立集群的一个协调节点设置 `bootstrap: true`。投票见证不配置 `coordinator_config` 或 `coordinator_tls_listen`。公钥取自本机持久节点 Ed25519 身份，证书 pin 为 DER 证书的 SHA-256 十六进制值；不要把私钥当作公钥复制。三个节点的成员列表和 network ID 必须一致，时钟需同步。已有单机迁移时先备份，将一致的初始控制状态安全复制到新副本，再启动集群，保留节点原身份。
-
-`coordinator_tls_listen` 可选：使用本节点面板证书直接提供 HTTPS 控制台；已有 Nginx TLS 入口的节点不需要配置它。所有成员、pin 和管理员账号配置当前由部署配置维护，不支持面板动态增删投票成员。
-
-普通节点通过已固定证书的协调入口学习其他入口与主节点，保存后自动故障转移。浏览器可以打开任一协调控制台，在「控制面集群」查看主节点并前往该地址；浏览器登录会话不跨设备复制。主节点故障后业务连接会重建，不保证现有 TCP 会话连续。
-
-证书私钥、DNS API 凭据、文件收发目录与正在运行的 Shell 会话不通过 Raft 复制。证书操作固定在成员列表中的首个协调节点，该节点还需处于主节点状态；可以在集群页转移领导权。节点反代继续使用托管设备自己的证书。这是控制面配置高可用，不是公网 IP、TLS 私钥或文件存储的自动迁移。
-
-参考：[Raft 实现](https://pkg.go.dev/github.com/hashicorp/raft)、[Linux TUN/TAP](https://docs.kernel.org/networking/tuntap.html)。
+控制权切换不会自动迁移公网 IP、TLS 私钥、文件或已有业务会话。证书按显式所属节点执行；入口故障转移与控制面故障转移分别设计。旧 schema v1 仅作兼容，不具有全部 v2 保证。

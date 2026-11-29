@@ -45,7 +45,7 @@ internal/
   webui/static/
     console/            控制台页面和业务脚本
     node/               节点面板
-    shared/             公用样式、图标、反代 UI
+    shared/             公用样式、图标、服务及反代 UI
     vendor/             第三方终端库及许可证
 scripts/
   build/                版本与源码包
@@ -123,7 +123,7 @@ Go 版本遵循 `go.mod`，Python 使用 3.12 或更新版本。`GO_BIN` 可指�
 
 ## 后续仍需处理的边界
 
-- 出口重构以[统一出口与流量接入解耦](egress-access-separation.md)为专项方案。`model/resources.go` 提供通用契约和旧格式归一；`connectivity/capabilities.go` 规划能力；`egress/enforcer.go` 与 `transport/budget` 统一实际访问策略与预算，流和包执行器保持独立；`platform/network` 仅预留管理契约。`internal/access` 已承接本地代理解析与入口调度，`transport/ipstack` 复用 IPv4 栈。完整持久化迁移、平台管理与 UI 切换继续按 E3–E5 推进。
+- 出口重构以[统一出口与流量接入解耦](egress-access-separation.md)为专项方案。`model/resources.go` 提供通用契约和旧格式归一；`connectivity/capabilities.go` 规划能力；`egress/enforcer.go` 与 `transport/budget` 统一实际访问策略与预算，流和包执行器保持独立；`platform/network` 仅预留管理契约。`internal/access` 已承接本地代理解析与入口调度，`transport/ipstack` 复用 IPv4 栈。独立持久化、迁移 API 与共用 UI 已接入；平台管理和未覆盖的现场验收继续推进。
 - 控制面与数据面分离、节点角色和部署拓扑解耦统一按[重构方案及故障验收矩阵](control-data-separation.md)实施；该文统一目标与实施进度；实际覆盖另见运行时验收记录。
 - `app` 仍管理注册、互访协商、反向通道、会话与状态事务，不能仅靠搬文件彻底解耦。下一轮可先稳定节点目录和授权仓储接口，再提取控制 API 与会话运行时。
 - 历史 Gateway 反代与统一节点反代仍有各自生命周期和配置；本轮未合并它们，以免改变旧配置行为。

@@ -11,6 +11,8 @@
 
 ## 部署与使用
 
+- [当前能力与下一阶段](guides/capabilities.md)：可用范围、缺口和交付顺序。
+
 - [服务发布与本机接入](guides/resource-services.md)：A 发布授权、B 选择接入、状态与旧规则迁移。
 
 - [性能看板与系统管理](guides/performance-system.md)：指标定义、网络状态和配置边界。

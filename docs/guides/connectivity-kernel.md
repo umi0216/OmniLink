@@ -94,8 +94,8 @@ python3 scripts/deployment/deploy_connectivity.py \
 - 新业务选路与自动重连已接入；存量 TCP/WebSocket 无损迁移尚未实现。
 - 每入口最多同时协商/保持 16 条加速路径；TURN 端口池与配额也会限制容量，超限时自动模式保留 HTTPS。
 - TURN 凭据有时限；长时间会话在中继续租失败时可能重建，不能用短时验收宣称长期无中断。
-- 主程序当前是 Gateway 到节点的路径，公网业务始终消耗入口带宽；节点间直接 Mesh 和站点互联另行实现。
-- 通用 UDP/TCP 端口发布、宿主 TUN/TAP、MAC 学习、IPv6 虚拟地址、多个控制平面同步与完整 ACL 资源模型仍按路线图交付。
+- 本文描述 Gateway 到节点的路径，公网反代始终消耗入口带宽。已授权的节点间 TCP 互访也已接入相同连接内核，详见[服务互访](peer-services.md)；完整 Mesh 和站点互联未实现。
+- 固定 TCP 服务、统一资源授权与控制面 v2 已接入。通用 UDP 端口发布、TAP/MAC 学习、IPv6 虚拟地址未实现；TUN 命令行与系统管理边界见[当前能力](capabilities.md)。
 - 实际阻断 UDP、长时间浸泡、低带宽压测、多个中继同时故障等需单独记录，不由强制 TURN 模式推断已验证。
 
 停用加速功能可把节点改为「仅 HTTPS」，或将公网 `connectivity.enabled` 改为 `false` 后重启公网服务。完整二进制回退前恢复部署脚本保存的初始公网配置（旧版本不识别新增字段），随后恢复 `stun-turn.before-connectivity`；节点身份与规则不需要删除。
