@@ -60,10 +60,12 @@ func (m *ClientManager) peerReport() peerReport {
 	r := m.peering.report()
 	r.Bindings = m.bindingReport()
 	r.Features = []string{"tcp-services-v1", "application-exit-v1", "node-ingress-v1", "network-exit-v1", executionFeature, accessFeature, resourceFeature}
-	for _, protocol := range []string{"tcp", "http", "ip"} {
+	for _, protocol := range []string{"tcp", "http"} {
 		_, capability, _ := connectivity.LegacyCapability(protocol)
 		r.ExecutionCapabilities = append(r.ExecutionCapabilities, capability)
 	}
+	_, packetCapability := connectivity.PacketCapability()
+	r.ExecutionCapabilities = append(r.ExecutionCapabilities, packetCapability)
 	r.ExecutionCapabilities = append(r.ExecutionCapabilities, connectivity.PacketTCPCapability())
 	filtered := []TCPService{}
 	for _, s := range r.Services {

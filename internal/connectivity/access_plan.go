@@ -8,18 +8,21 @@ import (
 	"stunturn/internal/model"
 )
 
-const PacketTCPAdapter = "ipv4-tcp-to-target-stream-v1"
+const PacketTCPAdapter = "ipv4-tcp-to-target-stream-v2"
 
 // PacketTCPCapability is a local IPv4 TCP stack adaptation, carried by the
 // existing target stream protocol. It introduces no new remote wire protocol.
 func PacketTCPCapability() ExecutionCapability {
 	_, c, _ := LegacyCapability("http")
+	c.AddressMode = "terminate"
+	c.SourcePolicy = "source-set-v1"
+	c.Version = 2
 	c.Input = Packet
 	c.Support = Adapted
 	c.DomainTarget = false
 	c.Families = []string{"ipv4"}
 	c.Adapters = []string{PacketTCPAdapter}
-	c.Limitations = []string{"no-udp", "no-ipv6", "no-icmp", "no-fragments", "no-ip-options", "consumer-userspace-tcp-termination"}
+	c.Limitations = []string{"authority-source-set-required", "source-terminated-at-consumer", "no-udp", "no-ipv6", "no-icmp", "no-fragments", "no-ip-options", "consumer-userspace-tcp-termination"}
 	return c
 }
 
@@ -82,10 +85,12 @@ func AccessCapability(s model.ServiceDefinition, a model.AccessSpec) (string, Re
 		}
 		req.Input = Packet
 		if slices.Contains(req.Networks, "udp") {
-			_, cap, _ = LegacyCapability("ip")
+			_, cap = PacketCapability()
+			req.AddressMode, req.SourcePolicy = cap.AddressMode, cap.SourcePolicy
 			return "ip", req, cap, nil
 		}
 		cap = PacketTCPCapability()
+		req.AddressMode, req.SourcePolicy = cap.AddressMode, cap.SourcePolicy
 		return "http", req, cap, nil
 	default:
 		return fail()

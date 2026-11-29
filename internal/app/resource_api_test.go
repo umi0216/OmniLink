@@ -35,6 +35,31 @@ func publishTestResource(t *testing.T, m *ClientManager, id string) model.Resour
 func grantTestResource(t *testing.T, g *Gateway, auth map[string]string, ref model.ResourceRef, consumer string) model.AccessGrant {
 	t.Helper()
 	req := grantRequest{ID: security.RandomID(), Service: ref, Consumer: consumer}
+	service, _ := g.store.snapshot().Resources.service(ref)
+	if service.Definition.Kind == "egress" {
+		if r := call(g.ConsoleHandler(), "POST", "/api/resources/addresses/activate", map[string]bool{}, auth); r.Code != 200 {
+			t.Fatal(r.Body.String())
+		}
+		var a model.AddressAllocation
+		for _, existing := range g.store.snapshot().Resources.Addresses {
+			if existing.Owner == consumer && existing.Enabled {
+				a = existing
+				break
+			}
+		}
+		if a.Ref.ID == "" {
+			input := addressRequest{ID: security.RandomID(), Owner: consumer, RoutingDomain: "mesh", Prefixes: []string{"10.40.0.0/24"}, ExpiresAt: time.Now().Add(time.Hour)}
+			r := call(g.ConsoleHandler(), "POST", "/api/resources/addresses", input, auth)
+			if r.Code != 200 {
+				t.Fatal(r.Body.String())
+			}
+			if err := json.Unmarshal(r.Body.Bytes(), &a); err != nil {
+				t.Fatal(err)
+			}
+		}
+		req.Sources = &model.SourceAuthorization{RoutingDomain: a.RoutingDomain, Allocations: []model.ResourceRef{a.Ref}, Prefixes: a.Prefixes}
+	}
+
 	r := call(g.ConsoleHandler(), "POST", "/api/resources/grants", req, auth)
 	if r.Code != 200 {
 		t.Fatal("grant", r.Body.String())

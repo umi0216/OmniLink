@@ -109,20 +109,30 @@ func TestDisabledIngressDoesNotRestoreListeners(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, _ := net.Listen("tcp", "127.0.0.1:0")
-	addr := l.Addr().String()
-	l.Close()
-	p.rules = []Rule{{ID: "disabled", Name: "saved", Enabled: true, Listen: addr, Path: "/", Backends: []Backend{{LocalService: "missing", Scheme: "http", Weight: 1}}}}
+	// Keep a foreign listener reserved. Closing an ephemeral port then dialing it
+	// can observe another test process (or a TCP self-connect), not this manager.
+	foreign, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer foreign.Close()
+	p.rules = []Rule{{ID: "disabled", Name: "saved", Enabled: true, Listen: foreign.Addr().String(), Path: "/", Backends: []Backend{{LocalService: "missing", Scheme: "http", Weight: 1}}}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- p.Run(ctx) }()
-	defer func() { cancel(); <-done }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
 	until := time.Now().Add(100 * time.Millisecond)
 	for time.Now().Before(until) {
-		conn, err := net.DialTimeout("tcp", addr, 10*time.Millisecond)
-		if err == nil {
-			conn.Close()
-			t.Fatal("disabled ingress opened a listener")
+		p.mu.Lock()
+		listeners, lastError := len(p.listeners), p.lastError
+		p.mu.Unlock()
+		if listeners != 0 || lastError != "" {
+			t.Fatal("disabled ingress attempted to restore listeners", listeners, lastError)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

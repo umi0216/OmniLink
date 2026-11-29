@@ -1,12 +1,17 @@
 package app
 
 import (
+	"encoding/json"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"stunturn/internal/connectivity"
+	"stunturn/internal/model"
+	"stunturn/internal/platform/network"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestNetworkManagementRequiresAdminAndCSRF(t *testing.T) {
@@ -48,7 +53,7 @@ func TestNetworkManagementRequiresAdminAndCSRF(t *testing.T) {
 	if r := call(handler, "GET", "/api/network", nil, headers); r.Code != 200 {
 		t.Fatal(r.Body.String())
 	}
-	if r := call(handler, "POST", "/api/network/plan", map[string]any{}, headers); r.Code != 200 {
+	if r := call(handler, "POST", "/api/network/plan", network.Request{Owner: network.Owner{Network: "local-system", Node: "local", Binding: "ol-test"}}, headers); r.Code != 200 {
 		t.Fatal(r.Body.String())
 	}
 	if hits.Load() != 2 {
@@ -76,5 +81,45 @@ func TestNetworkManagementDisabledByDefault(t *testing.T) {
 	}
 	if r := call(m.Handler(), "POST", "/api/network/apply", map[string]any{}, headers); r.Code != 409 {
 		t.Fatal(r.Body.String())
+	}
+}
+
+func TestNetworkPlanUsesSourceAuthorityNotInterfaceAddress(t *testing.T) {
+	m := managerFixture(t)
+	m.identity.NodeID = "consumer"
+	state, b := resourceFixture(t)
+	testGrantSources(state, &state.Grants[0], "10.40.0.0/24")
+	b.Access = model.AccessSpec{Mode: "packet-listener", Protocol: "ipv4", Listen: b.Access.Listen, Networks: []string{"tcp"}, Families: []string{"ipv4"}, Adapters: []string{connectivity.PacketTCPAdapter}}
+	m.bindings.disk.Bindings = []model.AccessBinding{b}
+	m.acceptResourceView(state, time.Now().Add(time.Minute))
+	spec, _ := json.Marshal(network.InterfaceSpec{Name: "ol-one", MTU: 1200, Addresses: []string{"10.40.0.2/32", "10.40.0.3/32"}})
+	request := network.Request{Owner: network.Owner{Network: state.Network, Node: b.Consumer, Binding: b.Ref.ID}, Revision: b.Ref.Revision, Resources: []network.Resource{{Kind: network.TUN, ID: "interface", Spec: spec}}}
+	if err := m.validateNetworkBinding(request); err != nil {
+		t.Fatal("multiple owned addresses", err)
+	}
+	for _, addresses := range [][]string{nil, {"10.40.0.7/32"}} {
+		request.Resources[0].Spec, _ = json.Marshal(network.InterfaceSpec{Name: "ol-one", MTU: 1200, Addresses: addresses})
+		if err := m.validateNetworkBinding(request); err != nil {
+			t.Fatal("valid interface choice", err)
+		}
+	}
+	request.Resources[0].Spec, _ = json.Marshal(network.InterfaceSpec{Name: "ol-one", MTU: 1200, Addresses: []string{"10.41.0.2/32"}})
+	if m.validateNetworkBinding(request) == nil {
+		t.Fatal("NIC configuration minted source ownership")
+	}
+	request.Resources[0].Spec = spec
+	request.Revision = "old"
+	if m.validateNetworkBinding(request) == nil {
+		t.Fatal("old binding revision")
+	}
+	request.Revision = b.Ref.Revision
+	state.Addresses[0].Enabled = false
+	if m.validateNetworkBinding(request) == nil {
+		t.Fatal("revoked allocation")
+	}
+	state.Addresses[0].Enabled = true
+	m.bindings.lease.Revoke()
+	if m.validateNetworkBinding(request) == nil {
+		t.Fatal("expired view")
 	}
 }

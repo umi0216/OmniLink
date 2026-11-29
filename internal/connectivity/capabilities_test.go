@@ -3,7 +3,7 @@ package connectivity
 import "testing"
 
 func TestCapabilitiesDoNotDowngradeOrInventAdapters(t *testing.T) {
-	req, cap, _ := LegacyCapability("ip")
+	req, cap := PacketCapability()
 	p := Negotiate(req, []ExecutionCapability{cap}, []ExecutionCapability{cap})
 	if p.Support != Adapted || p.Pipeline.Input != Packet || p.Pipeline.Carrier != Stream || len(p.Pipeline.Adapters) != 1 {
 		t.Fatal(p)
@@ -12,7 +12,7 @@ func TestCapabilitiesDoNotDowngradeOrInventAdapters(t *testing.T) {
 	if Negotiate(req, []ExecutionCapability{cap}, []ExecutionCapability{cap}).Support != Unsupported {
 		t.Fatal("silent adaptation")
 	}
-	req, cap, _ = LegacyCapability("ip")
+	req, cap = PacketCapability()
 	remote := cap
 	remote.Networks = []string{"tcp"}
 	if Negotiate(req, []ExecutionCapability{cap}, []ExecutionCapability{remote}).Support != Unsupported {
@@ -37,7 +37,11 @@ func TestNativePacketAndFrameAreIndependentOfStreams(t *testing.T) {
 	// Test-only offers prove the planner does not force future executors into TCP.
 	for _, kind := range []Payload{Packet, Frame} {
 		cap := ExecutionCapability{Profile: "test-native", Version: 1, Encoding: "test", Input: kind, Carrier: kind, Support: Native, Networks: []string{"test"}, Families: []string{"test"}}
-		req := Requirement{Input: kind, Networks: []string{"test"}, Families: []string{"test"}}
+		if kind == Packet {
+			cap.AddressMode = "preserve"
+			cap.SourcePolicy = "source-set-v1"
+		}
+		req := Requirement{AddressMode: cap.AddressMode, SourcePolicy: cap.SourcePolicy, Input: kind, Networks: []string{"test"}, Families: []string{"test"}}
 		plan := Negotiate(req, []ExecutionCapability{cap}, []ExecutionCapability{cap})
 		if plan.Support != Native || plan.Pipeline.Carrier != kind || len(plan.Pipeline.Adapters) != 0 {
 			t.Fatal(plan)

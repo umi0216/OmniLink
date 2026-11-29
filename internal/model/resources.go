@@ -70,14 +70,15 @@ type ResourceLimits struct {
 	ByPayload map[Payload]int `json:"by_payload,omitempty"`
 }
 type AccessGrant struct {
-	Scope    *FlowScope     `json:"scope,omitempty"`
-	Schema   int            `json:"schema"`
-	Ref      ResourceRef    `json:"ref"`
-	Service  ResourceRef    `json:"service"`
-	Provider string         `json:"provider"`
-	Consumer string         `json:"consumer"`
-	Enabled  bool           `json:"enabled"`
-	Limits   ResourceLimits `json:"limits"`
+	Sources  *SourceAuthorization `json:"sources,omitempty"`
+	Scope    *FlowScope           `json:"scope,omitempty"`
+	Schema   int                  `json:"schema"`
+	Ref      ResourceRef          `json:"ref"`
+	Service  ResourceRef          `json:"service"`
+	Provider string               `json:"provider"`
+	Consumer string               `json:"consumer"`
+	Enabled  bool                 `json:"enabled"`
+	Limits   ResourceLimits       `json:"limits"`
 	// Legacy imports are read-only projections until authoritative migration.
 	Provenance string `json:"provenance,omitempty"`
 }
@@ -168,7 +169,7 @@ func LegacyAccess(protocol, listen string) (AccessSpec, error) {
 	}
 }
 func ValidateResourceLinks(s ServiceDefinition, g AccessGrant, b AccessBinding) error {
-	if s.Schema != 1 || g.Schema != 1 || b.Schema != 1 || s.Ref.Network == "" || s.Ref.ID == "" || s.Ref.Revision == "" || s.Owner == "" || g.Ref.ID == "" || g.Ref.Revision == "" || b.Ref.ID == "" || b.Ref.Revision == "" {
+	if s.Schema != 1 || (g.Schema != 1 && g.Schema != 2) || b.Schema != 1 || s.Ref.Network == "" || s.Ref.ID == "" || s.Ref.Revision == "" || s.Owner == "" || g.Ref.ID == "" || g.Ref.Revision == "" || b.Ref.ID == "" || b.Ref.Revision == "" {
 		return errors.New("incomplete resource identity")
 	}
 	if g.Service != s.Ref || b.Grant != g.Ref || g.Ref.Network != s.Ref.Network || b.Ref.Network != s.Ref.Network || g.Provider != s.Owner || g.Consumer == "" || b.Consumer != g.Consumer {

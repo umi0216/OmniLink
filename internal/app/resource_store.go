@@ -31,12 +31,13 @@ type resourceReceipt struct {
 	Ref  model.ResourceRef `json:"ref"`
 }
 type resourceState struct {
-	Schema     int                 `json:"schema"`
-	Network    string              `json:"network"`
-	Services   []publishedService  `json:"services"`
-	Grants     []model.AccessGrant `json:"grants"`
-	Migrations []resourceMigration `json:"migrations,omitempty"`
-	Receipts   []resourceReceipt   `json:"receipts,omitempty"`
+	Schema     int                       `json:"schema"`
+	Addresses  []model.AddressAllocation `json:"addresses,omitempty"`
+	Network    string                    `json:"network"`
+	Services   []publishedService        `json:"services"`
+	Grants     []model.AccessGrant       `json:"grants"`
+	Migrations []resourceMigration       `json:"migrations,omitempty"`
+	Receipts   []resourceReceipt         `json:"receipts,omitempty"`
 }
 
 func (s *resourceState) service(ref model.ResourceRef) (publishedService, bool) {
@@ -63,8 +64,11 @@ func (s *resourceState) validate() error {
 	if s == nil {
 		return nil
 	}
-	if s.Schema != 1 || !namePattern.MatchString(s.Network) || len(s.Services) > 256 || len(s.Grants) > 256 || len(s.Migrations) > 256 || len(s.Receipts) > 512 {
+	if (s.Schema != 1 && s.Schema != 2) || !namePattern.MatchString(s.Network) || len(s.Services) > 256 || len(s.Grants) > 256 || len(s.Migrations) > 256 || len(s.Receipts) > 512 {
 		return errors.New("invalid resource state version or limits")
+	}
+	if err := s.validateAddresses(); err != nil {
+		return err
 	}
 	seen := map[model.ResourceRef]bool{}
 	for _, v := range s.Services {
@@ -77,10 +81,24 @@ func (s *resourceState) validate() error {
 	ids := map[string]bool{}
 	for _, g := range s.Grants {
 		service, ok := s.service(g.Service)
-		if !ok || g.Schema != 1 || g.Ref.Network != s.Network || !validResourceRef(g.Ref) || ids[g.Ref.ID] || g.Consumer == "" || g.Provider != service.Definition.Owner || !validGrantLimits(g.Limits) {
+		if !ok || (g.Schema != 1 && g.Schema != 2) || g.Ref.Network != s.Network || !validResourceRef(g.Ref) || ids[g.Ref.ID] || g.Consumer == "" || g.Provider != service.Definition.Owner || !validGrantLimits(g.Limits) {
 			return errors.New("invalid resource grant")
 		}
 		ids[g.Ref.ID] = true
+		if g.Sources != nil {
+			if s.Schema != 2 || g.Schema != 2 || service.Definition.Kind != "egress" {
+				return errors.New("source grant requires address schema 2")
+			}
+			structural := append([]model.AddressAllocation(nil), s.Addresses...)
+			for i := range structural {
+				structural[i].Enabled = true
+			}
+			if _, err := model.ResolveSources(s.Network, g.Consumer, g.Sources, structural); err != nil {
+				return err
+			}
+		} else if g.Schema == 2 {
+			return errors.New("source grant missing address policy")
+		}
 		if (service.Definition.Kind == "egress" && (g.Scope == nil || !scopeWithin(service.Definition.Exit, g.Scope))) || (service.Definition.Kind == "port" && g.Scope != nil) {
 			return errors.New("invalid grant traffic scope")
 		}
@@ -99,7 +117,8 @@ func (s *resourceState) validate() error {
 	for _, r := range s.Receipts {
 		_, service := s.service(r.Ref)
 		_, grant := s.grant(r.Ref)
-		if !dnsJobPattern.MatchString(r.ID) || receipts[r.ID] || !validDigest(r.Hash) || (!service && !grant) {
+		_, address := s.address(r.Ref)
+		if !dnsJobPattern.MatchString(r.ID) || receipts[r.ID] || !validDigest(r.Hash) || (!service && !grant && !address) {
 			return errors.New("invalid resource receipt")
 		}
 		receipts[r.ID] = true
@@ -184,6 +203,9 @@ func resourceTransition(before, after *resourceState) error {
 	}
 	if before == nil {
 		return nil
+	}
+	if err := addressTransition(before, after); err != nil {
+		return err
 	}
 	for _, old := range before.Services {
 		next, ok := after.service(old.Definition.Ref)

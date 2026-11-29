@@ -82,7 +82,7 @@ func accessTestPackets(t *testing.T, parent context.Context, address string) *st
 	if err := s.CreateNIC(1, ep); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AddProtocolAddress(1, tcpip.ProtocolAddress{Protocol: ipv4.ProtocolNumber, AddressWithPrefix: tcpip.AddrFrom4([4]byte{198, 18, 88, 2}).WithPrefix()}, stack.AddressProperties{}); err != nil {
+	if err := s.AddProtocolAddress(1, tcpip.ProtocolAddress{Protocol: ipv4.ProtocolNumber, AddressWithPrefix: tcpip.AddrFrom4([4]byte{10, 40, 0, 2}).WithPrefix()}, stack.AddressProperties{}); err != nil {
 		t.Fatal(err)
 	}
 	s.SetRouteTable([]tcpip.Route{{Destination: header.IPv4EmptySubnet, NIC: 1}})
@@ -120,7 +120,7 @@ func accessTestPackets(t *testing.T, parent context.Context, address string) *st
 	return s
 }
 
-func TestOneServiceProxyAndPacketAccessOverAuthenticatedPath(t *testing.T) {
+func TestUnpublishedPacketAccessCannotBypassAddressAuthority(t *testing.T) {
 	testOneServiceAccess(t, false)
 }
 func TestPublishedGrantWithIndependentProxyAndPacketBindings(t *testing.T) {
@@ -192,7 +192,7 @@ func testOneServiceAccess(t *testing.T, persisted bool) {
 			packets := model.AccessSpec{Mode: "packet-listener", Protocol: "ipv4", Listen: accessTestAddress(t), Networks: []string{"tcp"}, Families: []string{"ipv4"}, Adapters: []string{connectivity.PacketTCPAdapter}}
 			if kind == "network-exit" {
 				packets.Networks = []string{"tcp", "udp"}
-				packets.Adapters = []string{"ipv4-packet-over-stream-v1"}
+				packets.Adapters = []string{"ipv4-packet-over-stream-v2"}
 			}
 			rules := []PeerRule{}
 			bindings := []model.AccessBinding{}
@@ -226,6 +226,16 @@ func testOneServiceAccess(t *testing.T, persisted bool) {
 				rule := PeerRule{Name: spec.Mode, Provider: source.snapshot().NodeID, Consumer: dest.snapshot().NodeID, Service: service.ID, Mode: "https", Access: &spec, Enabled: true}
 				before := model.Digest(g.store.snapshot())
 				preview := call(g.ConsoleHandler(), "POST", "/api/peers/plan", rule, auth)
+				if spec.Mode == "packet-listener" {
+					if preview.Code == 200 {
+						t.Fatal("unpublished packet access accepted")
+					}
+					result := call(g.ConsoleHandler(), "POST", "/api/peers", rule, auth)
+					if result.Code == 200 {
+						t.Fatal("legacy packet authorization accepted")
+					}
+					return
+				}
 				if preview.Code != 200 {
 					t.Fatal("preview", preview.Body.String())
 				}

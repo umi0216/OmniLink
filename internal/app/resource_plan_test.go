@@ -67,8 +67,14 @@ func TestRuntimeResourcePolicyUsesCurrentGrantAndDeclaration(t *testing.T) {
 	}
 }
 func TestExecutionPlanRejectsChangedEncoding(t *testing.T) {
-	p := connectivity.PlanLegacy("ip")
-	rule := PeerRule{ID: "g", Revision: "v", Provider: "A", Consumer: "B", Protocol: "ip", Execution: &p}
+	s, b := resourceFixture(t)
+	testGrantSources(s, &s.Grants[0], "10.40.0.0/24")
+	b.Access = model.AccessSpec{Mode: "packet-listener", Protocol: "ipv4", Listen: b.Access.Listen, Networks: []string{"tcp"}, Families: []string{"ipv4"}, Adapters: []string{connectivity.PacketTCPAdapter}}
+	rule, err := resourceRule(s, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := rule.Execution
 	if err := validateExecution(rule); err != nil {
 		t.Fatal(err)
 	}
@@ -169,14 +175,16 @@ func TestResourceContractRolloutGate(t *testing.T) {
 }
 
 func TestAccessExecutionBindsLocalSpecAndPreservesLegacyDigest(t *testing.T) {
-	s := model.Service{Kind: "exit", ID: "s", Enabled: true, Hosts: []string{"*"}, Ports: []uint16{443}}
-	a := model.AccessSpec{Mode: "packet-listener", Protocol: "ipv4", Listen: "127.0.0.1:18080", Networks: []string{"tcp"}, Families: []string{"ipv4"}, Adapters: []string{connectivity.PacketTCPAdapter}}
-	d, _ := model.NormalizeLegacyService("n", "A", s)
-	wire, plan, err := connectivity.PlanAccess(d, a)
+	state, binding := resourceFixture(t)
+	testGrantSources(state, &state.Grants[0], "10.40.0.0/24")
+	a := model.AccessSpec{Mode: "packet-listener", Protocol: "ipv4", Listen: binding.Access.Listen, Networks: []string{"tcp"}, Families: []string{"ipv4"}, Adapters: []string{connectivity.PacketTCPAdapter}}
+	binding.Access = a
+	p, err := resourceRule(state, binding)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := PeerRule{ID: "g", Revision: "v", Provider: "A", Consumer: "B", Service: "s", Protocol: wire, Listen: a.Listen, Access: &a, Execution: &plan, ServicePolicy: &s}
+	p.Access = &a
+
 	if err := validateExecution(p); err != nil {
 		t.Fatal(err)
 	}
@@ -186,6 +194,9 @@ func TestAccessExecutionBindsLocalSpecAndPreservesLegacyDigest(t *testing.T) {
 		t.Fatal("changed access spec not bound")
 	}
 	p.Access = nil
+	p.ResourceGrant = nil
+	p.Binding = nil
+	p.Sources = nil
 	p.Execution = nil
 	if validateExecution(p) != nil {
 		t.Fatal("legacy rule rejected")
@@ -204,7 +215,7 @@ func TestAccessExecutionBindsLocalSpecAndPreservesLegacyDigest(t *testing.T) {
 func TestLegacyEditCannotEraseStructuredAccess(t *testing.T) {
 	g, _ := enrollmentFixture(t)
 	g.config.ResourceContracts = true
-	a := model.AccessSpec{Mode: "packet-listener", Protocol: "ipv4", Listen: "127.0.0.1:18080", Networks: []string{"tcp"}, Families: []string{"ipv4"}, Adapters: []string{connectivity.PacketTCPAdapter}}
+	a := model.AccessSpec{Mode: "proxy", Protocol: "http", Listen: "127.0.0.1:18080", Networks: []string{"tcp"}, Families: []string{"ipv4"}}
 	s := model.Service{ID: "s", Kind: "exit", Enabled: true, Hosts: []string{"*"}, Ports: []uint16{443}}
 	d, _ := model.NormalizeLegacyService("n", "A", s)
 	wire, plan, err := connectivity.PlanAccess(d, a)

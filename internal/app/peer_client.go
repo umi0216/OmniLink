@@ -371,6 +371,11 @@ func (c *wsDatagrams) Write(b []byte) (int, error) {
 func (c *wsDatagrams) Close() error { return c.conn.CloseNow() }
 
 func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, client *http.Client, headers http.Header, rule PeerRule, target string) error {
+	if rule.Sources != nil {
+		var cancelSource context.CancelFunc
+		parent, cancelSource = context.WithDeadline(parent, rule.Sources.ExpiresAt)
+		defer cancelSource()
+	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	ws, _, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(state.GatewayURL, "https")+"/node-api/peer/"+url.PathEscape(rule.ID)+"?revision="+url.QueryEscape(rule.Revision), &websocket.DialOptions{HTTPClient: client, HTTPHeader: headers})

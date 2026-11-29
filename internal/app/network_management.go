@@ -1,8 +1,14 @@
 package app
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"net/netip"
+	"stunturn/internal/model"
+	"time"
 
 	"stunturn/internal/httpx"
 	"stunturn/internal/platform/network"
@@ -21,6 +27,31 @@ func (m *ClientManager) networkAPI(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 409, errors.New("未启用网络助手"))
 		return
 	}
+	if r.Method == "POST" && (action == "plan" || action == "apply") {
+		var request network.Request
+		var value any
+		if action == "plan" {
+			if err := httpx.Decode(w, r, &request); err != nil {
+				httpx.Error(w, 400, err)
+				return
+			}
+			value = request
+		} else {
+			var plan network.Plan
+			if err := httpx.Decode(w, r, &plan); err != nil {
+				httpx.Error(w, 400, err)
+				return
+			}
+			request = plan.Request
+			value = plan
+		}
+		if err := m.validateNetworkBinding(request); err != nil {
+			httpx.Error(w, 409, err)
+			return
+		}
+		data, _ := json.Marshal(value)
+		r.Body = io.NopCloser(bytes.NewReader(data))
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
 	code, data, err := network.Forward(r.Context(), m.config.NetworkSocket, r.Method, action, r.Body)
 	if err != nil {
@@ -38,4 +69,65 @@ func (g *Gateway) networkAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.local.networkAPI(w, r)
+}
+
+func (m *ClientManager) validateNetworkBinding(r network.Request) error {
+	if r.Owner.Network == "local-system" && r.Owner.Node == "local" {
+		for _, v := range r.Resources {
+			if v.Kind != network.TUN && v.Kind != network.TAP {
+				return errors.New("路由配置需要本机包接入")
+			}
+		}
+		return nil
+	}
+	node := m.snapshot().NodeID
+	if node == "" || r.Owner.Node != node {
+		return errors.New("配置必须属于当前节点")
+	}
+	m.bindings.mu.Lock()
+	defer m.bindings.mu.Unlock()
+	if m.bindings.view == nil || !m.bindings.lease.Valid(time.Now()) {
+		return errors.New("接入授权不可用")
+	}
+	for _, b := range m.bindings.disk.Bindings {
+		if b.Ref.Network != r.Owner.Network || b.Ref.ID != r.Owner.Binding || b.Ref.Revision != r.Revision || b.Consumer != node {
+			continue
+		}
+		rule, err := resourceRule(m.bindings.view, b)
+		if err != nil {
+			return err
+		}
+		if b.Access.Mode != "packet-listener" || rule.Sources == nil {
+			return errors.New("需要具有源地址授权的包接入")
+		}
+		allowed, err := model.ParseSourceSet(rule.Sources.Prefixes)
+		if err != nil {
+			return err
+		}
+		count := 0
+		for _, v := range r.Resources {
+			if v.Kind == network.TAP {
+				return errors.New("当前执行器不支持二层帧")
+			}
+			if v.Kind != network.TUN {
+				continue
+			}
+			count++
+			var spec network.InterfaceSpec
+			if json.Unmarshal(v.Spec, &spec) != nil {
+				return errors.New("网卡配置无效")
+			}
+			for _, text := range spec.Addresses {
+				address, err := netip.ParsePrefix(text)
+				if err != nil || !address.Addr().Is4() || !allowed.Allows(address.Addr()) {
+					return errors.New("网卡地址不在获准的 IPv4 源范围内")
+				}
+			}
+		}
+		if count == 0 {
+			return errors.New("缺少受管 TUN")
+		}
+		return nil
+	}
+	return errors.New("接入已停止或修订已变化，请重新预览")
 }

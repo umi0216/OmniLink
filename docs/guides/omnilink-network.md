@@ -16,42 +16,13 @@
 
 入口配置和 TLS 私钥属于托管设备，不会因另一个协调节点接管而自动在新设备上开放相同端口。公网流量入口的 DNS/VIP 切换需要单独配置。
 
-## 整机出口：Linux IPv4 TCP/UDP
+## TUN 包接入：新版地址授权
 
-A 在「提供服务」发布网络出口，选择 TCP/UDP、IPv4 能力并授权给 B；B 在「使用服务」创建 IP 包接入，预览后启用。当前步骤见[服务发布与接入](resource-services.md)。这与 Proxy 接入使用相同的服务和授权模型。
+A 发布网络出口并授权 B；管理员为 B 分配可信源 IP/CIDR，Grant 引用该范围。B 创建 Packet 接入，再通过 Network Manager 配置受管 TUN 与指定目标网段。详见[地址授权与包接入](address-authorization.md)及[受管网络](network-manager.md)。
 
-只有包入口建立后，才可通过下面的兼容工具显式接入宿主 TUN。包入口本身不会修改路由。本工具的面板管理后续与路由表、防火墙、PBR 一起建设。
+新版移除固定源地址和隐式映射，包会话可承载多个获准源地址。旧 `whole_exit.py plan/run` 已停用；仅保留 `recover`，用于设备管理员清理此前留下的旧工具账本。不要把旧脚本作为新版全局路由入口。
 
-设备管理员再配置本机路由；远程授权本身不会修改设备默认路由：
-
-```bash
-# 先查看计划；示例地址应替换为实际目标网段
-python3 scripts/runtime/whole_exit.py plan \
-  --cidr 203.0.113.0/24 --endpoint 127.0.0.1:18090
-
-# 目标确认后运行；二进制路径可通过 --binary 指定
-sudo python3 scripts/runtime/whole_exit.py run \
-  --user omnilink --binary /opt/omnilink/bin/omnilink \
-  --cidr 203.0.113.0/24 --endpoint 127.0.0.1:18090
-```
-
-上述示例地址属于文档保留网段，真实出口不会访问它；请替换为实际公网目标网段。服务账号要使用安装时实际创建的普通账号。
-
-默认出口示例：
-
-```bash
-sudo python3 scripts/runtime/whole_exit.py run \
-  --user omnilink --binary /opt/omnilink/bin/omnilink \
-  --default --endpoint 127.0.0.1:18090 \
-  --bypass 管理端公网地址/32 --bypass 协调节点公网地址/32 \
-  --ssh-port SSH监听端口
-```
-
-`--bypass` 与 `--ssh-port` 可重复。默认模式必须显式保留管理地址和 SSH 监听端口。已有局域网和更具体的静态路由保持原路径；OmniLink 服务账号自身绕过出口，防止连接套回自身。此模式接管普通应用的默认公网 IPv4 流量，不表示强制接管已有特定路由或服务账号自身流量。
-
-脚本只创建独占 TUN、路由表和策略路由，不修改防火墙、转发 sysctl 或系统 DNS 配置。核心进程仍以普通服务账号运行。程序退出或失联期间，所选路由保留并丢弃流量，避免退回原公网出口；正常停止 supervisor 后恢复原路由。supervisor 被强制杀死后，确认它不再运行，再执行 `sudo python3 scripts/runtime/whole_exit.py recover` 清理本次记录的规则。
-
-这是显式启动的临时配置，重启设备后不会自动启用。不要把它当作永久强制断网策略。支持 IPv4 TCP、UDP 和通过 UDP/TCP 的 DNS；不转发 ICMP、IPv6 或 IP 分片。默认模式阻断 IPv6 默认路由，特定 IPv6 路由和服务账号的 IPv6 保持原样。需要跨平台、完整 IP 协议和持久化启动策略时，应继续扩展，不能把本版当成完整 VPN 协议覆盖。
+当前执行器为 IPv4 TCP/UDP 用户态出口；完整默认接管、DNS/IPv6 策略和原生 Mesh 尚未完成。普通服务账号运行数据进程，系统网络变更统一经受管助手；不改动用户防火墙或云安全组。
 
 ## 控制面与部署拓扑
 

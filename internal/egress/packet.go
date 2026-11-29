@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"stunturn/internal/model"
 	"stunturn/internal/transport/ipstack"
+	"stunturn/internal/transport/packet"
 )
 
 func ValidateNetwork(s model.Service) error {
@@ -20,11 +21,10 @@ func ValidateNetwork(s model.Service) error {
 	}
 	return nil
 }
-func ServePacketNetwork(ctx context.Context, c net.Conn, service model.Service, dial func(context.Context, string, string) (net.Conn, error)) {
-	ServePackets(ctx, c, StaticPolicy(service), dial)
-}
-func ServePackets(ctx context.Context, c net.Conn, policy *Enforcer, dial func(context.Context, string, string) (net.Conn, error)) {
-	ipstack.Forward(ctx, c, func(network, address string) error { return policy.Check(network, address, netip.Addr{}) }, func(ctx context.Context, network, address string) (net.Conn, error) {
+
+// ServePackets receives a verified source policy independently of target policy.
+func ServePackets(ctx context.Context, c packet.Endpoint, sourceCheck func(netip.Addr) error, policy *Enforcer, dial func(context.Context, string, string) (net.Conn, error)) {
+	ipstack.Forward(ctx, c, sourceCheck, func(network, address string) error { return policy.Check(network, address, netip.Addr{}) }, func(ctx context.Context, network, address string) (net.Conn, error) {
 		return policy.Dial(ctx, network, address, net.DefaultResolver, dial)
 	})
 }

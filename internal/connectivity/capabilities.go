@@ -17,6 +17,8 @@ const (
 // ExecutionCapability describes one implemented pipeline. Adapters are explicit,
 // ordered and versioned; a stream transport never implicitly acquires IP semantics.
 type ExecutionCapability struct {
+	AddressMode  string   `json:"address_mode,omitempty"`
+	SourcePolicy string   `json:"source_policy,omitempty"`
 	Profile      string   `json:"profile"`
 	Version      int      `json:"version"`
 	Encoding     string   `json:"encoding"`
@@ -30,6 +32,8 @@ type ExecutionCapability struct {
 	Limitations  []string `json:"limitations,omitempty"`
 }
 type Requirement struct {
+	AddressMode     string
+	SourcePolicy    string
 	Input           Payload
 	Networks        []string
 	Families        []string
@@ -54,6 +58,9 @@ func (c ExecutionCapability) valid() bool {
 	if c.Profile == "" || c.Version < 1 || c.Encoding == "" || !validPayload(c.Input) || !validPayload(c.Carrier) || len(c.Networks) == 0 || len(c.Families) == 0 {
 		return false
 	}
+	if c.Input == Packet && (c.SourcePolicy != "source-set-v1" || c.AddressMode != "preserve" && c.AddressMode != "terminate") {
+		return false
+	}
 	if c.Support == Native {
 		return c.Input == c.Carrier && len(c.Adapters) == 0
 	}
@@ -68,11 +75,11 @@ func Negotiate(req Requirement, local, remote []ExecutionCapability) CapabilityP
 	}
 	for _, level := range []Support{Native, Adapted} {
 		for _, l := range local {
-			if !l.valid() || l.Support != level || l.Input != req.Input || !includes(l.Networks, req.Networks) || !includes(l.Families, req.Families) || req.DomainTarget && !l.DomainTarget || !includes(req.AllowedAdapters, l.Adapters) {
+			if !l.valid() || l.Support != level || l.Input != req.Input || l.AddressMode != req.AddressMode || l.SourcePolicy != req.SourcePolicy || !includes(l.Networks, req.Networks) || !includes(l.Families, req.Families) || req.DomainTarget && !l.DomainTarget || !includes(req.AllowedAdapters, l.Adapters) {
 				continue
 			}
 			for _, r := range remote {
-				if !r.valid() || r.Profile != l.Profile || r.Version != l.Version || r.Encoding != l.Encoding || r.Input != l.Input || r.Carrier != l.Carrier || r.Support != l.Support || !slices.Equal(r.Adapters, l.Adapters) || !includes(r.Networks, req.Networks) || !includes(r.Families, req.Families) || req.DomainTarget && !r.DomainTarget {
+				if !r.valid() || r.Profile != l.Profile || r.Version != l.Version || r.Encoding != l.Encoding || r.Input != l.Input || r.AddressMode != l.AddressMode || r.SourcePolicy != l.SourcePolicy || r.Carrier != l.Carrier || r.Support != l.Support || !slices.Equal(r.Adapters, l.Adapters) || !includes(r.Networks, req.Networks) || !includes(r.Families, req.Families) || req.DomainTarget && !r.DomainTarget {
 					continue
 				}
 				// Only negotiated semantics, never the union of either side's claims.
@@ -103,15 +110,6 @@ func LegacyCapability(protocol string) (Requirement, ExecutionCapability, error)
 		c.Encoding = "target-stream-v1"
 		c.DomainTarget = true
 		r.DomainTarget = true
-	case "ip":
-		c.Encoding = "ipv4-packet-v1"
-		c.Input = Packet
-		c.Support = Adapted
-		c.Adapters = []string{"ipv4-packet-over-stream-v1"}
-		c.Networks = []string{"tcp", "udp"}
-		c.Families = []string{"ipv4"}
-		c.Limitations = []string{"no-ipv6", "no-icmp", "no-fragments", "no-ip-options", "userspace-ip-termination", "reliable-stream-carrier"}
-		r = Requirement{Input: Packet, Networks: []string{"tcp", "udp"}, Families: []string{"ipv4"}, AllowedAdapters: append([]string(nil), c.Adapters...)}
 	default:
 		return r, c, errors.New("unsupported legacy protocol")
 	}
@@ -132,4 +130,23 @@ func PlanDigest(network string, grantID, revision, provider, consumer string, p 
 		Network, Grant, Revision, Provider, Consumer string
 		Plan                                         CapabilityPlan
 	}{network, grantID, revision, provider, consumer, p})
+}
+
+// PacketCapability describes the source-authorized packet executor. It cannot
+// be selected by an old unscoped IP rule.
+func PacketCapability() (Requirement, ExecutionCapability) {
+	c := ExecutionCapability{Profile: "omnilink-wireguard-v1", Carrier: Stream}
+	var r Requirement
+	c.Version = 2
+	c.Encoding = "ipv4-packet-v2"
+	c.Input = Packet
+	c.AddressMode = "preserve"
+	c.SourcePolicy = "source-set-v1"
+	c.Support = Adapted
+	c.Adapters = []string{"ipv4-packet-over-stream-v2"}
+	c.Networks = []string{"tcp", "udp"}
+	c.Families = []string{"ipv4"}
+	c.Limitations = []string{"source-preserving", "authority-source-set-required", "no-ipv6", "no-icmp", "no-fragments", "no-ip-options", "userspace-ip-termination", "reliable-stream-carrier"}
+	r = Requirement{AddressMode: c.AddressMode, SourcePolicy: c.SourcePolicy, Input: Packet, Networks: []string{"tcp", "udp"}, Families: []string{"ipv4"}, AllowedAdapters: append([]string(nil), c.Adapters...)}
+	return r, c
 }

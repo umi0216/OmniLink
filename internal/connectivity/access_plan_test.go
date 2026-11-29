@@ -38,7 +38,7 @@ func TestOneExitSupportsIndependentAccessPlans(t *testing.T) {
 		t.Fatal(p, e)
 	}
 	packets.Networks = []string{"tcp", "udp"}
-	packets.Adapters = []string{"ipv4-packet-over-stream-v1"}
+	packets.Adapters = []string{"ipv4-packet-over-stream-v2"}
 	if wire, p, e := PlanAccess(udpService, packets); e != nil || wire != "ip" || p.Support != Adapted {
 		t.Fatal(wire, p, e)
 	}

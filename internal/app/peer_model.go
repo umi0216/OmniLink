@@ -14,6 +14,7 @@ import (
 type TCPService = model.Service
 
 type PeerRule struct {
+	Sources       *model.SourcePolicy          `json:"sources,omitempty"`
 	ResourceGrant *model.AccessGrant           `json:"resource_grant,omitempty"`
 	Binding       *model.ResourceRef           `json:"binding,omitempty"`
 	Access        *model.AccessSpec            `json:"access,omitempty"`

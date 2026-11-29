@@ -18,7 +18,7 @@
 
 ## 1. 源码差距与保留资产
 
-后续地址专项审查见[地址授权与 Packet 会话](address-authorization.md)：通用 TUN 不固定单个源 IP，也不默认执行映射；旧单源适配器保留校验，新的多源授权、回程和原生 Packet 能力按该方案实施。本文中的 PacketEndpoint 为目标契约，当前 `DialPackets` 字节流兼容接口尚未完成该迁移。
+后续地址专项审查见[地址授权与 Packet 会话](address-authorization.md)：通用 TUN 不固定单个源 IP，也不默认执行映射；旧固定源适配已移除，多源授权和独立 PacketEndpoint 已接入；当前用户态出口通过显式帧适配承载，原生 Packet 路由继续按该方案实施。
 
 | 位置 | 当前事实 | 改造决定 |
 | --- | --- | --- |

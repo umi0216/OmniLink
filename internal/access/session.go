@@ -6,17 +6,19 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"strconv"
 
 	"stunturn/internal/model"
 	"stunturn/internal/transport/ipstack"
-	"stunturn/internal/transport/stream"
+	"stunturn/internal/transport/packet"
 )
 
 type Session struct {
 	Spec        model.AccessSpec
 	DialFlow    func(context.Context, string, string) (net.Conn, error)
-	DialPackets func(context.Context) (net.Conn, error)
+	DialPackets func(context.Context) (packet.Endpoint, error)
+	CheckSource func(netip.Addr) error
 	Check       func(string, string) error
 }
 
@@ -41,7 +43,7 @@ func (s *Session) Handle(ctx context.Context, c net.Conn) {
 		}
 		ServeProxy(ctx, c, s.Spec.Protocol, func(ctx context.Context, address string) (net.Conn, error) { return s.DialFlow(ctx, "tcp", address) })
 	case "packet-listener":
-		if s.Spec.Protocol != "ipv4" {
+		if s.Spec.Protocol != "ipv4" || s.CheckSource == nil || s.Check == nil {
 			return
 		}
 		if s.DialPackets != nil {
@@ -50,9 +52,14 @@ func (s *Session) Handle(ctx context.Context, c net.Conn) {
 				return
 			}
 			defer out.Close()
-			stream.Bridge(ctx, c, out)
+			packet.BridgeEgress(ctx, packet.NewStream(c), out, packet.NewEgressGuard(func(source netip.Addr, network, target string) error {
+				if err := s.CheckSource(source); err != nil {
+					return err
+				}
+				return s.Check(network, target)
+			}))
 		} else if s.DialFlow != nil && s.Check != nil {
-			ipstack.Forward(ctx, c, s.Check, s.DialFlow)
+			ipstack.Forward(ctx, packet.NewStream(c), s.CheckSource, s.Check, s.DialFlow)
 		}
 	}
 }

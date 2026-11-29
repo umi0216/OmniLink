@@ -268,7 +268,8 @@ func (p *nodePlane) commit(raw []byte) error {
 	if next.Resources != nil && next.Resources.Network != p.config.Network {
 		return errors.New("authority resource network mismatch")
 	}
-	if p.store.authority.Snapshot().Resources == nil && next.Resources != nil && p.authoritative() == nil {
+	previousResources := p.store.authority.Snapshot().Resources
+	if next.Resources != nil && (previousResources == nil || next.Resources.Schema > previousResources.Schema) && p.authoritative() == nil {
 		// Commit already owns the store transaction lock. Never wait here for
 		// a membership operation which may itself be waiting for that lock.
 		if !p.membershipMu.TryLock() {
@@ -277,7 +278,7 @@ func (p *nodePlane) commit(raw []byte) error {
 		defer p.membershipMu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
-		if err := p.resourceReadersReady(ctx); err != nil {
+		if err := p.resourceReadersReady(ctx, next.Resources.Schema); err != nil {
 			return err
 		}
 		if err := storage.WriteJSON(p.store.path+".pre-resources.json", p.store.authority.Snapshot()); err != nil {
@@ -395,7 +396,7 @@ func (p *nodePlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if p.cluster != nil {
 			applied = p.cluster.AppliedIndex()
 		}
-		httpx.Reply(w, 200, map[string]any{"id": p.config.ID, "active": p.active, "applied_index": applied, "resource_version": 1})
+		httpx.Reply(w, 200, map[string]any{"id": p.config.ID, "active": p.active, "applied_index": applied, "resource_version": 2})
 	case control.InternalPrefix + "membership":
 		if !peer.Has("controller") {
 			httpx.Error(w, 403, errors.New("controller role required"))

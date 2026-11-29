@@ -24,7 +24,7 @@ func legacyServicePlan(s model.Service, protocol string) (connectivity.Capabilit
 	if d.Kind == "egress" {
 		encoding = "target-stream-v1"
 		if s.Kind == "network-exit" {
-			encoding = "ipv4-packet-v1"
+			encoding = "ipv4-packet-v2"
 		}
 	}
 	if cap.Encoding != encoding {
@@ -71,6 +71,10 @@ func (g *Gateway) declaredService(p PeerRule) (model.Service, bool) {
 	return model.Service{}, false
 }
 func (g *Gateway) bindExecution(p *PeerRule) error {
+	if p.Protocol == "ip" || p.Access != nil && p.Access.Mode == "packet-listener" {
+		return errors.New("packet access requires published address-authorized resources")
+	}
+	p.Sources = nil
 	s, ok := g.declaredService(*p)
 	if !ok {
 		return errors.New("service unavailable")
@@ -130,7 +134,11 @@ func executionDigest(network string, p PeerRule) string {
 		legacy := p
 		legacy.ResourceGrant = nil
 		legacy.Binding = nil
-		return model.Digest([]any{executionDigest(network, legacy), p.ResourceGrant, p.Binding})
+		parts := []any{executionDigest(network, legacy), p.ResourceGrant, p.Binding}
+		if p.Sources != nil {
+			parts = append(parts, p.Sources)
+		}
+		return model.Digest(parts)
 	}
 	if p.Access == nil {
 		// Preserve v1 digest for legacy peers during a staged binary upgrade.
@@ -147,6 +155,18 @@ func executionDigest(network string, p PeerRule) string {
 	}{connectivity.PlanDigest(network, p.ID, p.Revision, p.Provider, p.Consumer, *p.Execution), p.ServicePolicy, p.Access})
 }
 func validateExecution(p PeerRule) error {
+	packetAccess := p.Protocol == "ip" || p.Access != nil && p.Access.Mode == "packet-listener"
+	if packetAccess {
+		if p.ResourceGrant == nil || p.ResourceGrant.Schema != 2 || p.Sources == nil {
+			return errors.New("packet v2 source authorization required")
+		}
+		expected, err := model.ResolveSources(p.ResourceGrant.Ref.Network, p.Consumer, p.ResourceGrant.Sources, p.Sources.Allocations)
+		if err != nil || model.Digest(expected) != model.Digest(p.Sources) {
+			return errors.New("invalid packet source policy")
+		}
+	} else if p.Sources != nil {
+		return errors.New("unexpected packet source policy")
+	}
 	if p.ResourceGrant != nil || p.Binding != nil {
 		if p.ResourceGrant == nil || p.Binding == nil || p.ServicePolicy == nil || p.Execution == nil {
 			return errors.New("incomplete authoritative resource execution")

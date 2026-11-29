@@ -10,9 +10,10 @@ import (
 	"stunturn/internal/httpx"
 	"stunturn/internal/model"
 	"stunturn/internal/storage"
+	"time"
 )
 
-func (p *nodePlane) resourcePeerReady(ctx context.Context, id string) error {
+func (p *nodePlane) resourcePeerReady(ctx context.Context, id string, minimum ...int) error {
 	if id == p.config.ID {
 		return nil
 	}
@@ -30,7 +31,11 @@ func (p *nodePlane) resourcePeerReady(ctx context.Context, id string) error {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&v); err != nil {
 		return err
 	}
-	if v.ResourceVersion != 1 {
+	required := 1
+	if len(minimum) > 0 {
+		required = minimum[0]
+	}
+	if v.ResourceVersion < required || v.ResourceVersion > 2 {
 		return errors.New("all authority/coordination readers must be upgraded")
 	}
 	return nil
@@ -163,11 +168,12 @@ func resourceNodeKnown(d DiskState, id string) bool {
 }
 
 type grantRequest struct {
-	ID       string               `json:"request_id"`
-	Service  model.ResourceRef    `json:"service"`
-	Consumer string               `json:"consumer"`
-	Scope    *model.FlowScope     `json:"scope,omitempty"`
-	Limits   model.ResourceLimits `json:"limits"`
+	Sources  *model.SourceAuthorization `json:"sources,omitempty"`
+	ID       string                     `json:"request_id"`
+	Service  model.ResourceRef          `json:"service"`
+	Consumer string                     `json:"consumer"`
+	Scope    *model.FlowScope           `json:"scope,omitempty"`
+	Limits   model.ResourceLimits       `json:"limits"`
 }
 
 func defaultGrantLimits() model.ResourceLimits {
@@ -197,7 +203,21 @@ func createResourceGrant(s *resourceState, in grantRequest) (model.AccessGrant, 
 		return model.AccessGrant{}, errors.New("port grants do not have an exit scope")
 	}
 	ref := model.ResourceRef{Network: s.Network, ID: resourceRefID(s.Network, "grant", in.ID), Revision: model.Digest(in)}
-	return model.AccessGrant{Schema: 1, Ref: ref, Service: in.Service, Provider: v.Definition.Owner, Consumer: in.Consumer, Enabled: true, Limits: limits, Scope: scope, Provenance: "published"}, nil
+	schema := 1
+	if in.Sources != nil {
+		if s.Schema != 2 || v.Definition.Kind != "egress" {
+			return model.AccessGrant{}, errors.New("source authorization requires address schema 2")
+		}
+		policy, err := model.ResolveSources(s.Network, in.Consumer, in.Sources, s.Addresses)
+		if err != nil {
+			return model.AccessGrant{}, err
+		}
+		if !policy.ExpiresAt.After(time.Now()) {
+			return model.AccessGrant{}, errors.New("source ownership expired")
+		}
+		schema = 2
+	}
+	return model.AccessGrant{Sources: in.Sources, Schema: schema, Ref: ref, Service: in.Service, Provider: v.Definition.Owner, Consumer: in.Consumer, Enabled: true, Limits: limits, Scope: scope, Provenance: "published"}, nil
 }
 func (g *Gateway) grantResources(w http.ResponseWriter, r *http.Request) {
 	if err := g.resourceWrites(); err != nil {
@@ -297,21 +317,21 @@ func (g *Gateway) revokePublishedService(w http.ResponseWriter, r *http.Request)
 
 // Called at the authoritative commit point while membershipMu is held. A
 // coordinator's preflight is not enough: membership may change before commit.
-func (p *nodePlane) resourceReadersReady(ctx context.Context) error {
+func (p *nodePlane) resourceReadersReady(ctx context.Context, minimum ...int) error {
 	if p.cluster != nil {
 		members, _, err := p.cluster.Members()
 		if err != nil {
 			return err
 		}
 		for _, member := range members {
-			if err = p.resourcePeerReady(ctx, member.ID); err != nil {
+			if err = p.resourcePeerReady(ctx, member.ID, minimum...); err != nil {
 				return err
 			}
 		}
 	}
 	for _, peer := range p.peers() {
 		if peer.Has("controller") || peer.Has("coordinator") || peer.Has("gateway") || peer.Has("relay") {
-			if err := p.resourcePeerReady(ctx, peer.ID); err != nil {
+			if err := p.resourcePeerReady(ctx, peer.ID, minimum...); err != nil {
 				return err
 			}
 		}

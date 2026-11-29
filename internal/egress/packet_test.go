@@ -2,6 +2,7 @@ package egress
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/netip"
@@ -18,7 +19,7 @@ import (
 func TestPacketExitTCPUDPAndPrivateDenied(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	dev, network, err := netstack.CreateNetTUN([]netip.Addr{netip.MustParseAddr("198.18.88.2")}, nil, 1200)
+	dev, network, err := netstack.CreateNetTUN([]netip.Addr{netip.MustParseAddr("10.40.0.2"), netip.MustParseAddr("10.40.0.3"), netip.MustParseAddr("10.40.0.4")}, nil, 1200)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +55,12 @@ func TestPacketExitTCPUDPAndPrivateDenied(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ServePackets(ctx, b, policy, dial)
+		ServePackets(ctx, packet.NewStream(b), func(source netip.Addr) error {
+			if source != netip.MustParseAddr("10.40.0.2") && source != netip.MustParseAddr("10.40.0.3") {
+				return errors.New("source denied")
+			}
+			return nil
+		}, policy, dial)
 	}()
 	defer func() { cancel(); a.Close(); <-done }()
 	go func() {
@@ -109,6 +115,37 @@ func TestPacketExitTCPUDPAndPrivateDenied(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("missing exit socket")
 		}
+	}
+	// One authenticated packet session carries two sources without rewriting.
+	for _, source := range []string{"10.40.0.2:3456", "10.40.0.3:3456"} {
+		c, err := network.DialUDPAddrPort(netip.MustParseAddrPort(source), netip.MustParseAddrPort("1.1.1.1:53"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		c.SetDeadline(time.Now().Add(time.Second))
+		c.Write([]byte(source))
+		reply := make([]byte, 64)
+		n, err := c.Read(reply)
+		if err != nil || string(reply[:n]) != source {
+			t.Fatal("multi-source return path", source, err)
+		}
+		select {
+		case <-dialed:
+		case <-time.After(time.Second):
+			t.Fatal("missing source socket")
+		}
+	}
+	forged, err := network.DialUDPAddrPort(netip.MustParseAddrPort("10.40.0.4:3456"), netip.MustParseAddrPort("1.1.1.1:53"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged.Write([]byte("spoof"))
+	forged.Close()
+	select {
+	case address := <-dialed:
+		t.Fatal("spoofed source dialed", address)
+	case <-time.After(100 * time.Millisecond):
 	}
 	// A live UDP association must not bypass a tightened port policy.
 	tightened := initial

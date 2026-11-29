@@ -6,6 +6,7 @@ import (
 	"sort"
 	"stunturn/internal/connectivity"
 	"stunturn/internal/model"
+	"time"
 )
 
 func publishedDefinition(network, owner string, s model.Service) (model.ServiceDefinition, error) {
@@ -56,6 +57,20 @@ func resourceRule(state *resourceState, b model.AccessBinding) (PeerRule, error)
 		p.Access = &b.Access
 		p.Execution = &plan
 	}
+	if p.Execution.Pipeline.Input == model.Packet {
+		sources, err := model.ResolveSources(state.Network, grant.Consumer, grant.Sources, state.Addresses)
+		if err != nil {
+			return p, err
+		}
+		if !sources.ExpiresAt.After(time.Now()) {
+			return p, errors.New("source ownership expired")
+		}
+		set, _ := model.ParseSourceSet(sources.Prefixes)
+		if !includesStrings(p.Execution.Pipeline.Families, set.Families()) {
+			return p, errors.New("packet executor cannot carry all authorized source families")
+		}
+		p.Sources = &sources
+	}
 	for _, network := range p.Execution.Pipeline.Networks {
 		payload := model.Stream
 		if network == "udp" {
@@ -65,7 +80,11 @@ func resourceRule(state *resourceState, b model.AccessBinding) (PeerRule, error)
 			return p, errors.New("grant has no budget for selected payload")
 		}
 	}
-	p.Revision = model.Digest([]any{grant, b, service.Definition.Ref})
+	revision := []any{grant, b, service.Definition.Ref}
+	if p.Sources != nil {
+		revision = append(revision, p.Sources)
+	}
+	p.Revision = model.Digest(revision)
 	if err := validatePeerRule(p, []EnrolledNode{{ID: p.Provider}, {ID: p.Consumer}}); err != nil {
 		return p, err
 	}
@@ -123,7 +142,7 @@ func (g *Gateway) runtimePeerRules() []PeerRule {
 					return false
 				}
 				want := p.Execution.Pipeline
-				req := connectivity.Requirement{Input: want.Input, Networks: want.Networks, Families: want.Families, DomainTarget: want.DomainTarget, AllowedAdapters: want.Adapters}
+				req := connectivity.Requirement{AddressMode: want.AddressMode, SourcePolicy: want.SourcePolicy, Input: want.Input, Networks: want.Networks, Families: want.Families, DomainTarget: want.DomainTarget, AllowedAdapters: want.Adapters}
 				for _, c := range report.ExecutionCapabilities {
 					if c.Encoding != want.Encoding || c.Profile != want.Profile || c.Input != want.Input {
 						continue
@@ -188,6 +207,19 @@ func resourceViewFor(s *resourceState, node string) *resourceState {
 	for _, m := range s.Migrations {
 		if m.Binding.Consumer == node {
 			out.Migrations = append(out.Migrations, m)
+		}
+	}
+	addressRefs := map[model.ResourceRef]bool{}
+	for _, g := range out.Grants {
+		if g.Sources != nil {
+			for _, ref := range g.Sources.Allocations {
+				addressRefs[ref] = true
+			}
+		}
+	}
+	for _, a := range s.Addresses {
+		if a.Owner == node || addressRefs[a.Ref] {
+			out.Addresses = append(out.Addresses, a)
 		}
 	}
 	return out

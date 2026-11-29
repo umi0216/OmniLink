@@ -3,9 +3,14 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
 	"io"
 	"net"
+	"stunturn/internal/connectivity"
 	"stunturn/internal/model"
+	"stunturn/internal/security"
 	"testing"
 	"time"
 )
@@ -183,24 +188,46 @@ func testResourceControlFault(t *testing.T, explicitAccess, persisted bool) {
 	}
 	if persisted {
 		before := model.Digest(gs[0].store.snapshot().Resources)
-		spec := *rule.Access
-		spec.Listen = accessTestAddress(t)
+		allocation := addressRequest{ID: security.RandomID(), Owner: dest.snapshot().NodeID, RoutingDomain: "mesh", Prefixes: []string{"10.43.0.0/24"}, ExpiresAt: time.Now().Add(time.Hour)}
+		if r := call(gs[0].ConsoleHandler(), "POST", "/api/resources/addresses", allocation, auth); r.Code == 200 {
+			t.Fatal("minority allocated new source addresses")
+		}
+		spec := model.AccessSpec{Mode: "packet-listener", Protocol: "ipv4", Listen: accessTestAddress(t), Networks: []string{"tcp"}, Families: []string{"ipv4"}, Adapters: []string{connectivity.PacketTCPAdapter}}
 		binding := bindTestResource(t, dest, clientLogin(t, dest), grant, spec)
 		derived, e := resourceRule(gs[0].store.snapshot().Resources, binding)
 		if e != nil {
 			t.Fatal(e)
 		}
-		waitFor(t, func() bool {
-			for _, s := range dest.peering.report().Statuses {
-				if s.Rule == derived.ID && s.State == "ready" {
-					return true
+
+		// Two independent 5s assignment polls plus a 3s retry can exceed the
+		// generic 8s fixture wait. Bound this wait by both scheduling and lease.
+		untilReady := time.Now().Add(15 * time.Second)
+		ready := false
+		for time.Now().Before(untilReady) {
+			for _, status := range dest.peering.report().Statuses {
+				if status.Rule == derived.ID && status.State == "ready" {
+					ready = true
+					break
 				}
 			}
-			return false
-		})
-		fresh := accessTestProxy(t, spec.Listen, "8.8.8.8:443")
+			if ready {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if !ready {
+			t.Fatal("minority packet binding not ready", dest.peering.report().Statuses, source.peering.report().Statuses)
+		}
+		stack := accessTestPackets(t, ctx, spec.Listen)
+		setup, cancelSetup := context.WithTimeout(ctx, 4*time.Second)
+		fresh, err := gonet.DialContextTCP(setup, stack, tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFrom4([4]byte{8, 8, 8, 8}), Port: 443}, ipv4.ProtocolNumber)
+		cancelSetup()
+		if err != nil {
+			t.Fatal("minority packet connection", err)
+		}
 		echo(fresh)
-		fresh.Close()
+		defer fresh.Close()
+
 		if model.Digest(gs[0].store.snapshot().Resources) != before {
 			t.Fatal("online binding changed authority during quorum loss")
 		}

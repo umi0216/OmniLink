@@ -33,7 +33,7 @@ func migrationAccess(p PeerRule) (model.AccessSpec, error) {
 		a.Protocol = "ipv4"
 		a.Networks = []string{"tcp", "udp"}
 		a.Families = []string{"ipv4"}
-		a.Adapters = []string{"ipv4-packet-over-stream-v1"}
+		a.Adapters = []string{"ipv4-packet-over-stream-v2"}
 	}
 	return a, nil
 }

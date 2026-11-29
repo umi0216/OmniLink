@@ -42,7 +42,7 @@ func (p *nodePlane) memberApplied(ctx context.Context, id string) (uint64, error
 		Applied         uint64 `json:"applied_index"`
 	}
 	err = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&result)
-	if err == nil && p.store.snapshot().Resources != nil && result.ResourceVersion != 1 {
+	if err == nil && p.store.snapshot().Resources != nil && (result.ResourceVersion < p.store.snapshot().Resources.Schema || result.ResourceVersion > 2) {
 		err = errors.New("member does not support resource state")
 	}
 	return result.Applied, err
@@ -171,7 +171,7 @@ func (p *nodePlane) changeMember(ctx context.Context, request membershipRequest)
 			op.Index, err = p.cluster.ConfigurationIndex()
 		} else {
 			if p.store.snapshot().Resources != nil && (request.Action == "add_nonvoter" || request.Action == "promote") {
-				if e := p.resourcePeerReady(ctx, request.Member); e != nil {
+				if e := p.resourcePeerReady(ctx, request.Member, p.store.snapshot().Resources.Schema); e != nil {
 					return op, e
 				}
 			}

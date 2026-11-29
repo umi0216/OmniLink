@@ -34,8 +34,24 @@ func TestBindingUIOptionsAndPreviewDoNotGrantOrListen(t *testing.T) {
 	for _, c := range offers.Offers[0].Choices {
 		supported[c.ID] = c.Supported
 	}
-	if !supported["http"] || !supported["socks5"] || !supported["packet-tcp"] || supported["packet-udp"] {
+	if !supported["http"] || !supported["socks5"] || supported["packet-tcp"] || supported["packet-udp"] {
 		t.Fatal("capability mismatch", supported)
+	}
+
+	testGrantSources(s, &s.Grants[0], "10.40.0.0/24")
+	m.acceptResourceView(s, time.Now().Add(time.Minute))
+	r = call(m.Handler(), "GET", "/api/bindings/options", nil, auth)
+	if r.Code != 200 {
+		t.Fatal(r.Body.String())
+	}
+	if err := json.Unmarshal(r.Body.Bytes(), &offers); err != nil {
+		t.Fatal(err)
+	}
+	for _, choice := range offers.Offers[0].Choices {
+		supported[choice.ID] = choice.Supported
+	}
+	if !supported["packet-tcp"] || supported["packet-udp"] {
+		t.Fatal("source authorization or executor capability ignored", supported)
 	}
 	b.Access.Listen = accessTestAddress(t)
 	before := model.Digest(m.bindings.disk)

@@ -107,7 +107,7 @@ func (f *pathFaultFixture) bind(t *testing.T, mode string, packet bool) model.Ac
 		spec.Mode = "packet-listener"
 		spec.Protocol = "ipv4"
 		spec.Networks = []string{"tcp", "udp"}
-		spec.Adapters = []string{"ipv4-packet-over-stream-v1"}
+		spec.Adapters = []string{"ipv4-packet-over-stream-v2"}
 	}
 	req := bindingRequest{ID: security.RandomID(), Binding: model.AccessBinding{Name: "path-fault", Grant: f.grant.Ref, Access: spec, Profile: "omnilink-wireguard-v1", PathPolicy: mode, Enabled: true}}
 	r := call(f.consumer.Handler(), "POST", "/api/bindings", req, f.local)

@@ -14,6 +14,7 @@ import (
 	"stunturn/internal/httpx"
 	"stunturn/internal/model"
 	"stunturn/internal/transport/budget"
+	"stunturn/internal/transport/packet"
 	"stunturn/internal/transport/stream"
 )
 
@@ -38,7 +39,7 @@ func (m *ClientManager) newAccessSession(rule PeerRule, tunnel *connectivity.Wir
 	open := func(ctx context.Context) (net.Conn, error) {
 		return tunnel.Net.DialContextTCPAddrPort(ctx, netip.AddrPortFrom(connectivity.GatewayIP, connectivity.TunnelPort))
 	}
-	session := &access.Session{Spec: *rule.Access, Check: check}
+	session := &access.Session{Spec: *rule.Access, Check: check, CheckSource: m.sourceCheck(rule)}
 	session.DialFlow = func(ctx context.Context, network, address string) (net.Conn, error) {
 		if network != "tcp" {
 			return nil, errors.New("target stream supports TCP only")
@@ -75,8 +76,8 @@ func (m *ClientManager) newAccessSession(rule PeerRule, tunnel *connectivity.Wir
 		ok = true
 		return stream.Guard(ctx, out, func() error { return check(network, address) }, release), nil
 	}
-	if rule.Execution.Pipeline.Encoding == "ipv4-packet-v1" {
-		session.DialPackets = func(ctx context.Context) (net.Conn, error) {
+	if rule.Execution.Pipeline.Encoding == "ipv4-packet-v2" {
+		session.DialPackets = func(ctx context.Context) (packet.Endpoint, error) {
 			live := func() error { _, err := policy.Current(); return err }
 			if err := live(); err != nil {
 				return nil, err
@@ -97,7 +98,7 @@ func (m *ClientManager) newAccessSession(rule PeerRule, tunnel *connectivity.Wir
 				release()
 				return nil, err
 			}
-			return stream.Guard(ctx, out, live, release), nil
+			return packet.NewStream(stream.Guard(ctx, out, live, release)), nil
 		}
 	}
 	return session

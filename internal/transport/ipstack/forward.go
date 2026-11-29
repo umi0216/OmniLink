@@ -26,12 +26,6 @@ import (
 
 // Packet exits terminate IPv4 TCP/UDP in userspace; they require no host NAT or
 // forwarding firewall rules. ICMP and fragmented packets are deliberately rejected.
-func ipv4Packet(b []byte) (netip.Addr, netip.Addr, int, bool) {
-	if len(b) < 20 || b[0] != 0x45 || int(binary.BigEndian.Uint16(b[2:4])) != len(b) || binary.BigEndian.Uint16(b[6:8])&0x3fff != 0 || internetChecksum(b[:20]) != 0 {
-		return netip.Addr{}, netip.Addr{}, 0, false
-	}
-	return netip.AddrFrom4([4]byte(b[12:16])), netip.AddrFrom4([4]byte(b[16:20])), int(b[9]), true
-}
 func internetChecksum(b []byte) uint16 {
 	var sum uint32
 	for len(b) > 1 {
@@ -64,8 +58,8 @@ func udpReply(request, payload []byte) []byte {
 
 // Forward retains the IPv4 packet executor. Check and Dial are supplied by
 // the owning access/egress boundary; it neither owns policy nor host routes.
-func Forward(parent context.Context, c net.Conn, check func(string, string) error, dial func(context.Context, string, string) (net.Conn, error)) {
-	if check == nil || dial == nil {
+func Forward(parent context.Context, c packet.Endpoint, sourceCheck func(netip.Addr) error, check func(string, string) error, dial func(context.Context, string, string) (net.Conn, error)) {
+	if sourceCheck == nil || check == nil || dial == nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(parent)
@@ -84,7 +78,7 @@ func Forward(parent context.Context, c net.Conn, check func(string, string) erro
 	s.SetRouteTable([]tcpip.Route{{Destination: header.IPv4EmptySubnet, NIC: 1}})
 	var output sync.Mutex
 	send := func(b []byte) error {
-		if len(b) < 24 {
+		if len(b) < 24 || sourceCheck(netip.AddrFrom4([4]byte(b[16:20]))) != nil {
 			return errors.New("invalid output packet")
 		}
 		proto := "tcp"
@@ -99,8 +93,7 @@ func Forward(parent context.Context, c net.Conn, check func(string, string) erro
 		}
 		output.Lock()
 		defer output.Unlock()
-		_ = c.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		return packet.Write(c, b)
+		return c.WritePacket(b)
 	}
 	var wg sync.WaitGroup
 	// All workers are stopped before their stack and link endpoint are destroyed.
@@ -165,12 +158,12 @@ func Forward(parent context.Context, c net.Conn, check func(string, string) erro
 		mu.Unlock()
 	}()
 	for ctx.Err() == nil {
-		b, err := packet.Read(c)
+		b, err := c.ReadPacket()
 		if err != nil {
 			return
 		}
-		source, dest, protocol, ok := ipv4Packet(b)
-		if !ok || source != netip.MustParseAddr("198.18.88.2") || (protocol != 6 && protocol != 17) || len(b) < 28 {
+		source, dest, protocol, ok := packet.IPv4Flow(b)
+		if !ok || sourceCheck(source) != nil || (protocol != 6 && protocol != 17) || len(b) < 28 {
 			continue
 		}
 		network := "tcp"

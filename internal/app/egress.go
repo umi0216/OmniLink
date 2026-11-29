@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"time"
 
 	"stunturn/internal/egress"
 	"stunturn/internal/model"
 	"stunturn/internal/transport/budget"
+	"stunturn/internal/transport/packet"
 )
 
 // The application binds a local, continuously checked grant to independent
@@ -38,6 +40,9 @@ func (m *ClientManager) authorizedPeerService(rule PeerRule) (model.Service, err
 
 // Caller holds p.mu. Authority is cached locally, never fetched per packet.
 func (p *peerClient) checkGrantLocked(rule PeerRule) error {
+	if rule.Sources != nil && !time.Now().Before(rule.Sources.ExpiresAt) {
+		return errors.New("source authorization expired")
+	}
 	current, ok := p.rules[rule.ID]
 	if !ok || !current.Enabled || current.Revision != rule.Revision || current.Provider != rule.Provider || current.Consumer != rule.Consumer || current.Service != rule.Service || current.Protocol != rule.Protocol {
 		return errors.New("service grant revoked or replaced")
@@ -102,7 +107,7 @@ func (m *ClientManager) serveExit(ctx context.Context, c net.Conn, rule PeerRule
 	egress.ServeStreamDial(ctx, c, m.exitPolicy(rule), m.dialExitTarget)
 }
 func (m *ClientManager) servePacketExit(ctx context.Context, c net.Conn, rule PeerRule) {
-	egress.ServePackets(ctx, c, m.exitPolicy(rule), m.dialExitTarget)
+	egress.ServePackets(ctx, packet.NewStream(c), m.sourceCheck(rule), m.exitPolicy(rule), m.dialExitTarget)
 }
 func (m *ClientManager) dialExitTarget(ctx context.Context, network, address string) (net.Conn, error) {
 	if m.exitDial != nil {
@@ -135,4 +140,27 @@ func (m *ClientManager) resourceBudget(rule PeerRule) budget.Acquirer {
 		p.budgets[key] = granted
 	}
 	return budget.Group{pool, granted}
+}
+
+// Source checks are mandatory and remain active for every request/reply. The
+// compiled source policy comes from authenticated authority, never NIC addresses.
+func (m *ClientManager) sourceCheck(rule PeerRule) func(netip.Addr) error {
+	var sources model.SourceSet
+	var compileErr error
+	if rule.Sources == nil {
+		compileErr = errors.New("packet source authorization required")
+	} else {
+		sources, compileErr = model.ParseSourceSet(rule.Sources.Prefixes)
+	}
+	return func(source netip.Addr) error {
+		if compileErr != nil {
+			return compileErr
+		}
+		if !time.Now().Before(rule.Sources.ExpiresAt) || !sources.Allows(source) {
+			return errors.New("source outside current authorization")
+		}
+		m.peering.mu.Lock()
+		defer m.peering.mu.Unlock()
+		return m.peering.checkGrantLocked(rule)
+	}
 }
