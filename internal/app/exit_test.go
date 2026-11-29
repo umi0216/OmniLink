@@ -15,7 +15,10 @@ func TestExitWireRefusalAndDisabledCapability(t *testing.T) {
 	m.peering.services = []TCPService{service}
 	a, b := net.Pipe()
 	defer a.Close()
-	go func() { defer b.Close(); m.serveExit(context.Background(), b, "exit") }()
+	go func() {
+		defer b.Close()
+		m.serveExit(context.Background(), b, PeerRule{ID: "test", Service: "exit", Protocol: "http"})
+	}()
 	if _, err := egress.Request(context.Background(), a, "127.0.0.1:80"); err == nil {
 		t.Fatal("exit reached loopback")
 	}

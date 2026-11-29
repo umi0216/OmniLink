@@ -56,7 +56,7 @@ func (g *Gateway) closePeerRule(id string) {
 	}
 }
 func (g *Gateway) peerRule(id string) (PeerRule, bool) {
-	for _, p := range g.store.snapshot().PeerRules {
+	for _, p := range g.runtimePeerRules() {
 		if p.ID == id {
 			return p, true
 		}
@@ -73,7 +73,10 @@ func (g *Gateway) exported(p PeerRule) bool {
 		return false
 	}
 	for _, s := range g.peering.catalog[p.Provider].Services {
-		if s.ID == p.Service && s.Enabled && (((s.Kind == "exit") && (p.Protocol == "http" || p.Protocol == "socks5")) || (s.Kind == "network-exit" && p.Protocol == "ip") || ((s.Kind == "" || s.Kind == "tcp") && (p.Protocol == "" || p.Protocol == "tcp"))) {
+		if _, err := serviceExecution(s, p); s.ID == p.Service && err == nil {
+			if p.Access != nil {
+				return hasFeature(g.peering.catalog[p.Provider], accessFeature) && hasFeature(g.peering.catalog[p.Consumer], accessFeature)
+			}
 			if s.Kind == "network-exit" && (!hasFeature(g.peering.catalog[p.Provider], "network-exit-v1") || !hasFeature(g.peering.catalog[p.Consumer], "network-exit-v1")) {
 				return false
 			}
@@ -98,11 +101,25 @@ func (g *Gateway) peerState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	g.peering.mu.Unlock()
-	rules := g.store.snapshot().PeerRules
+	rules := g.runtimePeerRules()
 	if rules == nil {
 		rules = []PeerRule{}
 	}
-	httpx.Reply(w, 200, map[string]any{"rules": rules, "catalog": catalog, "relay_bytes": relayBytes})
+	network := ""
+	if g.plane != nil {
+		network = g.plane.config.Network
+	}
+	projections := []resourceProjection{}
+	for _, p := range rules {
+		for _, service := range catalog[p.Provider].Services {
+			if service.ID == p.Service {
+				if v, err := projectPeer(network, p, service); err == nil {
+					projections = append(projections, v)
+				}
+			}
+		}
+	}
+	httpx.Reply(w, 200, map[string]any{"rules": rules, "catalog": catalog, "relay_bytes": relayBytes, "resource_projection": projections, "projection_only": true})
 }
 func (g *Gateway) savePeerRule(w http.ResponseWriter, r *http.Request) {
 	var p PeerRule
@@ -115,7 +132,19 @@ func (g *Gateway) savePeerRule(w http.ResponseWriter, r *http.Request) {
 	} else {
 		p.ID = r.PathValue("id")
 	}
+	if err := normalizePeerAccess(&p); err != nil {
+		httpx.Error(w, 400, err)
+		return
+	}
+	if p.Access != nil && !g.config.ResourceContracts {
+		httpx.Error(w, 409, errors.New("access bindings require resource_contracts"))
+		return
+	}
 	p.Revision = security.RandomID()
+	p.ResourceGrant = nil
+	p.Binding = nil
+	p.ServicePolicy = nil
+	p.Execution = nil
 	// Serialize with enrollment, revocation and signaling admission.
 	g.enrollMu.Lock()
 	defer g.enrollMu.Unlock()
@@ -126,6 +155,12 @@ func (g *Gateway) savePeerRule(w http.ResponseWriter, r *http.Request) {
 	if p.Enabled && !g.exported(p) {
 		httpx.Error(w, 409, errors.New("提供方尚未声明此服务，或节点不在线"))
 		return
+	}
+	if p.Enabled || p.Access != nil {
+		if err := g.bindExecution(&p); err != nil {
+			httpx.Error(w, 409, err)
+			return
+		}
 	}
 	if p.Mode != "auto" && p.Mode != "https" && !g.config.Connectivity.Enabled {
 		httpx.Error(w, 409, errors.New("入口尚未启用 ICE/TURN"))
@@ -138,6 +173,12 @@ func (g *Gateway) savePeerRule(w http.ResponseWriter, r *http.Request) {
 		found := false
 		for i, v := range d.PeerRules {
 			if v.ID == p.ID {
+				if v.Access != nil && p.Access == nil {
+					return errors.New("此规则需要显式 access 配置，不能由旧格式覆盖")
+				}
+				if !g.config.ResourceContracts && (v.ServicePolicy != nil || v.Execution != nil || v.Access != nil) {
+					return errors.New("此授权需要启用 resource_contracts 后修改")
+				}
 				d.PeerRules[i] = p
 				found = true
 			} else if p.Enabled && v.Enabled && v.Consumer == p.Consumer && v.Listen == p.Listen {
@@ -191,7 +232,7 @@ func (g *Gateway) peerConfig(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 400, err)
 		return
 	}
-	if len(report.Services) > 64 || len(report.Statuses) > 16 || len(report.Features) > 8 {
+	if len(report.Bindings) > 16 || len(report.Services) > 64 || len(report.Statuses) > 4096 || len(report.Features) > 8 || len(report.ExecutionCapabilities) > 32 {
 		httpx.Error(w, 400, errors.New("节点声明数量超限"))
 		return
 	}
@@ -200,6 +241,14 @@ func (g *Gateway) peerConfig(w http.ResponseWriter, r *http.Request) {
 			httpx.Error(w, 400, errors.New("能力声明无效"))
 			return
 		}
+	}
+	bindingIDs := map[string]bool{}
+	for _, b := range report.Bindings {
+		if b.Consumer != node.ID || validBindingShape(b) != nil || bindingIDs[b.Ref.ID] {
+			httpx.Error(w, 400, errors.New("invalid binding report"))
+			return
+		}
+		bindingIDs[b.Ref.ID] = true
 	}
 	ids := map[string]bool{}
 	for _, s := range report.Services {
@@ -215,11 +264,13 @@ func (g *Gateway) peerConfig(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 401, errors.New("节点身份已变更"))
 		return
 	}
-	rules := g.store.snapshot().PeerRules
+	rules := g.runtimePeerRules()
 	allowed := map[string]string{}
+	authorized := map[string]PeerRule{}
 	for _, p := range rules {
 		if p.Provider == node.ID || p.Consumer == node.ID {
 			allowed[p.ID] = p.Revision
+			authorized[p.ID] = p
 		}
 	}
 	filtered := []PeerStatus{}
@@ -231,6 +282,8 @@ func (g *Gateway) peerConfig(w http.ResponseWriter, r *http.Request) {
 			httpx.Error(w, 400, errors.New("互访状态无效"))
 			return
 		}
+		s.Execution = authorized[s.Rule].Execution
+		s.Negotiated = s.Negotiated && s.State == "ready" && s.Execution != nil
 		s.Updated = time.Now()
 		filtered = append(filtered, s)
 	}
@@ -241,7 +294,12 @@ func (g *Gateway) peerConfig(w http.ResponseWriter, r *http.Request) {
 	g.peering.seen[node.ID] = time.Now()
 	g.peering.local[node.ID] = g.peering.seen[node.ID]
 	g.peering.mu.Unlock()
-	assignments := peerAssignments{Rules: []PeerRule{}}
+	rules = g.runtimePeerRules()
+	assignments := peerAssignments{Rules: []PeerRule{}, Resources: resourceViewFor(g.store.snapshot().Resources, node.ID)}
+	if assignments.Resources != nil {
+		assignments.IssuedAt = time.Now()
+		assignments.ValidUntil = time.Now().Add(30 * time.Second)
+	}
 	active := g.plane != nil && g.plane.active
 	if active {
 		assignments.Revision = g.store.snapshot().Revision
@@ -362,12 +420,27 @@ func (g *Gateway) connectPeer(w http.ResponseWriter, r *http.Request) {
 	type greeting struct {
 		Config   connectivity.ICEConfig `json:"config"`
 		Provider bool                   `json:"provider"`
+		Network  string                 `json:"network,omitempty"`
 	}
-	if wsjson.Write(setup, a, greeting{cfg, true}) != nil || wsjson.Write(setup, b, greeting{cfg, false}) != nil {
+	networkID := ""
+	if g.plane != nil {
+		networkID = g.plane.config.Network
+	}
+	if wsjson.Write(setup, a, greeting{cfg, true, networkID}) != nil || wsjson.Write(setup, b, greeting{cfg, false, networkID}) != nil {
 		return
 	}
 	var ad, bd connectivity.Description
 	if wsjson.Read(setup, a, &ad) != nil || wsjson.Read(setup, b, &bd) != nil {
+		return
+	}
+	network := ""
+	if g.plane != nil {
+		network = g.plane.config.Network
+	}
+	if validateExecution(rule) != nil {
+		return
+	}
+	if expected := executionDigest(network, rule); expected != "" && (ad.ExecutionPlan != expected || bd.ExecutionPlan != expected) {
 		return
 	}
 	if wsjson.Write(setup, a, bd) != nil || wsjson.Write(setup, b, ad) != nil {

@@ -1,4 +1,4 @@
-package egress
+package access
 
 import (
 	"bufio"
@@ -15,7 +15,7 @@ import (
 	"stunturn/internal/transport/stream"
 )
 
-type applicationDial func(context.Context, string) (net.Conn, error)
+type StreamDial func(context.Context, string) (net.Conn, error)
 type bufferedPeerConn struct {
 	net.Conn
 	reader *bufio.Reader
@@ -28,7 +28,10 @@ func (c *bufferedPeerConn) CloseWrite() error {
 	}
 	return c.Conn.Close()
 }
-func ServeApplication(ctx context.Context, c net.Conn, protocol string, dial applicationDial) {
+func ServeProxy(ctx context.Context, c net.Conn, protocol string, dial StreamDial) {
+	if dial == nil || (protocol != "http" && protocol != "socks5") {
+		return
+	}
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
 	if protocol == "socks5" {
@@ -37,7 +40,7 @@ func ServeApplication(ctx context.Context, c net.Conn, protocol string, dial app
 	}
 	serveHTTPProxy(ctx, c, dial)
 }
-func serveSOCKS(ctx context.Context, c net.Conn, dial applicationDial) {
+func serveSOCKS(ctx context.Context, c net.Conn, dial StreamDial) {
 	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
 	var greeting [2]byte
 	if _, err := io.ReadFull(c, greeting[:]); err != nil || greeting[0] != 5 || greeting[1] == 0 {
@@ -142,7 +145,7 @@ func (c *proxyTrackedConn) CloseWrite() error {
 	}
 	return c.Conn.Close()
 }
-func serveHTTPProxy(ctx context.Context, c net.Conn, dial applicationDial) {
+func serveHTTPProxy(ctx context.Context, c net.Conn, dial StreamDial) {
 	l := &proxyListener{conn: c, done: make(chan struct{})}
 	tr := &http.Transport{Proxy: nil, DisableKeepAlives: true, ForceAttemptHTTP2: false, ResponseHeaderTimeout: 30 * time.Second, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) { return dial(ctx, address) }}
 	defer tr.CloseIdleConnections()

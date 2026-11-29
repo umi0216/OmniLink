@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"path/filepath"
 
+	"stunturn/internal/connectivity"
 	"stunturn/internal/control"
 	"stunturn/internal/httpx"
 	"stunturn/internal/node"
@@ -57,7 +58,13 @@ func (m *ClientManager) serviceEnabled(s TCPService) bool {
 }
 func (m *ClientManager) peerReport() peerReport {
 	r := m.peering.report()
-	r.Features = []string{"tcp-services-v1", "application-exit-v1", "node-ingress-v1", "network-exit-v1"}
+	r.Bindings = m.bindingReport()
+	r.Features = []string{"tcp-services-v1", "application-exit-v1", "node-ingress-v1", "network-exit-v1", executionFeature, accessFeature, resourceFeature}
+	for _, protocol := range []string{"tcp", "http", "ip"} {
+		_, capability, _ := connectivity.LegacyCapability(protocol)
+		r.ExecutionCapabilities = append(r.ExecutionCapabilities, capability)
+	}
+	r.ExecutionCapabilities = append(r.ExecutionCapabilities, connectivity.PacketTCPCapability())
 	filtered := []TCPService{}
 	for _, s := range r.Services {
 		if m.serviceEnabled(s) {

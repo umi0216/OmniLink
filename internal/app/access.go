@@ -1,0 +1,141 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"net/netip"
+	"time"
+
+	"stunturn/internal/access"
+	"stunturn/internal/connectivity"
+	"stunturn/internal/egress"
+	"stunturn/internal/httpx"
+	"stunturn/internal/model"
+	"stunturn/internal/transport/budget"
+	"stunturn/internal/transport/stream"
+)
+
+func (m *ClientManager) accessPolicy(rule PeerRule) *egress.Enforcer {
+	return &egress.Enforcer{Scope: executionScope(rule), Current: func() ([]model.Service, error) {
+		if m.checkConsumerGrant(rule) != nil || rule.ServicePolicy == nil {
+			return nil, errors.New("missing consumer authorization")
+		}
+		p := m.peering
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if err := p.checkGrantLocked(rule); err != nil {
+			return nil, err
+		}
+		return []model.Service{*rule.ServicePolicy}, nil
+	}}
+}
+func (m *ClientManager) newAccessSession(rule PeerRule, tunnel *connectivity.WireGuard) *access.Session {
+	policy := m.accessPolicy(rule)
+	pool := budget.New(model.ResourceLimits{Sessions: 128, ByPayload: map[model.Payload]int{model.Stream: 128, model.Packet: 32}})
+	check := func(network, address string) error { return policy.Check(network, address, netip.Addr{}) }
+	open := func(ctx context.Context) (net.Conn, error) {
+		return tunnel.Net.DialContextTCPAddrPort(ctx, netip.AddrPortFrom(connectivity.GatewayIP, connectivity.TunnelPort))
+	}
+	session := &access.Session{Spec: *rule.Access, Check: check}
+	session.DialFlow = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if network != "tcp" {
+			return nil, errors.New("target stream supports TCP only")
+		}
+		if err := check(network, address); err != nil {
+			return nil, err
+		}
+		release, err := pool.Acquire(model.Stream)
+		if err != nil {
+			return nil, err
+		}
+		ok := false
+		defer func() {
+			if !ok {
+				release()
+			}
+		}()
+		setup, cancel := context.WithTimeout(ctx, 12*time.Second)
+		defer cancel()
+		out, err := open(setup)
+		if err != nil {
+			return nil, err
+		}
+		// Keep the original name: DNS resolution and final policy enforcement belong
+		// to A. Resolving here would lose domain authorization and permit DNS drift.
+		out, err = egress.Request(setup, out, address)
+		if err != nil {
+			return nil, err
+		}
+		if err = check(network, address); err != nil {
+			out.Close()
+			return nil, err
+		}
+		ok = true
+		return stream.Guard(ctx, out, func() error { return check(network, address) }, release), nil
+	}
+	if rule.Execution.Pipeline.Encoding == "ipv4-packet-v1" {
+		session.DialPackets = func(ctx context.Context) (net.Conn, error) {
+			live := func() error { _, err := policy.Current(); return err }
+			if err := live(); err != nil {
+				return nil, err
+			}
+			release, err := pool.Acquire(model.Packet)
+			if err != nil {
+				return nil, err
+			}
+			setup, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			out, err := open(setup)
+			if err != nil {
+				release()
+				return nil, err
+			}
+			if err = live(); err != nil {
+				out.Close()
+				release()
+				return nil, err
+			}
+			return stream.Guard(ctx, out, live, release), nil
+		}
+	}
+	return session
+}
+
+// Planning is read-only. The save path re-reads the service and capabilities;
+// neither this preview nor an online declaration grants data-plane access.
+func (g *Gateway) planPeerAccess(w http.ResponseWriter, r *http.Request) {
+	var p PeerRule
+	if err := httpx.Decode(w, r, &p); err != nil {
+		httpx.Error(w, 400, err)
+		return
+	}
+	if p.Access == nil {
+		httpx.Error(w, 400, errors.New("explicit access spec required"))
+		return
+	}
+	if err := normalizePeerAccess(&p); err != nil {
+		httpx.Error(w, 400, err)
+		return
+	}
+	if err := validatePeerRule(p, g.store.snapshot().Nodes); err != nil {
+		httpx.Error(w, 400, err)
+		return
+	}
+	p.ServicePolicy = nil
+	p.Execution = nil
+	if !g.exported(p) {
+		httpx.Error(w, 409, errors.New("service or requested access unavailable"))
+		return
+	}
+	if err := g.bindExecution(&p); err != nil {
+		httpx.Error(w, 409, err)
+		return
+	}
+	if p.Mode != "auto" && p.Mode != "https" && !g.config.Connectivity.Enabled {
+		httpx.Error(w, 409, errors.New("ICE/TURN disabled"))
+		return
+	}
+	httpx.Reply(w, 200, map[string]any{"preview_only": true, "access": p.Access, "execution": p.Execution, "wire_protocol": p.Protocol, "service_revision": model.Digest(p.ServicePolicy), "listener_created": false, "network_applied": false})
+}

@@ -23,10 +23,11 @@ type ICEConfig struct {
 	IncludeLoopback bool     `json:"-"`
 }
 type Description struct {
-	Ufrag      string   `json:"ufrag"`
-	Password   string   `json:"password"`
-	Candidates []string `json:"candidates"`
-	PublicKey  string   `json:"public_key"`
+	ExecutionPlan string   `json:"execution_plan,omitempty"`
+	Ufrag         string   `json:"ufrag"`
+	Password      string   `json:"password"`
+	Candidates    []string `json:"candidates"`
+	PublicKey     string   `json:"public_key"`
 }
 
 func NewICE(c ICEConfig) (*ice.Agent, error) {

@@ -13,7 +13,6 @@ import (
 
 	wgconn "golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
-	"golang.zx2c4.com/wireguard/tun/netstack"
 )
 
 // Each tunnel has an isolated userspace IP stack. These addresses never enter
@@ -107,7 +106,7 @@ func (b *datagramBind) ParseEndpoint(s string) (wgconn.Endpoint, error) {
 func (b *datagramBind) BatchSize() int { return 1 }
 
 type WireGuard struct {
-	Net    *netstack.Net
+	Net    *tunnelNetwork
 	device *device.Device
 	once   sync.Once
 }
@@ -131,12 +130,12 @@ func NewWireGuard(c io.ReadWriteCloser, key *Key, remoteKey string, gateway bool
 	}
 	// Reserve 80 bytes for WireGuard + outer IPv6/UDP so the complete
 	// datagram fits the IPv6 minimum path MTU (1280), including over ICE.
-	tun, network, err := netstack.CreateNetTUN([]netip.Addr{localIP}, nil, 1200)
+	tun, err := newTunnelNetwork(localIP, 1200)
 	if err != nil {
 		return nil, err
 	}
 	d := device.NewDevice(tun, &datagramBind{conn: c}, device.NewLogger(device.LogLevelSilent, ""))
-	w := &WireGuard{Net: network, device: d}
+	w := &WireGuard{Net: tun, device: d}
 	cfg := fmt.Sprintf("private_key=%s\npublic_key=%s\nallowed_ip=%s/32\nendpoint=127.0.0.1:1\npersistent_keepalive_interval=15\n", hex.EncodeToString(key.private.Bytes()), remoteKey, remoteIP)
 	if err = d.IpcSet(cfg); err == nil {
 		err = d.Up()

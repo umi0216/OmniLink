@@ -2,34 +2,137 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net"
 	"time"
 
 	"stunturn/internal/egress"
+	"stunturn/internal/model"
+	"stunturn/internal/transport/budget"
 )
 
-func (m *ClientManager) serveExit(ctx context.Context, c net.Conn, id string) {
-	var service TCPService
-	for _, s := range m.peerReport().Services {
-		if s.ID == id && s.Kind == "exit" && s.Enabled {
-			service = s
-			break
-		}
+// The application binds a local, continuously checked grant to independent
+// executors. No executor reaches Raft or decides the caller's identity itself.
+func (m *ClientManager) authorizedPeerService(rule PeerRule) (model.Service, error) {
+	identity := m.snapshot()
+	p := m.peering
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if identity.NodeID != rule.Provider {
+		return model.Service{}, errors.New("not the service provider")
 	}
-
-	egress.Serve(ctx, c, service)
+	if err := p.checkGrantLocked(rule); err != nil {
+		return model.Service{}, err
+	}
+	for _, service := range p.services {
+		if service.ID != rule.Service || !service.Enabled || !m.serviceEnabled(service) {
+			continue
+		}
+		if _, err := serviceExecution(service, rule); err != nil {
+			return model.Service{}, err
+		}
+		return service, nil
+	}
+	return model.Service{}, errors.New("service revoked")
 }
 
-func (m *ClientManager) servePacketExit(ctx context.Context, c net.Conn, id string) {
-	var service TCPService
-	for _, s := range m.peerReport().Services {
-		if s.ID == id && s.Kind == "network-exit" && s.Enabled {
-			service = s
-			break
+// Caller holds p.mu. Authority is cached locally, never fetched per packet.
+func (p *peerClient) checkGrantLocked(rule PeerRule) error {
+	current, ok := p.rules[rule.ID]
+	if !ok || !current.Enabled || current.Revision != rule.Revision || current.Provider != rule.Provider || current.Consumer != rule.Consumer || current.Service != rule.Service || current.Protocol != rule.Protocol {
+		return errors.New("service grant revoked or replaced")
+	}
+	if p.leaseMode {
+		lease := p.leases[rule.ID]
+		if lease == nil || !lease.Valid(time.Now()) {
+			return errors.New("service grant expired")
 		}
 	}
-	if service.ID == "" {
-		return
+	return nil
+}
+
+func executionScope(rule PeerRule) *egress.FlowScope {
+	if rule.Execution == nil || rule.Execution.Pipeline == nil {
+		return nil
 	}
-	egress.ServePacketNetwork(ctx, c, service, (&net.Dialer{Timeout: 8 * time.Second}).DialContext)
+	c := rule.Execution.Pipeline
+	return &egress.FlowScope{Networks: append([]string(nil), c.Networks...), Families: append([]string(nil), c.Families...), DomainTarget: c.DomainTarget}
+}
+func (m *ClientManager) checkFixedService(rule PeerRule, target string) error {
+	service, err := m.authorizedPeerService(rule)
+	if err != nil {
+		return err
+	}
+	if service.Target != target || (service.Kind != "" && service.Kind != "tcp") || (rule.ServicePolicy != nil && rule.ServicePolicy.Target != target) {
+		return errors.New("fixed service target changed")
+	}
+	return nil
+}
+
+func (m *ClientManager) exitPolicy(rule PeerRule) *egress.Enforcer {
+	pool := m.resourceBudget(rule)
+	source := func() ([]model.Service, error) {
+		service, err := m.authorizedPeerService(rule)
+		if err != nil {
+			return nil, err
+		}
+		policies := []model.Service{service}
+		if rule.ServicePolicy != nil {
+			policies = append(policies, *rule.ServicePolicy)
+		}
+		return policies, nil
+	}
+	initial, err := source()
+	if err != nil {
+		return &egress.Enforcer{Current: func() ([]model.Service, error) { return nil, err }, Budget: pool}
+	}
+	// An old, unpinned grant cannot expand an already established session either.
+	ceiling := initial[0]
+	ceiling.Hosts = append([]string(nil), ceiling.Hosts...)
+	ceiling.Ports = append([]uint16(nil), ceiling.Ports...)
+	return &egress.Enforcer{Current: func() ([]model.Service, error) {
+		policies, err := source()
+		if err != nil {
+			return nil, err
+		}
+		return append(policies, ceiling), nil
+	}, Budget: pool, Scope: executionScope(rule)}
+}
+func (m *ClientManager) serveExit(ctx context.Context, c net.Conn, rule PeerRule) {
+	egress.ServeStreamDial(ctx, c, m.exitPolicy(rule), m.dialExitTarget)
+}
+func (m *ClientManager) servePacketExit(ctx context.Context, c net.Conn, rule PeerRule) {
+	egress.ServePackets(ctx, c, m.exitPolicy(rule), m.dialExitTarget)
+}
+func (m *ClientManager) dialExitTarget(ctx context.Context, network, address string) (net.Conn, error) {
+	if m.exitDial != nil {
+		return m.exitDial(ctx, network, address)
+	}
+	return (&net.Dialer{Timeout: 8 * time.Second}).DialContext(ctx, network, address)
+}
+
+// Service and grant pools are provider-local and shared by all bindings. A
+// binding never receives a fresh copy of the grant's permitted concurrency.
+func (m *ClientManager) resourceBudget(rule PeerRule) budget.Acquirer {
+	p := m.peering
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.budgets == nil {
+		p.budgets = map[string]*budget.Pool{}
+	}
+	pool := p.budgets[rule.Service]
+	if pool == nil {
+		pool = egress.NewBudget()
+		p.budgets[rule.Service] = pool
+	}
+	if rule.ResourceGrant == nil {
+		return pool
+	}
+	key := "grant:" + model.Digest(rule.ResourceGrant.Ref)
+	granted := p.budgets[key]
+	if granted == nil {
+		granted = budget.New(rule.ResourceGrant.Limits)
+		p.budgets[key] = granted
+	}
+	return budget.Group{pool, granted}
 }

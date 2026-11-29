@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"stunturn/internal/access"
 	"stunturn/internal/model"
 )
 
@@ -31,7 +32,7 @@ func (r *fixedExitResolver) LookupNetIP(context.Context, string, string) ([]neti
 	return r.ips, nil
 }
 func TestExitPolicyAndPinnedResolution(t *testing.T) {
-	s := model.Service{Kind: "exit", Name: "exit", Hosts: []string{"*.example.com", "8.8.8.8"}, Ports: []uint16{443}}
+	s := model.Service{Enabled: true, Kind: "exit", Name: "exit", Hosts: []string{"*.example.com", "8.8.8.8"}, Ports: []uint16{443}}
 	if err := Validate(s); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +75,7 @@ func TestExitPolicyAndPinnedResolution(t *testing.T) {
 		t.Fatal("mixed DNS addresses bypassed policy")
 	}
 }
-func startProxyFixture(t *testing.T, protocol string, dial applicationDial) string {
+func startProxyFixture(t *testing.T, protocol string, dial access.StreamDial) string {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -88,7 +89,7 @@ func startProxyFixture(t *testing.T, protocol string, dial applicationDial) stri
 			if e != nil {
 				return
 			}
-			go func() { defer c.Close(); ServeApplication(ctx, c, protocol, dial) }()
+			go func() { defer c.Close(); access.ServeProxy(ctx, c, protocol, dial) }()
 		}
 	}()
 	return l.Addr().String()

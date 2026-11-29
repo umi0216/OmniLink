@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"net/http"
@@ -23,6 +24,9 @@ import (
 )
 
 func replicatedCoordinators(t *testing.T) (context.Context, []*Gateway, []*httptest.Server, func(int)) {
+	return replicatedCoordinatorsWithResourceVersion(t, nil)
+}
+func replicatedCoordinatorsWithResourceVersion(t *testing.T, versions map[string]int) (context.Context, []*Gateway, []*httptest.Server, func(int)) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -48,6 +52,21 @@ func replicatedCoordinators(t *testing.T) (context.Context, []*Gateway, []*httpt
 				return
 			}
 			if strings.HasPrefix(r.URL.Path, control.InternalPrefix) {
+				if version, override := versions[id]; override && r.URL.Path == control.InternalPrefix+"ping" {
+					result := httptest.NewRecorder()
+					g.plane.ServeHTTP(result, r)
+					if result.Code == 200 {
+						var value map[string]any
+						json.Unmarshal(result.Body.Bytes(), &value)
+						value["resource_version"] = version
+						w.Header().Set("Content-Type", "application/json")
+						json.NewEncoder(w).Encode(value)
+						return
+					}
+					w.WriteHeader(result.Code)
+					w.Write(result.Body.Bytes())
+					return
+				}
 				g.plane.ServeHTTP(w, r)
 				return
 			}
@@ -85,6 +104,15 @@ func replicatedCoordinators(t *testing.T) (context.Context, []*Gateway, []*httpt
 		if err != nil {
 			t.Fatal(err)
 		}
+		if len(versions) > 0 {
+			original := p.channel.UsePeerTransport
+			p.channel.UsePeerTransport = func(id string) bool {
+				if _, override := versions[id]; override {
+					return false
+				}
+				return original(id)
+			}
+		}
 		g.plane = p
 	}
 	for _, g := range gs {
@@ -116,11 +144,27 @@ func TestAuthorityLossPreservesBusinessUntilLeaseExpiry(t *testing.T) {
 			}
 			go m.maintain(ctx)
 			id := m.snapshot().NodeID
-			waitFor(t, func() bool {
+			// ICE setup may take longer than the generic eight-second state
+			// helper. Keep a bounded protocol-sized budget and require an actual
+			// direct path, not just the presence of a WireGuard session.
+			readyUntil := time.Now().Add(35 * time.Second)
+			ready := false
+			for time.Now().Before(readyUntil) {
 				g.mu.RLock()
-				defer g.mu.RUnlock()
-				return g.reverse[id] != nil && (mode != "direct" || g.paths[id] != nil)
-			})
+				ready = g.reverse[id] != nil
+				if mode == "direct" {
+					path := g.paths[id]
+					ready = ready && path != nil && path.observe().Kind == "direct"
+				}
+				g.mu.RUnlock()
+				if ready {
+					break
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			if !ready {
+				t.Fatal("business path setup timed out", g.nodes())
+			}
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/healthz" {
 					w.WriteHeader(200)

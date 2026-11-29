@@ -38,9 +38,13 @@ func (p *nodePlane) memberApplied(ctx context.Context, id string) (uint64, error
 		return 0, errors.New("member progress unavailable")
 	}
 	var result struct {
-		Applied uint64 `json:"applied_index"`
+		ResourceVersion int    `json:"resource_version"`
+		Applied         uint64 `json:"applied_index"`
 	}
 	err = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&result)
+	if err == nil && p.store.snapshot().Resources != nil && result.ResourceVersion != 1 {
+		err = errors.New("member does not support resource state")
+	}
 	return result.Applied, err
 }
 func (p *nodePlane) membershipHTTP(w http.ResponseWriter, r *http.Request) {
@@ -166,6 +170,11 @@ func (p *nodePlane) changeMember(ctx context.Context, request membershipRequest)
 		if done {
 			op.Index, err = p.cluster.ConfigurationIndex()
 		} else {
+			if p.store.snapshot().Resources != nil && (request.Action == "add_nonvoter" || request.Action == "promote") {
+				if e := p.resourcePeerReady(ctx, request.Member); e != nil {
+					return op, e
+				}
+			}
 			op.Index, err = p.cluster.ChangeMember(ctx, request.Action, request.Member, request.Expected, p.memberApplied)
 		}
 		if err == nil && request.Action == "remove" {

@@ -6,7 +6,7 @@
 
 | 问题 | 影响 | 本轮处理 |
 | --- | --- | --- |
-| `internal/access` 集中控制 API、Raft、出口协议、节点反代、远程操作及页面 | 功能间依赖隐式扩大，独立测试和复用困难 | 抽出独立组件，`internal/app` 只承接应用状态、授权、生命周期和组装；使用窄接口/回调接入组件 |
+| 重构前的 `internal/access` 集中控制 API、Raft、出口协议、节点反代、远程操作及页面 | 功能间依赖隐式扩大，独立测试和复用困难 | 抽出独立组件，`internal/app` 只承接应用状态、授权、生命周期和组装；使用窄接口/回调接入组件 |
 | 直连面板的登录限速直接采用请求的 `X-Real-IP` | 远端客户端可更换伪造地址绕过每 IP 限速 | 仅回环传输来源可提供该头；直接访问以连接来源限速，并补回归测试。回环代理须覆盖该头，不能透传客户端原值 |
 | 原子写入、双向流转发、固定证书客户端等基础逻辑重复或混在业务文件 | 修复容易漏掉路径，跨模块复用依赖整个应用 | 提取 `storage`、`transport`、`security`、`httpx` |
 | 版本计算和源码打包各自维护文件范围 | 新目录或测试容易漏入源码包，版本难以复现 | 由 `scripts/lib/workspace.py` 统一文件清单；源码包确定性生成，拒绝符号链接，排除私有目录和缓存；DNS 热修复核心摘要补入 `go.sum` |
@@ -30,12 +30,14 @@ internal/
   node/                 与地址、共识状态无关的角色契约
   cluster/              Raft 共识、投票节点传输、快照
   ingress/              节点反代规则、监听器、健康检查与负载均衡
-  egress/               HTTP/CONNECT/SOCKS5、出口策略、IPv4 TCP/UDP 转发
+  access/               HTTP/SOCKS5 本地接入、回环监听、包接入调度
+  egress/               提供方出口执行、持续目标策略、共享资源限制
   operations/           节点 Shell、文件收发、操作执行
   telemetry/            有界性能采样与接口速率
   platform/system/      本机接口、路由、防火墙只读检查
   platform/tun/         Linux TUN 适配与其他平台占位
-  transport/            packet 帧、stream 双向复制、mux 配置
+  platform/network/     系统网络资源归属、计划和恢复契约
+  transport/            packet 帧、stream 复制/策略守卫、ipstack、budget、mux 配置
   model/                跨组件服务模型与域名规则
   security/             身份辅助、随机令牌、固定证书校验
   storage/              原子 JSON 持久化
@@ -81,6 +83,7 @@ flowchart TD
     APP --> CONN[connectivity]
     APP --> INGRESS[ingress]
     APP --> EGRESS[egress]
+    APP --> ACCESS[access]
     APP --> OPS[operations]
     APP --> UI[webui]
     APP --> BASE[model / security / storage / httpx / transport]
@@ -88,6 +91,7 @@ flowchart TD
     CONTROL --> BASE
     INGRESS --> BASE
     EGRESS --> BASE
+    ACCESS --> BASE
     OPS --> BASE
     TUN --> BASE
 ```
@@ -119,6 +123,7 @@ Go 版本遵循 `go.mod`，Python 使用 3.12 或更新版本。`GO_BIN` 可指�
 
 ## 后续仍需处理的边界
 
+- 出口重构以[统一出口与流量接入解耦](egress-access-separation.md)为专项方案。`model/resources.go` 提供通用契约和旧格式归一；`connectivity/capabilities.go` 规划能力；`egress/enforcer.go` 与 `transport/budget` 统一实际访问策略与预算，流和包执行器保持独立；`platform/network` 仅预留管理契约。`internal/access` 已承接本地代理解析与入口调度，`transport/ipstack` 复用 IPv4 栈。完整持久化迁移、平台管理与 UI 切换继续按 E3–E5 推进。
 - 控制面与数据面分离、节点角色和部署拓扑解耦统一按[重构方案及故障验收矩阵](control-data-separation.md)实施；该文统一目标与实施进度；实际覆盖另见运行时验收记录。
 - `app` 仍管理注册、互访协商、反向通道、会话与状态事务，不能仅靠搬文件彻底解耦。下一轮可先稳定节点目录和授权仓储接口，再提取控制 API 与会话运行时。
 - 历史 Gateway 反代与统一节点反代仍有各自生命周期和配置；本轮未合并它们，以免改变旧配置行为。

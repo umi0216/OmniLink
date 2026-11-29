@@ -23,6 +23,10 @@ func (s *clusterState) Replace(raw []byte) error {
 	if err := json.Unmarshal(raw, &d); err != nil {
 		return err
 	}
+	current := s.store.authority.Snapshot()
+	if d.Revision < current.Revision {
+		return nil
+	}
 	return s.store.replace(d)
 }
 func (s *clusterState) Seed() error { return s.store.update(func(*DiskState) error { return nil }) }

@@ -115,6 +115,16 @@ func (g *Gateway) ConsoleHandler() http.Handler {
 			g.plane.membershipHTTP(w, r)
 		}))
 	}
+	mux.HandleFunc("POST /api/resources/migrations", protected(g.stageResourceMigration))
+	mux.HandleFunc("POST /api/resources/migrations/{id}/cancel", protected(g.cancelResourceMigration))
+	mux.HandleFunc("POST /node-api/resources/migrations/{id}/complete", g.completeResourceMigration)
+	mux.HandleFunc("GET /api/resources/status", protected(g.resourceStatus))
+	mux.HandleFunc("GET /api/resources", protected(g.resourcesHTTP))
+	mux.HandleFunc("POST /api/resources/activate", protected(g.activateResources))
+	mux.HandleFunc("POST /api/resources/grants", protected(g.grantResources))
+	mux.HandleFunc("DELETE /api/resources/grants/{id}", protected(g.revokeResourceGrant))
+	mux.HandleFunc("POST /api/resources/services/revoke", protected(g.revokePublishedService))
+	mux.HandleFunc("POST /node-api/resources/services", g.publishService)
 	mux.HandleFunc("GET /api/peers", protected(g.peerState))
 	mux.HandleFunc("GET /api/authority/requests/{id}", protected(func(w http.ResponseWriter, r *http.Request) {
 		if g.plane != nil && g.plane.active {
@@ -135,6 +145,7 @@ func (g *Gateway) ConsoleHandler() http.Handler {
 	for _, method := range []string{"GET", "PUT"} {
 		mux.HandleFunc(method+" /api/cluster/roles", protected(g.roleDirectory))
 	}
+	mux.HandleFunc("POST /api/peers/plan", protected(g.planPeerAccess))
 	mux.HandleFunc("POST /api/peers", protected(g.savePeerRule))
 	mux.HandleFunc("PUT /api/peers/{id}", protected(g.savePeerRule))
 	mux.HandleFunc("DELETE /api/peers/{id}", protected(g.deletePeerRule))

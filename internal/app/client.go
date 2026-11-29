@@ -56,6 +56,9 @@ type clientIdentity struct {
 	Token        string                `json:"token,omitempty"`
 }
 type ClientManager struct {
+	bindings *bindingStore
+	// Process-local dial dependency; never configurable over the node API.
+	exitDial      func(context.Context, string, string) (net.Conn, error)
 	onlineLease   authorization.Lease
 	roles         node.Roles
 	plane         *nodePlane
@@ -120,6 +123,10 @@ func NewClientManager(c ClientConfig) (*ClientManager, error) {
 		return nil, err
 	}
 	m.peering, err = newPeerClient(c.StatePath + ".services.json")
+	if err != nil {
+		return nil, err
+	}
+	m.bindings, err = openBindings(c.StatePath + ".bindings.json")
 	if err != nil {
 		return nil, err
 	}
@@ -352,6 +359,14 @@ func (m *ClientManager) Handler() http.Handler {
 	for _, method := range []string{"PUT", "DELETE"} {
 		mux.HandleFunc(method+" /api/ingresses/{id}", protected(m.ingressAPI))
 	}
+	mux.HandleFunc("POST /api/services/{id}/publish", protected(m.publishLocalService))
+	mux.HandleFunc("GET /api/bindings/options", protected(m.bindingOptions))
+	mux.HandleFunc("POST /api/bindings/plan", protected(m.planBinding))
+	mux.HandleFunc("POST /api/bindings/import", protected(m.importResourceBinding))
+	mux.HandleFunc("GET /api/bindings", protected(m.bindingAPI))
+	mux.HandleFunc("POST /api/bindings", protected(m.bindingAPI))
+	mux.HandleFunc("PUT /api/bindings/{id}", protected(m.bindingAPI))
+	mux.HandleFunc("DELETE /api/bindings/{id}", protected(m.bindingAPI))
 	mux.HandleFunc("GET /api/services", protected(m.localServices))
 	mux.HandleFunc("POST /api/services", protected(m.localServices))
 	mux.HandleFunc("DELETE /api/services/{id}", protected(m.localServices))
@@ -363,7 +378,7 @@ func (m *ClientManager) Handler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		if !m.roles.Has("agent") && (stringsHasPrefix(r.URL.Path, "/api/services") || stringsHasPrefix(r.URL.Path, "/api/ingresses") || r.URL.Path == "/api/join" || r.URL.Path == "/api/reconnect" || r.URL.Path == "/api/forget") {
+		if !m.roles.Has("agent") && (stringsHasPrefix(r.URL.Path, "/api/bindings") || stringsHasPrefix(r.URL.Path, "/api/services") || stringsHasPrefix(r.URL.Path, "/api/ingresses") || r.URL.Path == "/api/join" || r.URL.Path == "/api/reconnect" || r.URL.Path == "/api/forget") {
 			http.NotFound(w, r)
 			return
 		}

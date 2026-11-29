@@ -1,0 +1,132 @@
+package app
+
+import (
+	"errors"
+	"net/http"
+	"time"
+
+	"stunturn/internal/connectivity"
+	"stunturn/internal/httpx"
+	"stunturn/internal/model"
+	"stunturn/internal/security"
+)
+
+type bindingChoice struct {
+	ID        string           `json:"id"`
+	Label     string           `json:"label"`
+	Access    model.AccessSpec `json:"access"`
+	Supported bool             `json:"supported"`
+	Reason    string           `json:"reason,omitempty"`
+}
+type bindingOffer struct {
+	Service model.ServiceDefinition `json:"service"`
+	Grant   model.AccessGrant       `json:"grant"`
+	Choices []bindingChoice         `json:"choices"`
+}
+
+func bindingChoices(state *resourceState, g model.AccessGrant, consumer string) []bindingChoice {
+	service, ok := state.service(g.Service)
+	if !ok {
+		return nil
+	}
+	choices := []bindingChoice{}
+	if service.Definition.Kind == "port" {
+		choices = append(choices, bindingChoice{ID: "tcp", Label: "TCP 端口", Access: model.AccessSpec{Mode: "port", Protocol: "tcp", Listen: "127.0.0.1:18080"}})
+	} else {
+		families := []string{}
+		if g.Scope != nil {
+			families = append(families, g.Scope.Families...)
+		}
+		for _, p := range []string{"http", "socks5"} {
+			label := "HTTP 代理"
+			if p == "socks5" {
+				label = "SOCKS5 代理"
+			}
+			choices = append(choices, bindingChoice{ID: p, Label: label, Access: model.AccessSpec{Mode: "proxy", Protocol: p, Listen: "127.0.0.1:18080", Networks: []string{"tcp"}, Families: families}})
+		}
+		choices = append(choices,
+			bindingChoice{ID: "packet-tcp", Label: "IP 包 · TCP", Access: model.AccessSpec{Mode: "packet-listener", Protocol: "ipv4", Listen: "127.0.0.1:18090", Networks: []string{"tcp"}, Families: []string{"ipv4"}, Adapters: []string{connectivity.PacketTCPAdapter}}},
+			bindingChoice{ID: "packet-udp", Label: "IP 包 · TCP/UDP", Access: model.AccessSpec{Mode: "packet-listener", Protocol: "ipv4", Listen: "127.0.0.1:18090", Networks: []string{"tcp", "udp"}, Families: []string{"ipv4"}, Adapters: []string{"ipv4-packet-over-stream-v1"}}})
+	}
+	for i := range choices {
+		b := model.AccessBinding{Schema: 1, Ref: model.ResourceRef{Network: state.Network, ID: security.RandomID(), Revision: security.RandomID()}, Grant: g.Ref, Consumer: consumer, Access: choices[i].Access, Profile: "omnilink-wireguard-v1", PathPolicy: "auto", Enabled: true}
+		_, err := resourceRule(state, b)
+		choices[i].Supported = err == nil
+		if err != nil {
+			choices[i].Reason = err.Error()
+		}
+	}
+	return choices
+}
+func (m *ClientManager) bindingOptions(w http.ResponseWriter, r *http.Request) {
+	identity := m.snapshot()
+	s := m.bindings
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	offers := []bindingOffer{}
+	valid := s.view != nil && s.lease.Valid(time.Now())
+	if s.view != nil {
+		for _, g := range s.view.Grants {
+			if !g.Enabled || g.Consumer != identity.NodeID {
+				continue
+			}
+			service, ok := s.view.service(g.Service)
+			if !ok || service.Revoked {
+				continue
+			}
+			pending := false
+			for _, migration := range s.view.Migrations {
+				if migration.Binding.Grant == g.Ref && migration.State != "complete" {
+					pending = true
+				}
+			}
+			if pending {
+				continue
+			}
+			offers = append(offers, bindingOffer{service.Definition, g, bindingChoices(s.view, g, identity.NodeID)})
+		}
+	}
+	httpx.Reply(w, 200, map[string]any{"valid": valid, "offers": offers})
+}
+func (m *ClientManager) planBinding(w http.ResponseWriter, r *http.Request) {
+	var input bindingRequest
+	if err := httpx.Decode(w, r, &input); err != nil {
+		httpx.Error(w, 400, err)
+		return
+	}
+	identity := m.snapshot()
+	s := m.bindings
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.view == nil || !s.lease.Valid(time.Now()) {
+		httpx.Error(w, 409, errors.New("授权缓存已过期"))
+		return
+	}
+	b := input.Binding
+	b.Schema = 1
+	b.Consumer = identity.NodeID
+	b.Ref = model.ResourceRef{Network: b.Grant.Network, ID: security.RandomID(), Revision: security.RandomID()}
+	b.Enabled = true
+	rule, err := resourceRule(s.view, b)
+	if err != nil {
+		httpx.Error(w, 409, err)
+		return
+	}
+	for _, other := range s.disk.Bindings {
+		if other.Enabled && other.Access.Listen == b.Access.Listen {
+			httpx.Error(w, 409, errors.New("本机入口已占用"))
+			return
+		}
+	}
+	httpx.Reply(w, 200, map[string]any{"preview_only": true, "execution": rule.Execution, "access": b.Access, "grant": b.Grant, "network_applied": false, "listener_created": false})
+}
+func (g *Gateway) resourceStatus(w http.ResponseWriter, r *http.Request) {
+	s := g.store.snapshot().Resources
+	network := ""
+	if g.plane != nil {
+		network = g.plane.config.Network
+	} else if s != nil {
+		network = s.Network
+	}
+	httpx.Reply(w, 200, map[string]any{"active": s != nil, "enabled": g.config.ResourceContracts, "network": network})
+}

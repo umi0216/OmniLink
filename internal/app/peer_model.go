@@ -14,41 +14,51 @@ import (
 type TCPService = model.Service
 
 type PeerRule struct {
-	Protocol string `json:"protocol,omitempty"`
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Provider string `json:"provider"`
-	Consumer string `json:"consumer"`
-	Service  string `json:"service"`
-	Listen   string `json:"listen"`
-	Mode     string `json:"mode"`
-	Enabled  bool   `json:"enabled"`
-	Revision string `json:"revision"`
+	ResourceGrant *model.AccessGrant           `json:"resource_grant,omitempty"`
+	Binding       *model.ResourceRef           `json:"binding,omitempty"`
+	Access        *model.AccessSpec            `json:"access,omitempty"`
+	ServicePolicy *model.Service               `json:"service_policy,omitempty"`
+	Execution     *connectivity.CapabilityPlan `json:"execution,omitempty"`
+	Protocol      string                       `json:"protocol,omitempty"`
+	ID            string                       `json:"id"`
+	Name          string                       `json:"name"`
+	Provider      string                       `json:"provider"`
+	Consumer      string                       `json:"consumer"`
+	Service       string                       `json:"service"`
+	Listen        string                       `json:"listen"`
+	Mode          string                       `json:"mode"`
+	Enabled       bool                         `json:"enabled"`
+	Revision      string                       `json:"revision"`
 }
 type PeerStatus struct {
-	Name     string             `json:"name,omitempty"`
-	Listen   string             `json:"listen,omitempty"`
-	Role     string             `json:"role,omitempty"`
-	Rule     string             `json:"rule"`
-	Revision string             `json:"revision"`
-	State    string             `json:"state"`
-	Error    string             `json:"error,omitempty"`
-	Path     *connectivity.Path `json:"path,omitempty"`
-	RTT      float64            `json:"rtt_ms,omitempty"`
-	Active   int64              `json:"active"`
-	Updated  time.Time          `json:"updated"`
+	Execution  *connectivity.CapabilityPlan `json:"execution,omitempty"`
+	Negotiated bool                         `json:"negotiated,omitempty"`
+	Name       string                       `json:"name,omitempty"`
+	Listen     string                       `json:"listen,omitempty"`
+	Role       string                       `json:"role,omitempty"`
+	Rule       string                       `json:"rule"`
+	Revision   string                       `json:"revision"`
+	State      string                       `json:"state"`
+	Error      string                       `json:"error,omitempty"`
+	Path       *connectivity.Path           `json:"path,omitempty"`
+	RTT        float64                      `json:"rtt_ms,omitempty"`
+	Active     int64                        `json:"active"`
+	Updated    time.Time                    `json:"updated"`
 }
 type peerReport struct {
-	IngressPeers []PeerRule   `json:"ingress_peers,omitempty"`
-	Features     []string     `json:"features,omitempty"`
-	Services     []TCPService `json:"services"`
-	Statuses     []PeerStatus `json:"statuses"`
+	Bindings              []model.AccessBinding              `json:"bindings,omitempty"`
+	ExecutionCapabilities []connectivity.ExecutionCapability `json:"execution_capabilities,omitempty"`
+	IngressPeers          []PeerRule                         `json:"ingress_peers,omitempty"`
+	Features              []string                           `json:"features,omitempty"`
+	Services              []TCPService                       `json:"services"`
+	Statuses              []PeerStatus                       `json:"statuses"`
 }
 type peerAssignments struct {
-	Rules      []PeerRule `json:"rules"`
-	Revision   uint64     `json:"revision,omitempty"`
-	IssuedAt   time.Time  `json:"issued_at,omitempty"`
-	ValidUntil time.Time  `json:"valid_until,omitempty"`
+	Resources  *resourceState `json:"resources,omitempty"`
+	Rules      []PeerRule     `json:"rules"`
+	Revision   uint64         `json:"revision,omitempty"`
+	IssuedAt   time.Time      `json:"issued_at,omitempty"`
+	ValidUntil time.Time      `json:"valid_until,omitempty"`
 }
 
 func validateTCPService(s TCPService) error {

@@ -38,6 +38,13 @@ func entryPolicy(d DiskState, peer control.Peer) DiskState {
 	}
 	if peer.Has("relay") {
 		out.PeerRules = d.PeerRules
+		out.Resources = d.Resources
+		if d.Resources != nil {
+			for _, g := range d.Resources.Grants {
+				ids[g.Provider] = true
+				ids[g.Consumer] = true
+			}
+		}
 		for _, r := range d.PeerRules {
 			ids[r.Provider] = true
 			ids[r.Consumer] = true

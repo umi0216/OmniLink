@@ -1,0 +1,104 @@
+package connectivity
+
+import (
+	"errors"
+	"net/netip"
+	"slices"
+
+	"stunturn/internal/model"
+)
+
+const PacketTCPAdapter = "ipv4-tcp-to-target-stream-v1"
+
+// PacketTCPCapability is a local IPv4 TCP stack adaptation, carried by the
+// existing target stream protocol. It introduces no new remote wire protocol.
+func PacketTCPCapability() ExecutionCapability {
+	_, c, _ := LegacyCapability("http")
+	c.Input = Packet
+	c.Support = Adapted
+	c.DomainTarget = false
+	c.Families = []string{"ipv4"}
+	c.Adapters = []string{PacketTCPAdapter}
+	c.Limitations = []string{"no-udp", "no-ipv6", "no-icmp", "no-fragments", "no-ip-options", "consumer-userspace-tcp-termination"}
+	return c
+}
+
+func validSet(values, allowed []string) bool {
+	if len(values) == 0 || len(values) > len(allowed) {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, v := range values {
+		if seen[v] || !slices.Contains(allowed, v) {
+			return false
+		}
+		seen[v] = true
+	}
+	return true
+}
+
+// AccessCapability plans against service semantics, independently of its legacy
+// source kind. The caller must still negotiate both authenticated manifests.
+func AccessCapability(s model.ServiceDefinition, a model.AccessSpec) (string, Requirement, ExecutionCapability, error) {
+	var req Requirement
+	var cap ExecutionCapability
+	fail := func() (string, Requirement, ExecutionCapability, error) {
+		return "", req, cap, errors.New("unsupported access or service capabilities")
+	}
+	if !s.Enabled || s.Kind != "egress" || s.Exit == nil || a.NetworkPlan != "" || !validSet(a.Networks, []string{"tcp", "udp"}) || !validSet(a.Families, []string{"ipv4", "ipv6"}) || !includes(s.Exit.Networks, a.Networks) || !includes(s.Exit.Families, a.Families) || len(a.Adapters) > 4 {
+		return fail()
+	}
+	req.Networks = append([]string(nil), a.Networks...)
+	req.Families = append([]string(nil), a.Families...)
+	req.AllowedAdapters = append([]string(nil), a.Adapters...)
+	slices.Sort(req.Networks)
+	slices.Sort(req.Families)
+	switch a.Mode {
+	case "proxy":
+		if (a.Protocol != "http" && a.Protocol != "socks5") || !slices.Equal(req.Networks, []string{"tcp"}) || len(a.Adapters) != 0 {
+			return fail()
+		}
+		_, cap, _ = LegacyCapability("http")
+		req.Input = Stream
+		req.DomainTarget = true
+		return a.Protocol, req, cap, nil
+	case "packet-listener":
+		if a.Protocol != "ipv4" || !slices.Equal(req.Families, []string{"ipv4"}) {
+			return fail()
+		}
+		// A packet carries no trustworthy original DNS name. Do not plan a usable
+		// TUN access when the only allowed targets are domain names.
+		ipTargets := false
+		for _, h := range s.Exit.Hosts {
+			if h == "*" {
+				ipTargets = true
+			}
+			if _, err := netip.ParseAddr(h); err == nil {
+				ipTargets = true
+			}
+		}
+		if !ipTargets {
+			return fail()
+		}
+		req.Input = Packet
+		if slices.Contains(req.Networks, "udp") {
+			_, cap, _ = LegacyCapability("ip")
+			return "ip", req, cap, nil
+		}
+		cap = PacketTCPCapability()
+		return "http", req, cap, nil
+	default:
+		return fail()
+	}
+}
+func PlanAccess(s model.ServiceDefinition, a model.AccessSpec) (string, CapabilityPlan, error) {
+	protocol, req, cap, err := AccessCapability(s, a)
+	if err != nil {
+		return "", CapabilityPlan{Support: Unsupported, Code: "unsupported_access"}, err
+	}
+	plan := Negotiate(req, []ExecutionCapability{cap}, []ExecutionCapability{cap})
+	if plan.Support == Unsupported {
+		return "", plan, errors.New("explicit supported adapter required")
+	}
+	return protocol, plan, nil
+}

@@ -1,0 +1,194 @@
+package app
+
+import (
+	"errors"
+	"slices"
+	"sort"
+	"stunturn/internal/connectivity"
+	"stunturn/internal/model"
+)
+
+func publishedDefinition(network, owner string, s model.Service) (model.ServiceDefinition, error) {
+	d, err := model.NormalizeLegacyService(network, owner, s)
+	d.Ref.ID = resourceRefID(network, "service", owner+"\x00"+s.ID)
+	return d, err
+}
+func resourceRule(state *resourceState, b model.AccessBinding) (PeerRule, error) {
+	var p PeerRule
+	if state == nil {
+		return p, errors.New("resource state absent")
+	}
+	grant, ok := state.grant(b.Grant)
+	if !ok || !grant.Enabled {
+		return p, errors.New("grant missing or revoked")
+	}
+	service, ok := state.service(grant.Service)
+	if !ok || service.Revoked {
+		return p, errors.New("service missing or revoked")
+	}
+	if err := model.ValidateResourceLinks(service.Definition, grant, b); err != nil {
+		return p, err
+	}
+	if err := validBindingShape(b); err != nil {
+		return p, err
+	}
+	p = PeerRule{ID: "binding-" + resourceRefID(state.Network, b.Consumer, b.Ref.ID), Name: b.Name, Provider: grant.Provider, Consumer: grant.Consumer, Service: service.Local.ID, Listen: b.Access.Listen, Mode: b.PathPolicy, Enabled: true, ServicePolicy: &service.Local, ResourceGrant: &grant, Binding: &b.Ref}
+	if p.Name == "" {
+		p.Name = service.Definition.Name
+	}
+	if service.Definition.Kind == "port" {
+		if b.Access.Mode != "port" || b.Access.Protocol != "tcp" || b.Access.NetworkPlan != "" || len(b.Access.Adapters) != 0 || len(b.Access.Networks) != 0 || len(b.Access.Families) != 0 {
+			return p, errors.New("unsupported fixed-port access")
+		}
+		p.Protocol = "tcp"
+		plan := connectivity.PlanLegacy("tcp")
+		p.Execution = &plan
+	} else {
+		wire, plan, err := connectivity.PlanAccess(service.Definition, b.Access)
+		if err != nil {
+			return p, err
+		}
+		c := plan.Pipeline
+		if grant.Scope == nil || !includesStrings(grant.Scope.Networks, c.Networks) || !includesStrings(grant.Scope.Families, c.Families) || c.DomainTarget && !grant.Scope.DomainTarget {
+			return p, errors.New("access exceeds grant scope")
+		}
+		p.Protocol = wire
+		p.Access = &b.Access
+		p.Execution = &plan
+	}
+	for _, network := range p.Execution.Pipeline.Networks {
+		payload := model.Stream
+		if network == "udp" {
+			payload = model.Datagram
+		}
+		if grant.Limits.ByPayload[payload] < 1 {
+			return p, errors.New("grant has no budget for selected payload")
+		}
+	}
+	p.Revision = model.Digest([]any{grant, b, service.Definition.Ref})
+	if err := validatePeerRule(p, []EnrolledNode{{ID: p.Provider}, {ID: p.Consumer}}); err != nil {
+		return p, err
+	}
+	return p, nil
+}
+func includesStrings(have, want []string) bool {
+	for _, v := range want {
+		if !slices.Contains(have, v) {
+			return false
+		}
+	}
+	return true
+}
+func (g *Gateway) runtimePeerRules() []PeerRule {
+	d := g.store.snapshot()
+	out := append([]PeerRule(nil), d.PeerRules...)
+	if d.Resources == nil {
+		return out
+	}
+	g.peering.mu.Lock()
+	reports := map[string]peerReport{}
+	for id, r := range g.peering.catalog {
+		reports[id] = r
+	}
+	g.peering.mu.Unlock()
+	for id, r := range reports {
+		if !hasFeature(r, resourceFeature) || !resourceNodeKnown(d, id) {
+			continue
+		}
+		bindings := append([]model.AccessBinding(nil), r.Bindings...)
+		sort.Slice(bindings, func(i, j int) bool { return bindings[i].Ref.ID < bindings[j].Ref.ID })
+		for _, b := range bindings {
+			if b.Consumer != id || !b.Enabled {
+				continue
+			}
+			waiting := false
+			for _, m := range d.Resources.Migrations {
+				if m.Binding.Grant == b.Grant && m.State != "complete" {
+					waiting = true
+				}
+			}
+			if waiting {
+				continue
+			}
+			p, err := resourceRule(d.Resources, b)
+			if err != nil || !resourceNodeKnown(d, p.Provider) {
+				continue
+			}
+			provider, ok := reports[p.Provider]
+			if !ok || !hasFeature(provider, resourceFeature) {
+				continue
+			}
+			compatible := func(report peerReport) bool {
+				if p.Execution == nil || p.Execution.Pipeline == nil {
+					return false
+				}
+				want := p.Execution.Pipeline
+				req := connectivity.Requirement{Input: want.Input, Networks: want.Networks, Families: want.Families, DomainTarget: want.DomainTarget, AllowedAdapters: want.Adapters}
+				for _, c := range report.ExecutionCapabilities {
+					if c.Encoding != want.Encoding || c.Profile != want.Profile || c.Input != want.Input {
+						continue
+					}
+					plan := connectivity.Negotiate(req, []connectivity.ExecutionCapability{c}, []connectivity.ExecutionCapability{*want})
+					if model.Digest(plan) == model.Digest(p.Execution) {
+						return true
+					}
+				}
+				return false
+			}
+			if !compatible(provider) || !compatible(r) {
+				continue
+			}
+			collision := false
+			for _, existing := range out {
+				if existing.Enabled && existing.Consumer == p.Consumer && existing.Listen == p.Listen {
+					collision = true
+				}
+			}
+			if !collision {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+func (g *Gateway) reconcileResourcePairs() {
+	rules := g.runtimePeerRules()
+	current := map[string]PeerRule{}
+	for _, p := range rules {
+		current[p.ID] = p
+	}
+	g.peering.mu.Lock()
+	defer g.peering.mu.Unlock()
+	for id, pair := range g.peering.pairs {
+		p, ok := current[id]
+		if !ok || !p.Enabled || p.Revision != pair.rule.Revision {
+			pair.close()
+		}
+	}
+}
+
+// Resource views are cached authorization, not a write-back copy of the control state.
+func resourceViewFor(s *resourceState, node string) *resourceState {
+	if s == nil {
+		return nil
+	}
+	out := &resourceState{Schema: s.Schema, Network: s.Network}
+	refs := map[model.ResourceRef]bool{}
+	for _, g := range s.Grants {
+		if g.Provider == node || g.Consumer == node {
+			out.Grants = append(out.Grants, g)
+			refs[g.Service] = true
+		}
+	}
+	for _, v := range s.Services {
+		if v.Definition.Owner == node || refs[v.Definition.Ref] {
+			out.Services = append(out.Services, v)
+		}
+	}
+	for _, m := range s.Migrations {
+		if m.Binding.Consumer == node {
+			out.Migrations = append(out.Migrations, m)
+		}
+	}
+	return out
+}

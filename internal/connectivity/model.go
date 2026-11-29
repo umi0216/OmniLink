@@ -2,15 +2,18 @@
 // enrollment store or UI and never changes host routes or firewall policy.
 package connectivity
 
-import "time"
+import (
+	"stunturn/internal/model"
+	"time"
+)
 
-type Payload string
+type Payload = model.Payload
 
 const (
-	Stream   Payload = "stream"
-	Datagram Payload = "datagram"
-	Packet   Payload = "packet"
-	Frame    Payload = "frame"
+	Stream   = model.Stream
+	Datagram = model.Datagram
+	Packet   = model.Packet
+	Frame    = model.Frame
 )
 
 // Path describes observed state, not merely the configured preference.

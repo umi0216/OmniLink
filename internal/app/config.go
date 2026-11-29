@@ -18,6 +18,9 @@ var ErrRole = errors.New("specify -role node, gateway, agent, client or tun and 
 var namePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 
 type GatewayConfig struct {
+	// Enable only after every authority replica and participating node supports
+	// versioned execution plans. This is not a full resource-state migration.
+	ResourceContracts     bool                  `json:"resource_contracts,omitempty"`
 	PublicListen          string                `json:"public_listen"`
 	IPListen              string                `json:"ip_listen,omitempty"`
 	ControlListen         string                `json:"control_listen"`

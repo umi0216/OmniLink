@@ -11,7 +11,7 @@ class ArchitectureTests(unittest.TestCase):
     def test_components_do_not_depend_on_application_or_other_components(self):
         # Explicit dependency sets keep independent components independently usable.
         base = {'httpx', 'model', 'security', 'storage', 'transport'}
-        components = {'cluster', 'control', 'authorization', 'discovery', 'node', 'connectivity', 'egress', 'ingress', 'operations', 'platform'}
+        components = {'cluster', 'control', 'authorization', 'discovery', 'node', 'connectivity', 'access', 'egress', 'ingress', 'operations', 'platform'}
         for path in (ROOT / 'internal').rglob('*.go'):
             if path.name.endswith('_test.go'):
                 continue

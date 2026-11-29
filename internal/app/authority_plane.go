@@ -17,6 +17,7 @@ import (
 	"stunturn/internal/control"
 	"stunturn/internal/discovery"
 	"stunturn/internal/httpx"
+	"stunturn/internal/storage"
 )
 
 type PlaneConfig struct {
@@ -87,6 +88,9 @@ type nodePlane struct {
 }
 
 func newNodePlane(config PlaneConfig, key ed25519.PrivateKey, store *StateStore, node *cluster.Node, gateway *Gateway, active bool) (*nodePlane, error) {
+	if resources := store.authority.Snapshot().Resources; resources != nil && resources.Network != config.Network {
+		return nil, errors.New("resource store belongs to another network")
+	}
 	if config.CacheSeconds == 0 {
 		config.CacheSeconds = 120
 	}
@@ -180,6 +184,9 @@ func (p *nodePlane) controllers() []control.Peer {
 }
 
 func (p *nodePlane) install(view authorityView) error {
+	if view.State.Resources != nil && view.State.Resources.Network != p.config.Network {
+		return errors.New("authority resource network mismatch")
+	}
 	now := time.Now()
 	if (p.cluster == nil && p.config.Mode == "remote") || (p.cluster != nil && !p.replicating()) {
 		if view.State.Revision < p.store.authority.Snapshot().Revision {
@@ -190,7 +197,7 @@ func (p *nodePlane) install(view authorityView) error {
 		if err := check.Confirm(view.State.Revision, view.IssuedAt, view.ExpiresAt, now, p.ttl()); err != nil {
 			return err
 		}
-		if err := p.store.replace(view.State); err != nil {
+		if err := p.store.replaceView(view.State); err != nil {
 			return err
 		}
 	} else if p.cluster != nil {
@@ -254,6 +261,30 @@ func (p *nodePlane) prepare() error {
 }
 
 func (p *nodePlane) commit(raw []byte) error {
+	var next DiskState
+	if err := json.Unmarshal(raw, &next); err != nil {
+		return err
+	}
+	if next.Resources != nil && next.Resources.Network != p.config.Network {
+		return errors.New("authority resource network mismatch")
+	}
+	if p.store.authority.Snapshot().Resources == nil && next.Resources != nil && p.authoritative() == nil {
+		// Commit already owns the store transaction lock. Never wait here for
+		// a membership operation which may itself be waiting for that lock.
+		if !p.membershipMu.TryLock() {
+			return errors.New("membership change busy; retry resource activation")
+		}
+		defer p.membershipMu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		if err := p.resourceReadersReady(ctx); err != nil {
+			return err
+		}
+		if err := storage.WriteJSON(p.store.path+".pre-resources.json", p.store.authority.Snapshot()); err != nil {
+			return err
+		}
+	}
+
 	if p.config.Mode == "local" {
 		return p.store.authority.Replace(raw)
 	}
@@ -262,10 +293,7 @@ func (p *nodePlane) commit(raw []byte) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	var next DiskState
-	if err := json.Unmarshal(raw, &next); err != nil {
-		return err
-	}
+
 	if next.Revision == 0 || len(next.Requests) == 0 {
 		return errors.New("missing transaction receipt")
 	}
@@ -324,6 +352,9 @@ func (p *nodePlane) submit(next DiskState) error {
 				return errAlreadyApplied
 			}
 		}
+		if err := resourceTransition(current.Resources, next.Resources); err != nil {
+			return err
+		}
 		if current.Revision+1 != next.Revision {
 			return errors.New("authority revision conflict")
 		}
@@ -364,7 +395,7 @@ func (p *nodePlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if p.cluster != nil {
 			applied = p.cluster.AppliedIndex()
 		}
-		httpx.Reply(w, 200, map[string]any{"id": p.config.ID, "active": p.active, "applied_index": applied})
+		httpx.Reply(w, 200, map[string]any{"id": p.config.ID, "active": p.active, "applied_index": applied, "resource_version": 1})
 	case control.InternalPrefix + "membership":
 		if !peer.Has("controller") {
 			httpx.Error(w, 403, errors.New("controller role required"))

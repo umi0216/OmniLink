@@ -21,7 +21,37 @@ func (g *Gateway) localNodeAPI(w http.ResponseWriter, r *http.Request) {
 		httpx.Reply(w, http.StatusConflict, map[string]string{"error": "请先启用统一节点"})
 		return
 	}
+	action := r.PathValue("action")
+	if !g.local.roles.Has("agent") && (action == "services" || action == "bindings" || action == "publish-service" || action == "import-binding" || action == "binding-options" || action == "binding-plan") {
+		http.NotFound(w, r)
+		return
+	}
 	switch r.PathValue("action") {
+	case "publish-service":
+		if r.Method == "POST" && r.PathValue("id") != "" {
+			g.local.publishLocalService(w, r)
+			return
+		}
+	case "import-binding":
+		if r.Method == "POST" {
+			g.local.importResourceBinding(w, r)
+			return
+		}
+	case "binding-options":
+		if r.Method == "GET" {
+			g.local.bindingOptions(w, r)
+			return
+		}
+	case "binding-plan":
+		if r.Method == "POST" {
+			g.local.planBinding(w, r)
+			return
+		}
+	case "bindings":
+		if r.Method == "GET" || r.Method == "POST" || (r.Method == "PUT" || r.Method == "DELETE") && r.PathValue("id") != "" {
+			g.local.bindingAPI(w, r)
+			return
+		}
 	case "services":
 		if r.Method == "GET" || r.Method == "POST" || r.Method == "DELETE" && r.PathValue("id") != "" {
 			g.local.localServices(w, r)

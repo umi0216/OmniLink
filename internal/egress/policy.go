@@ -56,38 +56,13 @@ func normalizeExitHost(h string) (string, error) {
 	return h, nil
 }
 func exitTarget(s model.Service, address string) (string, string, error) {
-	h, p, err := net.SplitHostPort(address)
-	if err != nil {
-		return "", "", errors.New("目标需要主机和端口")
-	}
-	h, err = normalizeExitHost(h)
-	if err != nil {
+	if err := StaticPolicy(s).Check("tcp", address, netip.Addr{}); err != nil {
 		return "", "", err
 	}
-	port, err := strconv.Atoi(p)
-	if err != nil || port < 1 || port > 65535 {
-		return "", "", errors.New("无效端口")
-	}
-	allowed := false
-	for _, v := range s.Ports {
-		if int(v) == port {
-			allowed = true
-		}
-	}
-	if !allowed {
-		return "", "", errors.New("端口未授权")
-	}
-	for _, pattern := range s.Hosts {
-		if pattern == "*" {
-			return h, strconv.Itoa(port), nil
-		}
-		wildcard := strings.HasPrefix(pattern, "*.")
-		base, _ := normalizeExitHost(strings.TrimPrefix(pattern, "*."))
-		if !wildcard && h == base || wildcard && strings.HasSuffix(h, "."+base) {
-			return h, strconv.Itoa(port), nil
-		}
-	}
-	return "", "", errors.New("目标未授权")
+	h, p, _ := net.SplitHostPort(address)
+	h, _ = normalizeExitHost(h)
+	port, _ := strconv.Atoi(p)
+	return h, strconv.Itoa(port), nil
 }
 
 var exitBlockedPrefixes = func() []netip.Prefix {
@@ -121,38 +96,16 @@ type exitResolver interface {
 type exitDialer func(context.Context, string, string) (net.Conn, error)
 
 func dialExitTarget(ctx context.Context, s model.Service, address string, resolver exitResolver, dial exitDialer) (net.Conn, error) {
-	h, p, err := exitTarget(s, address)
-	if err != nil {
-		return nil, err
-	}
-	var ips []netip.Addr
-	if ip, e := netip.ParseAddr(h); e == nil {
-		ips = []netip.Addr{ip}
-	} else {
-		ips, err = resolver.LookupNetIP(ctx, "ip", h)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if len(ips) == 0 {
-		return nil, errors.New("目标没有可用地址")
-	}
-	for _, ip := range ips {
-		if !publicExitIP(ip) {
-			return nil, errors.New("出口不允许私有、回环、链路本地或保留地址")
-		}
-	}
-	// Dial a validated numeric address, never resolve the name a second time.
-	for _, ip := range ips {
-		c, e := dial(ctx, "tcp", net.JoinHostPort(ip.Unmap().String(), p))
-		if e == nil {
-			return c, nil
-		}
-		err = e
-	}
-	return nil, err
+	return StaticPolicy(s).Dial(ctx, "tcp", address, resolver, dial)
 }
 func Serve(ctx context.Context, c net.Conn, service model.Service) {
+	ServeStream(ctx, c, StaticPolicy(service))
+}
+func ServeStream(ctx context.Context, c net.Conn, policy *Enforcer) {
+	ServeStreamDial(ctx, c, policy, (&net.Dialer{}).DialContext)
+}
+
+func ServeStreamDial(ctx context.Context, c net.Conn, policy *Enforcer, dial func(context.Context, string, string) (net.Conn, error)) {
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
 	_ = c.SetDeadline(time.Now().Add(12 * time.Second))
@@ -168,13 +121,11 @@ func Serve(ctx context.Context, c net.Conn, service model.Service) {
 	if _, err := io.ReadFull(c, b); err != nil {
 		return
 	}
-	if service.ID == "" {
+	if policy == nil {
 		_, _ = c.Write([]byte{2})
 		return
 	}
-	dial, done := context.WithTimeout(ctx, 8*time.Second)
-	out, err := dialExitTarget(dial, service, string(b), net.DefaultResolver, (&net.Dialer{}).DialContext)
-	done()
+	out, err := policy.Dial(ctx, "tcp", string(b), net.DefaultResolver, dial)
 	if err != nil {
 		_, _ = c.Write([]byte{1})
 		return

@@ -19,16 +19,20 @@ import (
 	"github.com/coder/websocket/wsjson"
 	"github.com/pion/ice/v4"
 
+	"stunturn/internal/access"
 	"stunturn/internal/authorization"
 	"stunturn/internal/connectivity"
 	"stunturn/internal/egress"
 	"stunturn/internal/httpx"
+	"stunturn/internal/model"
 	"stunturn/internal/security"
 	"stunturn/internal/storage"
+	"stunturn/internal/transport/budget"
 	"stunturn/internal/transport/stream"
 )
 
 type peerClient struct {
+	budgets   map[string]*budget.Pool
 	rules     map[string]PeerRule
 	leases    map[string]*authorization.Lease
 	leaseMode bool
@@ -118,6 +122,9 @@ func (m *ClientManager) localServices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.services = next
+	if r.Method == "DELETE" {
+		delete(p.budgets, r.PathValue("id"))
+	}
 	select {
 	case p.wake <- struct{}{}:
 	default:
@@ -176,7 +183,7 @@ func (m *ClientManager) maintainPeers(ctx context.Context, state clientIdentity,
 				err = errors.New("peer configuration rejected")
 				revoked = resp.StatusCode == 401 || resp.StatusCode == 403
 			} else {
-				err = json.NewDecoder(io.LimitReader(resp.Body, 128<<10)).Decode(&assignments)
+				err = json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&assignments)
 			}
 			resp.Body.Close()
 		}
@@ -203,10 +210,17 @@ func (m *ClientManager) maintainPeers(ctx context.Context, state clientIdentity,
 				err = errors.New("authorization cache expired")
 			}
 		}
+		if err == nil {
+			m.acceptResourceView(assignments.Resources, assignments.ValidUntil)
+			go m.resumeResourceMigrations(ctx)
+		}
 		desired := map[string]string{}
 		targets := map[string]string{}
 		if err == nil {
 			for _, rule := range assignments.Rules {
+				if rule.Consumer == state.NodeID && m.checkLocalBinding(rule) != nil {
+					continue
+				}
 				target := ""
 				if rule.Provider == state.NodeID {
 					for _, s := range report.Services {
@@ -300,7 +314,7 @@ func (m *ClientManager) runPeer(ctx context.Context, state clientIdentity, clien
 				client = next
 			}
 		}
-		m.peering.status(PeerStatus{Name: rule.Name, Listen: rule.Listen, Role: peerRole(rule, state.NodeID), Rule: rule.ID, Revision: rule.Revision, State: "connecting", Error: lastError})
+		m.peering.status(PeerStatus{Execution: rule.Execution, Name: rule.Name, Listen: rule.Listen, Role: peerRole(rule, state.NodeID), Rule: rule.ID, Revision: rule.Revision, State: "connecting", Error: lastError})
 		err := m.servePeer(ctx, state, client, headers, rule, target)
 		if state.ActiveActive {
 			client.CloseIdleConnections()
@@ -313,7 +327,7 @@ func (m *ClientManager) runPeer(ctx context.Context, state clientIdentity, clien
 			message = err.Error()
 		}
 		lastError = message
-		m.peering.status(PeerStatus{Name: rule.Name, Listen: rule.Listen, Role: peerRole(rule, state.NodeID), Rule: rule.ID, Revision: rule.Revision, State: "retrying", Error: message})
+		m.peering.status(PeerStatus{Execution: rule.Execution, Name: rule.Name, Listen: rule.Listen, Role: peerRole(rule, state.NodeID), Rule: rule.ID, Revision: rule.Revision, State: "retrying", Error: message})
 		select {
 		case <-ctx.Done():
 			return
@@ -370,6 +384,7 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 	var hello struct {
 		Config   connectivity.ICEConfig `json:"config"`
 		Provider bool                   `json:"provider"`
+		Network  string                 `json:"network,omitempty"`
 	}
 	if wsjson.Read(setup, ws, &hello) != nil {
 		return errors.New("等待对端连接超时")
@@ -380,6 +395,9 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 	}
 	key, err := connectivity.NewKey()
 	if err != nil {
+		return err
+	}
+	if err := validateExecution(rule); err != nil {
 		return err
 	}
 	description := connectivity.Description{PublicKey: key.Public()}
@@ -404,12 +422,16 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 			done()
 		}
 	}
+	description.ExecutionPlan = executionDigest(hello.Network, rule)
 	if wsjson.Write(setup, ws, description) != nil {
 		return errors.New("发送候选失败")
 	}
 	var remote connectivity.Description
 	if wsjson.Read(setup, ws, &remote) != nil {
 		return errors.New("获取对端候选失败")
+	}
+	if description.ExecutionPlan != "" && remote.ExecutionPlan != description.ExecutionPlan {
+		return errors.New("peer execution capability mismatch")
 	}
 	if agent != nil && len(description.Candidates) > 0 && connectivity.AddRemote(agent, remote) == nil {
 		connect, done := context.WithTimeout(setup, 20*time.Second)
@@ -507,9 +529,13 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 		if lastError == "" {
 			lastError = pathNote
 		}
-		m.peering.status(PeerStatus{Name: rule.Name, Listen: rule.Listen, Role: peerRole(rule, state.NodeID), Rule: rule.ID, Revision: rule.Revision, State: "ready", Error: lastError, Path: observe(), RTT: float64(rtt.Load()) / 1e6, Active: active.Load()})
+		m.peering.status(PeerStatus{Execution: rule.Execution, Negotiated: rule.Execution != nil, Name: rule.Name, Listen: rule.Listen, Role: peerRole(rule, state.NodeID), Rule: rule.ID, Revision: rule.Revision, State: "ready", Error: lastError, Path: observe(), RTT: float64(rtt.Load()) / 1e6, Active: active.Load()})
 	}
 	probeAddress := netip.AddrPortFrom(connectivity.GatewayIP, connectivity.TunnelPort+1)
+	var localAccess *access.Session
+	if !provider && rule.Access != nil {
+		localAccess = m.newAccessSession(rule, tunnel)
+	}
 	var listener net.Listener
 	if provider {
 		probe, err := tunnel.Net.ListenTCPAddrPort(probeAddress)
@@ -560,7 +586,11 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 			return errors.New("对端加密握手失败")
 		}
 		rtt.Store(time.Since(start).Nanoseconds())
-		listener, err = net.Listen("tcp", rule.Listen)
+		if localAccess != nil {
+			listener, err = localAccess.Listen()
+		} else {
+			listener, err = net.Listen("tcp", rule.Listen)
+		}
 	}
 	if err != nil {
 		return errors.New("本地入口端口无法监听，请检查端口占用")
@@ -603,6 +633,12 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 			defer streams.Done()
 			defer func() { <-slots }()
 			defer incoming.Close()
+			if localAccess != nil {
+				active.Add(1)
+				defer active.Add(-1)
+				localAccess.Handle(ctx, incoming)
+				return
+			}
 			dial, done := context.WithTimeout(ctx, 8*time.Second)
 			var outgoing net.Conn
 			var err error
@@ -610,7 +646,7 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 				active.Add(1)
 				defer active.Add(-1)
 				done()
-				m.servePacketExit(ctx, incoming, rule.Service)
+				m.servePacketExit(ctx, incoming, rule)
 				return
 			}
 			if rule.Protocol == "http" || rule.Protocol == "socks5" {
@@ -618,7 +654,7 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 				active.Add(1)
 				defer active.Add(-1)
 				if provider {
-					m.serveExit(ctx, incoming, rule.Service)
+					m.serveExit(ctx, incoming, rule)
 				} else {
 					dialExit := func(c context.Context, address string) (net.Conn, error) {
 						c, stop := context.WithTimeout(c, 12*time.Second)
@@ -629,24 +665,30 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 						}
 						return egress.Request(c, out, address)
 					}
-					egress.ServeApplication(ctx, incoming, rule.Protocol, dialExit)
+					access.ServeProxy(ctx, incoming, rule.Protocol, dialExit)
 				}
 				return
 			}
 			if provider {
-				allowed := false
-				for _, s := range m.peerReport().Services {
-					if s.ID == rule.Service && s.Enabled && s.Target == target {
-						allowed = true
-						break
-					}
-				}
-				if !allowed {
+				if m.checkFixedService(rule, target) != nil {
 					done()
 					cancel()
 					return
 				}
+				if rule.ResourceGrant != nil {
+					release, denied := m.resourceBudget(rule).Acquire(model.Stream)
+					if denied != nil {
+						done()
+						return
+					}
+					defer release()
+				}
 				outgoing, err = (&net.Dialer{}).DialContext(dial, "tcp", target)
+				if err == nil {
+					if err = m.checkFixedService(rule, target); err != nil {
+						outgoing.Close()
+					}
+				}
 			} else {
 				outgoing, err = tunnel.Net.DialContextTCPAddrPort(dial, netip.AddrPortFrom(connectivity.GatewayIP, connectivity.TunnelPort))
 			}
@@ -664,6 +706,12 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 			errorMu.Unlock()
 			if err != nil {
 				return
+			}
+			if !provider && rule.ResourceGrant != nil {
+				outgoing = stream.Guard(ctx, outgoing, func() error { return m.checkConsumerGrant(rule) }, nil)
+			}
+			if provider {
+				outgoing = stream.Guard(ctx, outgoing, func() error { return m.checkFixedService(rule, target) }, nil)
 			}
 			defer outgoing.Close()
 			active.Add(1)

@@ -2,6 +2,8 @@
 
 状态：研发基线；已交付范围以 [OmniLink 网络功能](../guides/omnilink-network.md) 为准。首个切片已实现统一配置入口、可组合本机节点/协调组件、节点能力声明和应用代理出口，使用方式见[组网与应用出口教程](../guides/application-exit.md)。本文其余阶段按验收逐步交付。现有 Gateway、Client、Agent 部署方式继续可用。
 
+设计更新：以下“应用出口 / 整机出口”保留首版的功能分期，不再作为未来服务分类。下一轮统一按[出口与流量接入解耦方案](egress-access-separation.md)执行：A 声明一种出口服务，B 选择 Proxy/TUN；服务、接入、通信协议与路径分别建模。控制面的当前能力和约束以[控制与数据分离总方案](control-data-separation.md)为准。
+
 ## 产品模型
 
 每台设备都称为节点，运行同一个程序，拥有稳定 Node ID。公网地址、当前 Wi-Fi 地址、NAT 类型、IPv4/IPv6 可达性是变化的网络属性，不决定节点身份与产品角色。
@@ -77,9 +79,9 @@ HTTP 正向代理和 CONNECT，以及 SOCKS5 CONNECT 先支持 TCP。SOCKS5 UDP 
 
 ## 控制平面和多节点发布
 
-当前已实现三投票节点 Raft 控制面，但在线协调请求仍跟随 Leader，配置轮询失败会影响业务连接，尚未实现在线协调 Active-Active。
+schema v2 已接入独立角色、可变投票拓扑、动态成员管理及在线协调 Active-Active。权威状态、在线发现与业务连接的生命周期及已覆盖测试见[统一总方案](control-data-separation.md)和[运行时验收](../validation/control-runtime.md)。schema v1 仍保留旧入口规则，不能把旧模式与 v2 混为一谈。
 
-后续按[权威状态、在线发现与业务连接分离](control-data-separation.md)改造：Raft 负责权威配置，在线发现及业务运行独立；投票成员与节点能力解耦，并通过有界授权缓存处理失去多数派的场景。多个反代入口仍需要外部 DNS、负载均衡或客户端切换才能实现访问者侧故障转移。
+出口专项复用这套权威存储、在线目录与有界授权缓存。多个反代入口仍需要外部 DNS、负载均衡或客户端切换才能实现访问者侧故障转移。
 
 ## 交付顺序与验收
 

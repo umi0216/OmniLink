@@ -73,6 +73,7 @@ type AuditEvent struct {
 	Detail string    `json:"detail"`
 }
 type DiskState struct {
+	Resources            *resourceState        `json:"-"`
 	AuthorityAudit       []AuditEvent          `json:"authority_audit,omitempty"`
 	MemberTrust          []ClusterPeer         `json:"member_trust,omitempty"`
 	ControlPeers         []control.Peer        `json:"control_peers,omitempty"`
@@ -146,12 +147,16 @@ func (s *StateStore) update(fn func(*DiskState) error) error {
 	var execution executionState
 	requestID := ""
 	err := s.authority.Update(func(d *DiskState) error {
+		beforeResources := s.authority.Snapshot().Resources
 		*d = s.withExecution(*d)
 		lastAudit := time.Time{}
 		if len(d.Events) > 0 {
 			lastAudit = d.Events[len(d.Events)-1].At
 		}
 		if err := fn(d); err != nil {
+			return err
+		}
+		if err := resourceTransition(beforeResources, d.Resources); err != nil {
 			return err
 		}
 		if s.runtime != nil {
@@ -200,6 +205,15 @@ func authorityHash(d DiskState) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 func (s *StateStore) replace(next DiskState) error {
+	if err := resourceTransition(s.authority.Snapshot().Resources, next.Resources); err != nil {
+		return err
+	}
+	return s.replaceView(next)
+}
+
+// replaceView installs an authenticated, revision-checked cache projection.
+// Projection removal on role loss is not deletion of authoritative resources.
+func (s *StateStore) replaceView(next DiskState) error {
 	if s.runtime != nil {
 		next = authorityOnly(next)
 	}

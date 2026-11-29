@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,7 +27,7 @@ func TestPacketExitTCPUDPAndPrivateDenied(t *testing.T) {
 	defer a.Close()
 	defer b.Close()
 	dialed := make(chan string, 10)
-	dial := func(ctx context.Context, proto, address string) (net.Conn, error) {
+	dial := func(_ context.Context, proto, address string) (net.Conn, error) {
 		dialed <- proto + ":" + address
 		x, y := net.Pipe()
 		go func() {
@@ -46,10 +47,14 @@ func TestPacketExitTCPUDPAndPrivateDenied(t *testing.T) {
 		}()
 		return x, nil
 	}
+	initial := model.Service{Enabled: true, Kind: "network-exit", Name: "test", Hosts: []string{"*"}, Ports: []uint16{443, 53}}
+	var current atomic.Pointer[model.Service]
+	current.Store(&initial)
+	policy := &Enforcer{Budget: NewBudget(), Current: func() ([]model.Service, error) { return []model.Service{*current.Load()}, nil }}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ServePacketNetwork(ctx, b, model.Service{Kind: "network-exit", Name: "test", Hosts: []string{"*"}, Ports: []uint16{443, 53}}, dial)
+		ServePackets(ctx, b, policy, dial)
 	}()
 	defer func() { cancel(); a.Close(); <-done }()
 	go func() {
@@ -105,6 +110,16 @@ func TestPacketExitTCPUDPAndPrivateDenied(t *testing.T) {
 			t.Fatal("missing exit socket")
 		}
 	}
+	// A live UDP association must not bypass a tightened port policy.
+	tightened := initial
+	tightened.Ports = []uint16{443}
+	current.Store(&tightened)
+	udpConn.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+	udpConn.Write([]byte("must-not-echo"))
+	if _, err := udpConn.Read(buf); err == nil {
+		t.Fatal("existing UDP flow bypassed changed policy")
+	}
+	current.Store(&initial)
 	forbidden, err := network.DialUDPAddrPort(netip.AddrPort{}, netip.MustParseAddrPort("127.0.0.1:53"))
 	if err != nil {
 		t.Fatal(err)

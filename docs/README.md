@@ -5,10 +5,13 @@
 - [工程结构、模块依赖与代码审查](architecture/engineering.md)：修改代码前先看这里。
 - [统一连接平台](architecture/connectivity-platform.md)：长期目标与分阶段验收，不能视为全部已经实现。
 - [统一节点设计](architecture/unified-nodes.md)：节点能力、出口与控制面演进。
+- [统一出口与流量接入解耦](architecture/egress-access-separation.md)：首版源码差距、统一服务/授权/接入模型、协议能力适配、兼容迁移及分阶段验收；基础契约、独立资源与迁移 API 已实现，界面已切换到独立资源流程。
 - [控制面与数据面统一重构方案](architecture/control-data-separation.md)：九条原则、角色与拓扑解耦、源码差距、实施顺序及故障测试；统一维护 schema v2 的实施进度及验收边界。
 - [脚本目录](../scripts/README.md)、[部署资源](../deploy/README.md)、[测试说明](../tests/README.md)。
 
 ## 部署与使用
+
+- [服务发布与本机接入](guides/resource-services.md)：A 发布授权、B 选择接入、状态与旧规则迁移。
 
 - [性能看板与系统管理](guides/performance-system.md)：指标定义、网络状态和配置边界。
 
@@ -23,6 +26,13 @@
 - [手工分开部署](guides/manual-deployment.md)：历史静态 WireGuard Gateway / Agent 模式。
 
 ## 技术验证
+
+- [服务界面切换验收](validation/egress-interface.md)：共用界面、授权选项、只读预览与部署验收边界。
+
+- [独立资源与迁移验收](validation/egress-resources.md)：E4 的发布、Grant/Binding 持久化、迁移恢复、版本门槛及多数派故障。
+
+- [出口接入解耦验收](validation/egress-access.md)：同一服务多入口、只读规划、实际数据与故障验证；E3 兼容阶段记录，后续见独立资源验收。
+- [出口基础模型与执行职责验收](validation/egress-foundation.md)：本轮实现、启用条件、专项和故障测试边界。
 
 - [控制存储与可变拓扑基础](validation/control-foundation.md)：首批实现与本地测试边界。
 - [独立 ICE / TURN 验证记录](validation/ice-turn-validation.md)：历史探针结果，区别于主程序业务验收。

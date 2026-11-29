@@ -140,7 +140,7 @@ func (p *nodePlane) reconcileAuthorization() {
 	for id := range g.config.Nodes {
 		nodes[id] = true
 	}
-	for _, r := range d.PeerRules {
+	for _, r := range g.runtimePeerRules() {
 		rules[r.ID] = r
 	}
 	g.mu.RLock()

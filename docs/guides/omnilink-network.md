@@ -55,7 +55,7 @@ sudo python3 scripts/runtime/whole_exit.py run \
 
 ## 三投票节点控制面
 
-本节描述现有三节点部署方式。工作区的[底层改造](../validation/control-foundation.md)已取消共识核心的固定成员数量限制，但独立角色、动态成员管理和在线 Active-Active 仍按[统一重构方案](../architecture/control-data-separation.md)推进，不能通过修改以下旧版配置直接获得。
+本节保留 **schema v1 历史部署说明**，其中跟随 Leader、固定证书执行位置和静态成员配置描述仅适用于旧模式。schema v2 已接入独立角色、动态成员管理、Active-Active 和显式证书归属，当前使用方式见[控制面 v2 指南](control-plane-v2.md)，状态与验收见[统一总方案](../architecture/control-data-separation.md)。下列示例不是新版部署建议。
 
 使用 HashiCorp Raft 复制入网码、节点身份、互访授权、代理元数据和审计记录。三台设备各保存自己的 Raft 日志与快照，至少两票在线才能提交配置。两台可托管协调控制台，第三台可以仅投票，并主动向两个有地址的节点建立独立 WSS 通道；该通道不依赖业务连接或当前主节点。
 
