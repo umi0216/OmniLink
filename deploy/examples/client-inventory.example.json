@@ -1,0 +1,5 @@
+{
+  "ssh": "内网用户@内网服务器",
+  "port": 18443,
+  "private_directory": ".local/clients/internal-node"
+}

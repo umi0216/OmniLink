@@ -1,0 +1,16 @@
+{
+  "gateway": {
+    "ssh": "公网用户@公网服务器",
+    "public_ip": "替换为公网IPv4",
+    "wireguard_ip": "替换为公网端隧道IPv4",
+    "wireguard_port": 51820
+  },
+  "agents": [
+    {
+      "ssh": "内网用户@内网服务器",
+      "node_id": "internal-node",
+      "name": "内网接入节点",
+      "wireguard_ip": "替换为内网端隧道IPv4"
+    }
+  ]
+}

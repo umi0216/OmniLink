@@ -1,0 +1,62 @@
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"stunturn/internal/app"
+	"stunturn/internal/platform/tun"
+)
+
+func Main(version string) {
+	role := flag.String("role", "", "node (unified), gateway, agent, client or tun")
+	config := flag.String("config", "", "JSON configuration file")
+	showVersion := flag.Bool("version", false, "print build version")
+	flag.Parse()
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	var err error
+	switch *role {
+	case "tun":
+		var c tun.Config
+		if err = app.LoadConfig(*config, &c); err == nil {
+			err = tun.Run(ctx, c)
+		}
+	case "node":
+		var c app.NodeConfig
+		if err = app.LoadConfig(*config, &c); err == nil {
+			err = app.RunNode(ctx, c)
+		}
+	case "client":
+		var c app.ClientConfig
+		if err = app.LoadConfig(*config, &c); err == nil {
+			err = app.RunClient(ctx, c)
+		}
+	case "gateway":
+		var c app.GatewayConfig
+		if err = app.LoadConfig(*config, &c); err == nil {
+			err = app.RunGateway(ctx, c)
+		}
+	case "agent":
+		var c app.AgentConfig
+		if err = app.LoadConfig(*config, &c); err == nil {
+			err = app.RunAgent(ctx, c)
+		}
+	default:
+		err = app.ErrRole
+	}
+	if err != nil {
+		slog.Error("startup failed", "error", err)
+		os.Exit(1)
+	}
+}

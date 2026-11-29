@@ -1,0 +1,27 @@
+[Unit]
+Description=OmniLink internal node web panel and outbound tunnel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=stunturn
+Group=stunturn
+ExecStart=/opt/stun-turn-client/bin/stun-turn -role client -config /etc/stun-turn-client/client.json
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/stun-turn-client
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LockPersonality=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

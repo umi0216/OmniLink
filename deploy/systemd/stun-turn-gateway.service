@@ -1,0 +1,25 @@
+[Unit]
+Description=OmniLink access gateway and management console
+After=network-online.target wg-quick@st0.service
+Wants=network-online.target
+Requires=wg-quick@st0.service
+
+[Service]
+User=stunturn
+Group=stunturn
+ExecStart=/opt/stun-turn/bin/stun-turn -role gateway -config /etc/stun-turn/gateway.json
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+UMask=0077
+PrivateTmp=true
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LockPersonality=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

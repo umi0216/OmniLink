@@ -1,0 +1,8 @@
+{
+  "gateway_ssh": "公网用户@公网服务器",
+  "gateway_public_ip": "替换为公网IPv4",
+  "gateway_bind_ip": "替换为公网服务器网卡IPv4",
+  "gateway_interface": "替换为公网服务器网卡名称",
+  "agent_ssh": "内网用户@内网服务器",
+  "agent_interface": "替换为内网服务器网卡名称"
+}

@@ -1,0 +1,16 @@
+'use strict';
+window.ClusterView=(()=>{
+ let mounted=false,api,busy=false,generation=0;
+ const q=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ function unmount(){mounted=false;generation++;}
+ function mount(container,request){api=request;if(mounted){refresh();return;}mounted=true;container.innerHTML='<section class="card cluster-card"><div class="card-heading"><h2>控制面</h2><span class="pill outline">Raft</span></div><div id="cluster-status" class="card-body"><div class="skeleton"></div></div></section><p class="form-error" id="cluster-error" role="alert"></p>';refresh();}
+ async function refresh(){if(!mounted||busy)return;busy=true;const turn=generation;try{const s=await api('/cluster');if(!mounted||turn!==generation)return;
+  if(!s.enabled){q('#cluster-status').innerHTML='<div class="cluster-single"><span class="cluster-orbit">◎</span><div><strong>单节点</strong><div class="cell-sub">未启用高可用</div></div></div>';return;}
+  const members=s.members||[],connected=s.connected_members||s.connected_voters||[],leaderURL=s.leader?.url&&(s.endpoints||[]).some(e=>e.url===s.leader.url)&&/^https:\/\//.test(s.leader.url)?s.leader.url:'';
+  const detailsOpen=!!q('.cluster-details')?.open;
+  q('#cluster-status').innerHTML=`<div class="cluster-summary"><div><span class="field-help">当前主节点</span><strong>${esc(s.leader_id||'选举中')}</strong></div><div><span class="field-help">通道连通</span><strong>${members.filter(m=>m.id===s.id||connected.includes(m.id)).length}<small> / ${members.length}</small></strong></div><div><span class="field-help">已应用 / 已提交</span><strong class="mono">${esc(s.state_applied_index??s.stats?.applied_index??'0')} / ${esc(s.stats?.commit_index||'0')}</strong></div>${leaderURL?`<a class="button secondary small" href="${esc(leaderURL)}" rel="noreferrer">主节点 ↗</a>`:''}</div>
+  <div class="voter-grid">${members.map(m=>{const online=m.id===s.id||connected.includes(m.id);return `<div class="voter ${m.id===s.leader_id?'leader':''}"><div class="voter-top"><span class="status-dot ${online?'':'offline'}"></span><span class="pill ${m.id===s.leader_id?'good':'outline'}">${m.id===s.leader_id?'Leader':m.suffrage==='nonvoter'?'非投票':'投票成员'}</span></div><strong>${esc(m.id)}</strong><div class="voter-bottom"><span class="cell-sub">${m.id===s.id?'本机':online?'已连接':'未连接'}</span>${(s.active_active||s.state==='Leader')&&(m.leadership_eligible??Boolean(m.control_url))&&online&&m.id!==s.leader_id?`<button class="text-button" data-transfer="${esc(m.id)}">设为主节点</button>`:''}</div></div>`;}).join('')}</div><details class="cluster-details" ${detailsOpen?'open':''}><summary>运行边界</summary><p>${s.active_active?"多入口在线 · 多数派写入 · 有界授权缓存":"兼容模式 · 切换可能断连"}。证书按所属节点执行。</p></details>`;
+  q('#cluster-status').onclick=async e=>{const b=e.target.closest('[data-transfer]');if(!b||!confirm(s.active_active?'转移控制权？现有业务路径保持。':'切换主节点？连接可能中断。'))return;b.disabled=true;try{await api('/cluster/transfer',{method:'POST',body:JSON.stringify({id:b.dataset.transfer})});await refresh();}catch(e){q('#cluster-error').textContent=e.message;}finally{b.disabled=false;}};q('#cluster-error').textContent='';
+ }catch(e){if(mounted&&turn===generation)q('#cluster-error').textContent=e.message;}finally{busy=false;}}
+ return{mount,unmount};
+})();

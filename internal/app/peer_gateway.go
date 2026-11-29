@@ -1,0 +1,415 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+
+	"stunturn/internal/connectivity"
+	"stunturn/internal/httpx"
+	"stunturn/internal/security"
+)
+
+type peerGateway struct {
+	mu      sync.Mutex
+	catalog map[string]peerReport
+	seen    map[string]time.Time
+	pairs   map[string]*peerPair
+	local   map[string]time.Time
+}
+type peerPair struct {
+	bytes atomic.Uint64
+	slots map[string]*websocket.Conn
+	ready chan struct{}
+	done  chan struct{}
+	once  sync.Once
+	rule  PeerRule
+}
+
+func newPeerGateway() *peerGateway {
+	return &peerGateway{catalog: map[string]peerReport{}, seen: map[string]time.Time{}, pairs: map[string]*peerPair{}, local: map[string]time.Time{}}
+}
+func (p *peerPair) close() { p.once.Do(func() { close(p.done) }) }
+func (g *Gateway) closePeerNode(id string) {
+	g.peering.mu.Lock()
+	defer g.peering.mu.Unlock()
+	delete(g.peering.catalog, id)
+	delete(g.peering.seen, id)
+	delete(g.peering.local, id)
+	for _, p := range g.peering.pairs {
+		if p.rule.Provider == id || p.rule.Consumer == id {
+			p.close()
+		}
+	}
+}
+func (g *Gateway) closePeerRule(id string) {
+	g.peering.mu.Lock()
+	defer g.peering.mu.Unlock()
+	if p := g.peering.pairs[id]; p != nil {
+		p.close()
+	}
+}
+func (g *Gateway) peerRule(id string) (PeerRule, bool) {
+	for _, p := range g.store.snapshot().PeerRules {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return PeerRule{}, false
+}
+func (g *Gateway) exported(p PeerRule) bool {
+	g.peering.mu.Lock()
+	defer g.peering.mu.Unlock()
+	if time.Since(g.peering.seen[p.Provider]) > 20*time.Second {
+		return false
+	}
+	if g.plane != nil && g.plane.active && time.Since(g.peering.local[p.Provider]) >= 20*time.Second && len(g.plane.nodeSources(p.Provider)) == 0 {
+		return false
+	}
+	for _, s := range g.peering.catalog[p.Provider].Services {
+		if s.ID == p.Service && s.Enabled && (((s.Kind == "exit") && (p.Protocol == "http" || p.Protocol == "socks5")) || (s.Kind == "network-exit" && p.Protocol == "ip") || ((s.Kind == "" || s.Kind == "tcp") && (p.Protocol == "" || p.Protocol == "tcp"))) {
+			if s.Kind == "network-exit" && (!hasFeature(g.peering.catalog[p.Provider], "network-exit-v1") || !hasFeature(g.peering.catalog[p.Consumer], "network-exit-v1")) {
+				return false
+			}
+			if s.Kind == "exit" && (!hasFeature(g.peering.catalog[p.Provider], "application-exit-v1") || !hasFeature(g.peering.catalog[p.Consumer], "application-exit-v1")) {
+				return false
+			}
+			return true
+		}
+	}
+	return false
+}
+func (g *Gateway) peerState(w http.ResponseWriter, r *http.Request) {
+	g.peering.mu.Lock()
+	relayBytes := map[string]uint64{}
+	for id, p := range g.peering.pairs {
+		relayBytes[id] = p.bytes.Load()
+	}
+	catalog := map[string]peerReport{}
+	for id, report := range g.peering.catalog {
+		if time.Since(g.peering.seen[id]) < 20*time.Second {
+			catalog[id] = report
+		}
+	}
+	g.peering.mu.Unlock()
+	rules := g.store.snapshot().PeerRules
+	if rules == nil {
+		rules = []PeerRule{}
+	}
+	httpx.Reply(w, 200, map[string]any{"rules": rules, "catalog": catalog, "relay_bytes": relayBytes})
+}
+func (g *Gateway) savePeerRule(w http.ResponseWriter, r *http.Request) {
+	var p PeerRule
+	if err := httpx.Decode(w, r, &p); err != nil {
+		httpx.Error(w, 400, err)
+		return
+	}
+	if r.Method == "POST" {
+		p.ID = security.RandomID()
+	} else {
+		p.ID = r.PathValue("id")
+	}
+	p.Revision = security.RandomID()
+	// Serialize with enrollment, revocation and signaling admission.
+	g.enrollMu.Lock()
+	defer g.enrollMu.Unlock()
+	if err := validatePeerRule(p, g.store.snapshot().Nodes); err != nil {
+		httpx.Error(w, 400, err)
+		return
+	}
+	if p.Enabled && !g.exported(p) {
+		httpx.Error(w, 409, errors.New("提供方尚未声明此服务，或节点不在线"))
+		return
+	}
+	if p.Mode != "auto" && p.Mode != "https" && !g.config.Connectivity.Enabled {
+		httpx.Error(w, 409, errors.New("入口尚未启用 ICE/TURN"))
+		return
+	}
+	err := g.store.update(func(d *DiskState) error {
+		if len(d.PeerRules) >= 16 && r.Method == "POST" {
+			return errors.New("第一版最多 16 条互访授权")
+		}
+		found := false
+		for i, v := range d.PeerRules {
+			if v.ID == p.ID {
+				d.PeerRules[i] = p
+				found = true
+			} else if p.Enabled && v.Enabled && v.Consumer == p.Consumer && v.Listen == p.Listen {
+				return errors.New("访问方本地端口已被其他授权占用")
+			}
+		}
+		if r.Method == "POST" {
+			d.PeerRules = append(d.PeerRules, p)
+		} else if !found {
+			return errors.New("授权不存在")
+		}
+		audit(d, "peer.save", p.Name)
+		return nil
+	})
+	if err != nil {
+		httpx.Error(w, 400, err)
+		return
+	}
+	g.closePeerRule(p.ID)
+	httpx.Reply(w, 200, p)
+}
+func (g *Gateway) deletePeerRule(w http.ResponseWriter, r *http.Request) {
+	g.enrollMu.Lock()
+	defer g.enrollMu.Unlock()
+	id := r.PathValue("id")
+	err := g.store.update(func(d *DiskState) error {
+		for i, p := range d.PeerRules {
+			if p.ID == id {
+				d.PeerRules = append(d.PeerRules[:i], d.PeerRules[i+1:]...)
+				audit(d, "peer.delete", p.Name)
+				return nil
+			}
+		}
+		return errors.New("授权不存在")
+	})
+	if err != nil {
+		httpx.Error(w, 404, err)
+		return
+	}
+	g.closePeerRule(id)
+	httpx.Reply(w, 200, map[string]bool{"ok": true})
+}
+func (g *Gateway) peerConfig(w http.ResponseWriter, r *http.Request) {
+	node, ok := g.enrolledIdentity(r)
+	if !ok {
+		httpx.Error(w, 401, errors.New("节点身份无效"))
+		return
+	}
+	var report peerReport
+	if err := httpx.Decode(w, r, &report); err != nil {
+		httpx.Error(w, 400, err)
+		return
+	}
+	if len(report.Services) > 64 || len(report.Statuses) > 16 || len(report.Features) > 8 {
+		httpx.Error(w, 400, errors.New("节点声明数量超限"))
+		return
+	}
+	for _, f := range report.Features {
+		if len(f) > 64 {
+			httpx.Error(w, 400, errors.New("能力声明无效"))
+			return
+		}
+	}
+	ids := map[string]bool{}
+	for _, s := range report.Services {
+		if validateTCPService(s) != nil || s.ID == "" || ids[s.ID] {
+			httpx.Error(w, 400, errors.New("共享服务声明无效"))
+			return
+		}
+		ids[s.ID] = true
+	}
+	g.enrollMu.Lock()
+	defer g.enrollMu.Unlock()
+	if _, valid := g.enrolledIdentity(r); !valid {
+		httpx.Error(w, 401, errors.New("节点身份已变更"))
+		return
+	}
+	rules := g.store.snapshot().PeerRules
+	allowed := map[string]string{}
+	for _, p := range rules {
+		if p.Provider == node.ID || p.Consumer == node.ID {
+			allowed[p.ID] = p.Revision
+		}
+	}
+	filtered := []PeerStatus{}
+	for _, s := range report.Statuses {
+		if allowed[s.Rule] != s.Revision || s.Revision == "" {
+			continue
+		}
+		if len(s.Error) > 300 || len(s.State) > 40 || len(s.Name) > 100 || len(s.Listen) > 100 || len(s.Role) > 16 {
+			httpx.Error(w, 400, errors.New("互访状态无效"))
+			return
+		}
+		s.Updated = time.Now()
+		filtered = append(filtered, s)
+	}
+	report.Statuses = filtered
+
+	g.peering.mu.Lock()
+	g.peering.catalog[node.ID] = report
+	g.peering.seen[node.ID] = time.Now()
+	g.peering.local[node.ID] = g.peering.seen[node.ID]
+	g.peering.mu.Unlock()
+	assignments := peerAssignments{Rules: []PeerRule{}}
+	active := g.plane != nil && g.plane.active
+	if active {
+		assignments.Revision = g.store.snapshot().Revision
+		assignments.IssuedAt = time.Now()
+		assignments.ValidUntil = g.plane.until()
+	}
+	for _, p := range rules {
+		if !p.Enabled {
+			continue
+		}
+		if !active && !g.exported(p) {
+			g.closePeerRule(p.ID)
+			continue
+		}
+		if p.Provider == node.ID || p.Consumer == node.ID {
+			assignments.Rules = append(assignments.Rules, p)
+		}
+	}
+	httpx.Reply(w, 200, assignments)
+}
+func (g *Gateway) connectPeer(w http.ResponseWriter, r *http.Request) {
+	g.enrollMu.Lock()
+	node, ok := g.enrolledIdentity(r)
+	rule, exists := g.peerRule(r.PathValue("id"))
+	if !ok || !exists || !rule.Enabled || (node.ID != rule.Provider && node.ID != rule.Consumer) || r.URL.Query().Get("revision") != rule.Revision || !g.exported(rule) {
+		g.enrollMu.Unlock()
+		httpx.Error(w, 403, errors.New("此节点未获得当前服务授权"))
+		return
+	}
+	if g.plane != nil && g.plane.active && r.Context().Value(forwardedPeerKey{}) == nil {
+		g.enrollMu.Unlock()
+		if g.plane.forwardPeer(w, r, node.ID, rule) {
+			return
+		}
+		g.enrollMu.Lock()
+		if _, valid := g.enrolledIdentity(r); !valid || !g.plane.cached() {
+			g.enrollMu.Unlock()
+			httpx.Error(w, 403, errors.New("authorization expired"))
+			return
+		}
+	}
+	g.peering.mu.Lock()
+	pair := g.peering.pairs[rule.ID]
+	if pair != nil {
+		select {
+		case <-pair.done:
+			pair = nil
+		default:
+		}
+	}
+	if pair == nil {
+		pair = &peerPair{rule: rule, slots: map[string]*websocket.Conn{}, ready: make(chan struct{}), done: make(chan struct{})}
+		g.peering.pairs[rule.ID] = pair
+	}
+	if _, duplicate := pair.slots[node.ID]; duplicate {
+		g.peering.mu.Unlock()
+		g.enrollMu.Unlock()
+		httpx.Error(w, 409, errors.New("节点已在协商"))
+		return
+	}
+	ws, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		g.peering.mu.Unlock()
+		g.enrollMu.Unlock()
+		return
+	}
+	ws.SetReadLimit(128 << 10)
+	pair.slots[node.ID] = ws
+	owner := len(pair.slots) == 2
+	if owner {
+		close(pair.ready)
+	}
+	g.peering.mu.Unlock()
+	g.enrollMu.Unlock()
+	defer ws.CloseNow()
+	defer pair.close()
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	go func() {
+		select {
+		case <-pair.done:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	defer func() {
+		g.peering.mu.Lock()
+		if g.peering.pairs[rule.ID] == pair {
+			delete(g.peering.pairs, rule.ID)
+		}
+		g.peering.mu.Unlock()
+	}()
+	timer := time.NewTimer(30 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-pair.ready:
+	case <-timer.C:
+		return
+	case <-ctx.Done():
+		return
+	}
+	if !owner {
+		<-ctx.Done()
+		return
+	}
+	g.peering.mu.Lock()
+	a, b := pair.slots[rule.Provider], pair.slots[rule.Consumer]
+	g.peering.mu.Unlock()
+	setup, stop := context.WithTimeout(ctx, 50*time.Second)
+	defer stop()
+	cfg, err := g.iceSettings(EnrolledNode{ID: rule.ID, PathMode: rule.Mode})
+	if err != nil {
+		return
+	}
+	if !g.config.Connectivity.Enabled {
+		cfg.Mode = "https"
+	}
+	type greeting struct {
+		Config   connectivity.ICEConfig `json:"config"`
+		Provider bool                   `json:"provider"`
+	}
+	if wsjson.Write(setup, a, greeting{cfg, true}) != nil || wsjson.Write(setup, b, greeting{cfg, false}) != nil {
+		return
+	}
+	var ad, bd connectivity.Description
+	if wsjson.Read(setup, a, &ad) != nil || wsjson.Read(setup, b, &bd) != nil {
+		return
+	}
+	if wsjson.Write(setup, a, bd) != nil || wsjson.Write(setup, b, ad) != nil {
+		return
+	}
+	var ar, br struct {
+		Ready bool `json:"ready"`
+	}
+	if wsjson.Read(setup, a, &ar) != nil || wsjson.Read(setup, b, &br) != nil {
+		return
+	}
+	useICE := ar.Ready && br.Ready
+	if !useICE && rule.Mode != "auto" && rule.Mode != "https" {
+		return
+	}
+	decision := map[string]bool{"ice": useICE}
+	if wsjson.Write(setup, a, decision) != nil || wsjson.Write(setup, b, decision) != nil {
+		return
+	}
+	stop()
+	// Only WireGuard ciphertext traverses this relay. On ICE paths these sockets
+	// remain as authenticated lifetime channels; no business data uses the gateway.
+	done := make(chan struct{})
+	go func() { defer close(done); defer cancel(); relayPeer(ctx, a, b, &pair.bytes) }()
+	relayPeer(ctx, b, a, &pair.bytes)
+	cancel()
+	_ = a.CloseNow()
+	_ = b.CloseNow()
+	<-done
+}
+func relayPeer(ctx context.Context, from, to *websocket.Conn, counter *atomic.Uint64) {
+	for {
+		kind, data, err := from.Read(ctx)
+		if err != nil {
+			return
+		}
+		if kind != websocket.MessageBinary || len(data) > 2048 {
+			return
+		}
+		if to.Write(ctx, kind, data) != nil {
+			return
+		}
+		counter.Add(uint64(len(data)))
+	}
+}
