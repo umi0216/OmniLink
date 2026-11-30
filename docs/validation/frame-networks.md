@@ -32,7 +32,7 @@
 
 声明发布与内核续租分为独立任务。专项测试实际阻塞 TLS 控制请求，同时运行 Frame 生命周期与网络助手协议，确认已有域仍连续续租、交换器不被关闭。发布错误单独返回诊断；每个域仍独立检查其授权、期限和助手状态。
 
-助手重启现场还发现默认 udev 网卡初始化与授权 MAC 设置竞争。接口仍为临时设备时，先等待同一 ifindex 的初始化标记，再配置 MAC、地址和持久化；超时则失败并关闭临时设备，不修改系统规则。已有接口的 MAC、MTU、地址与归属校验不放宽，外部修改仍需人工处理。依据 [udevadm 的设备初始化查询语义](https://www.freedesktop.org/software/systemd/man/latest/udevadm.html)，检查实际初始化状态而非固定延时。真实 udev 主机连续 20 次无地址测试 TAP 创建、确认、打开/关闭、归属检查及删除通过；另有初始化未完成、旧 ifindex 和超时拒绝回归。
+助手重启现场还发现默认 udev 网卡初始化与授权 MAC 设置竞争。接口仍为临时设备时，先等待同一 ifindex 的初始化标记，再配置 MAC、地址和持久化；超时则失败并关闭临时设备，不修改系统规则。已有接口的 MAC、MTU、地址与归属校验不放宽，外部修改仍需人工处理。依据 [udevadm 的设备初始化查询语义](https://www.freedesktop.org/software/systemd/man/latest/udevadm.html)，检查实际初始化状态而非固定延时。真实 udev 主机连续 20 次无地址测试 TAP 创建、确认、打开/关闭、归属检查及删除通过；另有初始化未完成、旧 ifindex 和超时拒绝回归。设备初始化检查直接使用新接口的 sysfs/ifindex，不读取 PID 1 命名空间链接，也不额外授予 ptrace 能力；与正式服务相同的权限边界下，20 次重复创建与清理同样通过。复验入口为 `tests/integration/frame_udev_sandbox.sh`，仅显式 root 执行，不加入普通单元测试流程。
 
 ## 范围
 

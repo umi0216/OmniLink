@@ -24,33 +24,27 @@ func initializeInterface(ctx context.Context, name string) error {
 	} else if err != nil {
 		return err
 	}
-	self, err := os.Readlink("/proc/self/ns/net")
+	iface, err := net.InterfaceByName(name)
 	if err != nil {
 		return err
 	}
-	host, err := os.Readlink("/proc/1/ns/net")
-	if errors.Is(err, os.ErrPermission) {
-		// A rootless user/net namespace cannot inspect the host namespace or
-		// create interfaces there. Its bind-mounted udev socket is unrelated.
-		mapping, readErr := os.ReadFile("/proc/self/uid_map")
-		if readErr == nil && strings.Join(strings.Fields(string(mapping)), " ") != "0 0 4294967295" {
-			return nil
-		}
+	// sysfs belongs to the namespace in which it was mounted. A private
+	// netns may see the host's udev socket and sysfs, but its new interface
+	// is absent there. Inspect the device itself; reading PID 1 namespace
+	// links requires ptrace privileges intentionally absent from the helper.
+	index, err := os.ReadFile("/sys/class/net/" + name + "/ifindex")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
 	if err != nil {
 		return err
 	}
-	// The host udev daemon cannot initialize devices in a private netns.
-	if self != host {
+	if strings.TrimSpace(string(index)) != strconv.Itoa(iface.Index) {
 		return nil
 	}
 	path, err := exec.LookPath("udevadm")
 	if err != nil {
 		return fmt.Errorf("udev is active but udevadm is unavailable: %w", err)
-	}
-	iface, err := net.InterfaceByName(name)
-	if err != nil {
-		return err
 	}
 	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
