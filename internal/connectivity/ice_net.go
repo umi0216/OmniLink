@@ -42,5 +42,5 @@ func (n *iceNet) DialTCP(network string, local, remote *net.TCPAddr) (transport.
 		c.Close()
 		return nil, errors.New("TURN requires a TCP socket")
 	}
-	return tcp, nil
+	return &iceTCPConn{TCPConn: tcp, writer: &iceWriteConn{Conn: tcp, timeout: 5 * time.Second}}, nil
 }

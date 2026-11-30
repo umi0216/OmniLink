@@ -38,7 +38,7 @@ func TestICETCPUnderlayTLSBulkAndSegmentPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	raw, err := c.(*net.TCPConn).SyscallConn()
+	raw, err := c.(*iceTCPConn).SyscallConn()
 	if err != nil {
 		t.Fatal(err)
 	}
