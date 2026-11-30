@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
@@ -11,16 +12,43 @@ import (
 	"stunturn/internal/platform/network"
 )
 
+func (m *ClientManager) checkMeshSiteCapabilities(ctx context.Context, c meshConfig) error {
+	if len(c.Attachments) == 0 {
+		return nil
+	}
+	var status struct {
+		Capabilities []network.Capability `json:"capabilities"`
+	}
+	if err := m.meshHelper(ctx, "status", nil, &status); err != nil {
+		return err
+	}
+	available := map[network.Kind]bool{}
+	for _, capability := range status.Capabilities {
+		available[capability.Kind] = capability.Available
+	}
+	if !available[network.Forwarding] {
+		return errors.New("网络助手未启用子网转发")
+	}
+	for _, attachment := range c.Attachments {
+		if attachment.AddressMode == "masquerade" && !available[network.NAT] {
+			return errors.New("网络助手未启用子网 NAT")
+		}
+	}
+	return nil
+}
+
 type meshAttachment struct {
-	Interface string   `json:"interface"`
-	Prefixes  []string `json:"prefixes"`
+	Interface   string   `json:"interface"`
+	Prefixes    []string `json:"prefixes"`
+	AddressMode string   `json:"address_mode,omitempty"`
 }
 
 type meshLANReturn struct {
-	Interface string   `json:"interface"`
-	Targets   []string `json:"targets"`
-	Via       []string `json:"via"`
-	Verified  bool     `json:"verified"`
+	Interface   string   `json:"interface"`
+	Targets     []string `json:"targets"`
+	Via         []string `json:"via"`
+	Verified    bool     `json:"verified"`
+	AddressMode string   `json:"address_mode"`
 }
 
 // These are explicit return-route requirements for the LAN operator, not an
@@ -35,7 +63,16 @@ func meshLANReturns(r network.Request) []meshLANReturn {
 		if json.Unmarshal(res.Spec, &s) != nil {
 			continue
 		}
-		v := meshLANReturn{Interface: s.Interface, Targets: []string{}, Via: []string{}}
+		v := meshLANReturn{Interface: s.Interface, Targets: []string{}, Via: []string{}, AddressMode: "preserve"}
+		for _, resource := range r.Resources {
+			if resource.Kind != network.NAT {
+				continue
+			}
+			var nat network.NATSpec
+			if json.Unmarshal(resource.Spec, &nat) == nil && nat.Interface == s.Interface && nat.Overlay == s.Overlay && nat.Family == s.Family {
+				v.AddressMode = nat.Mode
+			}
+		}
 		if i, err := net.InterfaceByName(s.Interface); err == nil {
 			addresses, _ := i.Addrs()
 			for _, a := range addresses {
@@ -72,6 +109,9 @@ func validateMeshAttachments(c meshConfig, owned []string) error {
 	seen := map[string]bool{}
 	var scopes []netip.Prefix
 	for _, a := range c.Attachments {
+		if a.AddressMode != "" && a.AddressMode != "preserve" && a.AddressMode != "masquerade" {
+			return errors.New("不支持的子网地址策略")
+		}
 		if len(a.Interface) == 0 || len(a.Interface) > 15 || a.Interface == "lo" || a.Interface == "all" || a.Interface == "default" || strings.HasPrefix(a.Interface, "ol-") || strings.ContainsAny(a.Interface, "/\\\x00\n\r\t ") || seen[a.Interface] || len(a.Prefixes) == 0 || len(a.Prefixes) > 64 {
 			return errors.New("子网接口配置无效或重复")
 		}
@@ -149,6 +189,64 @@ func meshForwardingResources(c meshConfig, g network.GuardSpec) []network.Resour
 			s := network.ForwardingSpec{Interface: attachment.Interface, Overlay: c.Interface, Family: family, Prefixes: prefixes}
 			b, _ := json.Marshal(s)
 			out = append(out, network.Resource{Kind: network.Forwarding, ID: "site-" + attachment.Interface + "-" + family, Spec: b})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// NAT remains a separate resource. Only provider policies intersecting this
+// explicitly selected LAN are translated; consumer source scope is untouched.
+func meshNATResources(c meshConfig, g network.GuardSpec) []network.Resource {
+	var out []network.Resource
+	for _, attachment := range c.Attachments {
+		if attachment.AddressMode != "masquerade" {
+			continue
+		}
+		for _, family := range []string{"ipv4", "ipv6"} {
+			s := network.NATSpec{Mode: "masquerade", Interface: attachment.Interface, Overlay: c.Interface, Family: family}
+			for _, policy := range network.GuardPolicies(g) {
+				if policy.Direction != "provider" {
+					continue
+				}
+				p := network.GuardSpec{Direction: "provider", Networks: policy.Networks, Ports: policy.Ports}
+				for _, text := range policy.Sources {
+					prefix, err := netip.ParsePrefix(text)
+					if err == nil && prefix.Addr().Is6() == (family == "ipv6") {
+						p.Sources = append(p.Sources, text)
+					}
+				}
+				selected := map[string]bool{}
+				for _, text := range policy.Destinations {
+					dst, err := netip.ParsePrefix(text)
+					if err != nil || dst.Addr().Is6() != (family == "ipv6") {
+						continue
+					}
+					for _, text := range attachment.Prefixes {
+						lan, err := netip.ParsePrefix(text)
+						if err != nil || !lan.Overlaps(dst) {
+							continue
+						}
+						intersection := dst
+						if lan.Bits() > dst.Bits() {
+							intersection = lan
+						}
+						selected[intersection.String()] = true
+					}
+				}
+				for text := range selected {
+					p.Destinations = append(p.Destinations, text)
+				}
+				sort.Strings(p.Destinations)
+				if len(p.Sources) > 0 && len(p.Destinations) > 0 {
+					s.Policies = append(s.Policies, p)
+				}
+			}
+			if len(s.Policies) == 0 {
+				continue
+			}
+			b, _ := json.Marshal(s)
+			out = append(out, network.Resource{Kind: network.NAT, ID: "nat-" + attachment.Interface + "-" + family, Spec: b})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })

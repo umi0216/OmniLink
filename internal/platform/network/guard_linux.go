@@ -271,6 +271,15 @@ func normalizeNFT(v any) any {
 		// these exact protocol/field/value equivalents, never unknown expressions.
 		if match, ok := x["match"].(map[string]any); ok {
 			if left, ok := match["left"].(map[string]any); ok {
+				if ct, ok := left["ct"].(map[string]any); ok && ct["key"] == "label" {
+					if right, ok := match["right"].(map[string]any); ok && len(right) == 1 {
+						if operands, ok := right["&"].([]any); ok && len(operands) == 2 && operands[0] == float64(0) && operands[1] == float64(1) {
+							// nft serializes the empty label bitset as -1; label 0
+							// by itself means bit zero, not an empty bitset.
+							match["right"] = float64(-1)
+						}
+					}
+				}
 				if payload, ok := left["payload"].(map[string]any); ok && payload["field"] == "code" {
 					if payload["protocol"] == "icmp" && match["right"] == "net-unreachable" || payload["protocol"] == "icmpv6" && match["right"] == "no-route" {
 						match["right"] = float64(0)

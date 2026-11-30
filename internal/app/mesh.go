@@ -162,6 +162,10 @@ func (m *ClientManager) meshAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// A preview compiles trusted ownership and current grants, never browser ACLs.
+		if err := m.checkMeshSiteCapabilities(r.Context(), c); err != nil {
+			httpx.Error(w, 409, err)
+			return
+		}
 		req, _, err := m.meshRequest(c)
 		if err != nil && !strings.Contains(err.Error(), "等待已授权对端") {
 			httpx.Error(w, 409, err)
@@ -377,6 +381,7 @@ func (m *ClientManager) meshRequest(c meshConfig) (network.Request, time.Time, e
 		r.Resources = append(r.Resources, encode(network.Rule, fmt.Sprintf("mesh-rule-%d", i), network.RuleSpec{Mesh: true, Destination: dst, Table: c.Table, Priority: c.Table + i}))
 	}
 	r.Resources = append(r.Resources, meshForwardingResources(c, guard)...)
+	r.Resources = append(r.Resources, meshNATResources(c, guard)...)
 	r.Revision = model.Digest([]any{r.Owner, r.Resources})
 	return r, until, nil
 }

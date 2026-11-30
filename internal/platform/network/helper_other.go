@@ -8,6 +8,7 @@ import (
 )
 
 type HelperConfig struct {
+	AllowSiteNAT     bool   `json:"allow_site_nat,omitempty"`
 	AllowSiteRouting bool   `json:"allow_site_routing,omitempty"`
 	AllowKernelGuard bool   `json:"allow_kernel_guard,omitempty"`
 	ServiceUID       int    `json:"service_uid"`

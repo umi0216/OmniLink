@@ -18,6 +18,7 @@ import (
 )
 
 type HelperConfig struct {
+	AllowSiteNAT     bool   `json:"allow_site_nat,omitempty"`
 	AllowSiteRouting bool   `json:"allow_site_routing,omitempty"`
 	AllowKernelGuard bool   `json:"allow_kernel_guard,omitempty"`
 	ServiceUID       int    `json:"service_uid"`
@@ -68,6 +69,12 @@ func RunHelper(ctx context.Context, c HelperConfig) error {
 		if err = driver.EnableSiteRouting(); err != nil {
 			return err
 		}
+	}
+	if c.AllowSiteNAT {
+		if !c.AllowSiteRouting {
+			return errors.New("site NAT requires site routing")
+		}
+		driver.siteNAT = true
 	}
 	manager, err := Open(c.StateDirectory, driver, time.Duration(c.ConfirmSeconds)*time.Second)
 	if err != nil {

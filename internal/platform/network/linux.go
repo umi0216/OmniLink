@@ -29,6 +29,7 @@ type Linux struct {
 	ip          string
 	nft         string
 	siteRouting bool
+	siteNAT     bool
 }
 
 var interfaceName = regexp.MustCompile(`^ol-[a-z0-9-]{1,12}$`)
@@ -45,7 +46,7 @@ func NewLinux(uid int) (*Linux, error) {
 }
 func (l *Linux) Capabilities(context.Context) []Capability {
 	_, err := os.Stat("/dev/net/tun")
-	return []Capability{{Kind: TUN, Available: err == nil}, {Kind: TAP, Available: err == nil}, {Kind: Route, Available: true}, {Kind: Rule, Available: true}, {Kind: Firewall, Available: l.nft != "", Reason: guardReason(l.nft)}, {Kind: Forwarding, Available: l.siteRouting, Reason: "scoped physical interface forwarding"}, {Kind: NAT, Reason: "disabled"}, {Kind: DNS, Reason: "not implemented"}}
+	return []Capability{{Kind: TUN, Available: err == nil}, {Kind: TAP, Available: err == nil}, {Kind: Route, Available: true}, {Kind: Rule, Available: true}, {Kind: Firewall, Available: l.nft != "", Reason: guardReason(l.nft)}, {Kind: Forwarding, Available: l.siteRouting, Reason: "scoped physical interface forwarding"}, {Kind: NAT, Available: l.siteNAT, Reason: "scoped LAN masquerade; exact owned conntrack cleanup"}, {Kind: DNS, Reason: "not implemented"}}
 }
 func spec[T any](r Resource) (T, error) {
 	var s T
@@ -79,6 +80,7 @@ func (l *Linux) Validate(r Request) error {
 	guards := map[string]bool{}
 	bypassPriority := map[string]int{}
 	forwarding := map[string]bool{}
+	nats := map[string]bool{}
 	for _, v := range r.Resources {
 		switch v.Kind {
 		case TUN, TAP:
@@ -237,6 +239,9 @@ func (l *Linux) Validate(r Request) error {
 			}
 			rules[s.Priority] = true
 		case Forwarding:
+			if stage > 4 {
+				return errors.New("physical forwarding must precede NAT")
+			}
 			s, e := spec[ForwardingSpec](v)
 			if e != nil {
 				return e
@@ -256,6 +261,19 @@ func (l *Linux) Validate(r Request) error {
 				return e
 			}
 			stage = 4
+		case NAT:
+			s, e := spec[NATSpec](v)
+			if e != nil {
+				return e
+			}
+			if !l.siteNAT || !r.Mesh || !r.KernelGuard || nats[natTable(s)] {
+				return errors.New("NAT requires opt-in and unique guarded Mesh scope")
+			}
+			if e = validateNAT(r, s); e != nil {
+				return e
+			}
+			nats[natTable(s)] = true
+			stage = 5
 		default:
 			return fmt.Errorf("unsupported Linux network resource: %s", v.Kind)
 		}
@@ -283,6 +301,9 @@ func (l *Linux) Keys(r Request) []string {
 		case Forwarding:
 			s, _ := spec[ForwardingSpec](v)
 			keys = append(keys, "forwarding:"+s.Interface+":"+s.Family)
+		case NAT:
+			s, _ := spec[NATSpec](v)
+			keys = append(keys, "nat:"+natTable(s))
 		case Route:
 			s, _ := spec[RouteSpec](v)
 			keys = append(keys, fmt.Sprint("table:", s.Table))
@@ -489,6 +510,11 @@ func (l *Linux) Check(ctx context.Context, r Request) error {
 			if e := l.checkForwarding(ctx, s); e != nil {
 				return e
 			}
+		case NAT:
+			s, _ := spec[NATSpec](v)
+			if e := l.checkNAT(ctx, s); e != nil {
+				return e
+			}
 		case Firewall:
 			s, _ := spec[GuardSpec](v)
 			exists, e := l.guardExists(ctx, s)
@@ -545,6 +571,12 @@ func (l *Linux) ruleArgs(action string, s RuleSpec) []string {
 func (l *Linux) Create(ctx context.Context, _ Owner, token string, r Resource) error {
 	run := func(args ...string) error { _, e := l.run(ctx, args...); return e }
 	switch r.Kind {
+	case NAT:
+		s, err := spec[NATSpec](r)
+		if err != nil {
+			return err
+		}
+		return l.createNFTObjects(ctx, natObjects(s, token))
 	case Forwarding:
 		return l.createForwarding(ctx, token, r)
 	case Firewall:
@@ -674,6 +706,12 @@ func (l *Linux) ruleMatches(x ruleRecord, s RuleSpec) bool {
 }
 func (l *Linux) inspect(ctx context.Context, token string, r Resource, complete bool) error {
 	switch r.Kind {
+	case NAT:
+		s, err := spec[NATSpec](r)
+		if err != nil {
+			return err
+		}
+		return l.inspectNFTObjects(ctx, natTable(s), "", natObjects(s, token), complete)
 	case Forwarding:
 		return l.inspectForwarding(ctx, token, r, complete)
 	case Firewall:
@@ -788,6 +826,9 @@ func (l *Linux) Verify(ctx context.Context, _ Owner, token string, r Resource) e
 	return l.inspect(ctx, token, r, true)
 }
 func (l *Linux) Remove(ctx context.Context, _ Owner, token string, r Resource) error {
+	if r.Kind == NAT {
+		return l.removeNAT(ctx, token, r)
+	}
 	if r.Kind == Forwarding {
 		return l.removeForwarding(ctx, token, r)
 	}

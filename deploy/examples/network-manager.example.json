@@ -5,5 +5,6 @@
   "state_directory": "/var/lib/omnilink-network",
   "confirm_seconds": 60,
   "allow_kernel_guard": false,
-  "allow_site_routing": false
+  "allow_site_routing": false,
+  "allow_site_nat": false
 }
