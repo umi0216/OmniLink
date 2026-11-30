@@ -48,6 +48,8 @@
 - 加权轮询、按权重的最少活动请求分配、主动健康检查、异常/离线后端剔除。最少连接统计的是 Gateway 正在转发的请求或升级连接，不是底层 TCP 连接池数量。
 - Let's Encrypt HTTP-01、手动 DNS-01 TXT、统一 DNS-01 API 自动验证；DNS-01 支持单域名或通配符证书，签发后自动安装 Nginx TLS 配置。HTTP 和 DNS API 模式支持 Certbot 定时续期。
 - 节点服务可选择 [SSH](docs/guides/ssh-transport.md) 或 [Shadowsocks](docs/guides/shadowsocks-transport.md) 流承载，复用授权、目标策略和本地接入；支持范围与现场验收分别记录。
+- 双栈原生 Mesh、子网与显式站点 NAT，默认/CIDR/UID/域名分流，授权拓扑与链路计数；系统资源统一由 Network Manager 预览、应用与回滚。
+- 原生 WireGuard、QUIC、IPsec 包承载，以及独立 [TAP / VXLAN 二层网络](docs/guides/frame-networks.md)；能力不匹配时明确拒绝，不静默转换。
 - 配置原子持久化；PBKDF2 密码哈希、Secure/HttpOnly 会话、CSRF 校验、登录限流。密钥与凭据不进入源码包。
 
 ## 部署角色与地址约定
@@ -69,7 +71,7 @@ ssh 公网用户@公网服务器 'sudo openssl x509 -in /etc/stun-turn/console.c
 
 ## 防火墙与云安全组
 
-本项目不修改 UFW、iptables、nftables、云安全组和内网出口规则，由管理员自行配置。
+安装程序不修改用户的 UFW、iptables、nftables、云安全组和内网出口规则。用户在系统管理中明确配置网络能力后，Network Manager 仅维护归属于该事务的接口、路由和 nftables 资源。
 
 | 公网端口 | 用途 | 开放时机 |
 | --- | --- | --- |

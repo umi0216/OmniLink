@@ -59,3 +59,11 @@
 
 - [原生 Mesh 操作](guides/native-mesh.md)：虚拟地址、组网授权、共享 TUN 与内部 DNS。
 - [原生 Mesh 验收](validation/native-mesh.md)：真实六方向双栈互访、包安全与控制故障。
+
+## 本轮网络扩展
+
+- [统一 DNS 自动化验收](validation/dns-automation.md)：驱动契约、精确 TXT、共用续期与凭据隔离。
+- [子网与站点验收](validation/site-routing.md)、[出口分流验收](validation/traffic-selection.md)、[拓扑验收](validation/topology.md)。
+- [原生 WireGuard](guides/native-wireguard.md)、[QUIC](guides/quic-transport.md)、[IPsec](guides/ipsec-transport.md)。
+- [SSH](guides/ssh-transport.md)、[Shadowsocks](guides/shadowsocks-transport.md)。
+- [二层网络](guides/frame-networks.md)：TAP、可信 MAC/IP 与 VXLAN / QUIC。

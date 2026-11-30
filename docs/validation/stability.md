@@ -35,4 +35,8 @@
 
 `TestPublishedBindingsForcedTURNNeverFallbackWithoutRelay` 验证 TURN UDP/TCP/TLS 缺少可用中继时保持失败，不能改走 HTTPS。它不是三种 TURN 服务的运行中断或凭据续租测试。两项纳入竞态测试；本机故障夹具不修改设备网络。
 
-Network Manager、TUN 自动启用、路由表、PBR、防火墙与 DNS/NAT 不在诊断变更中提前实现。
+上述诊断是早期独立阶段。后续 Network Manager、路由/PBR、受管 DNS 与站点 NAT 的实际实现及验收分别见相应专项记录。
+
+### 底层地址丢失
+
+`TestPublishedAutoRecoversFromUnderlayAddressLoss` 在实验节点的独立 root network namespace 中使用真实 ICE UDP、WireGuard、HTTPS 中继和服务授权。先确认两个入口均走 ICE 直连，再删除测试接口的唯一 IPv4 地址，确认两者自动恢复到 HTTPS 并通过实际流量回显；恢复底层地址后业务继续，权威资源未变化。测试约 59 秒完成，无宿主防火墙修改。此项不是手机 WiFi 切换，也不承诺既有 TCP 无损迁移。
