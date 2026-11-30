@@ -10,7 +10,7 @@
 | N3 | 受管 DNS、防火墙/NAT 及持久恢复 | 独立命名空间/归属；不覆盖用户配置；变更预览和完整回滚 | 自有双向策略、限时许可、内部及受管 DNS 接管、显式站点 NAT 已接入；不提供任意宿主规则编辑 |
 | M1 | 权威虚拟地址与子网服务、ACL | 单机/Raft 同逻辑；无多数派不分配新地址；缓存内既有业务继续 | 源集合/地址归属、双栈地址池与原子自动主机分配已实现；网络服务已接入；父子委派待实施 |
 | M2 | 原生 Packet Mesh、内部 DNS、子网与站点互联 | 三节点任意两点互访、重叠网段拒绝、源地址反欺骗、MTU/IPv6 边界 | 原生会话、双栈节点全互联、内部 DNS 已接入；显式子网转发与外部回程，完整站点运维另验 |
-| P1 | SSH、Shadowsocks 适配 | Stream/Datagram 实际能力协商、凭据隔离、每流策略与撤销 | SSH 流执行器与显式 TCP 包适配已实现，现场验证继续；Shadowsocks 待实施 |
+| P1 | SSH、Shadowsocks 适配 | Stream/Datagram 实际能力协商、凭据隔离、每流策略与撤销 | SSH 与 Shadowsocks 流执行器、显式 TCP 包适配已实现；SSH 出口分项现场验证通过，Shadowsocks 待现场验收 |
 | P2 | QUIC、IPsec 适配 | 原生承载独立；路径切换/断线/兼容性测试，系统操作经 Network Manager | 待实施 |
 | L2 | TAP、VXLAN、二层域与 MAC 学习 | 二层授权、环路/广播限制、隔离、清理与跨站验收 | 待实施 |
 
@@ -50,3 +50,5 @@ IPv6 数据执行阶段见[双栈包接入](../guides/dual-stack.md)与[专项�
 原生 WireGuard 增加独立 Packet 配置，复用同一网络服务、Grant、Binding 和 Mesh 路由守卫，不经过流适配器。包承载与连接路径分别选择，缺少双端能力时明确拒绝。实现与现场状态见[使用说明](../guides/native-wireguard.md)和[验收记录](../validation/native-wireguard.md)。
 
 P1 的 SSH 执行器采用标准 `direct-tcpip`，复用统一目标策略、预算和本机流量接入。当前仅可靠 HTTPS 流路径；显式 TCP 包适配与原生 Packet 保持不同能力。进度见[SSH 使用说明](../guides/ssh-transport.md)和[专项记录](../validation/ssh-transport.md)，Shadowsocks 仍单独实施。
+
+Shadowsocks 使用独立执行器，复用与 SSH 相同的授权流运行时；能力表与边界见[使用说明](../guides/shadowsocks-transport.md)，验证见[专项记录](../validation/shadowsocks-transport.md)。SSH 的 DNS 查询接入暂不开放：其通道缺少查询所需的独立读写截止时间，不能由“支持 TCP”直接推导为支持每种接入。

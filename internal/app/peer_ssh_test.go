@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -18,6 +19,9 @@ import (
 )
 
 func TestSSHBindingsProxyAndPacketRecoveryRevocation(t *testing.T) {
+	testServiceStreamRecovery(t, connectivity.SSHProfile, "SSH")
+}
+func testServiceStreamRecovery(t *testing.T, profile, securityName string) {
 	f := newPathFaultFixture(t, false)
 	bindings := []model.AccessBinding{}
 	for _, packet := range []bool{false, true} {
@@ -27,7 +31,7 @@ func TestSSHBindingsProxyAndPacketRecoveryRevocation(t *testing.T) {
 			spec.Protocol = "ipv4"
 			spec.Adapters = []string{connectivity.PacketTCPAdapter}
 		}
-		req := bindingRequest{ID: security.RandomID(), Binding: model.AccessBinding{Grant: f.grant.Ref, Access: spec, Profile: connectivity.SSHProfile, PathPolicy: "https", Enabled: true}}
+		req := bindingRequest{ID: security.RandomID(), Binding: model.AccessBinding{Grant: f.grant.Ref, Access: spec, Profile: profile, PathPolicy: "https", Enabled: true}}
 		r := call(f.consumer.Handler(), "POST", "/api/bindings", req, f.local)
 		if r.Code != 200 {
 			t.Fatal(r.Body.String())
@@ -41,7 +45,7 @@ func TestSSHBindingsProxyAndPacketRecoveryRevocation(t *testing.T) {
 	proxy, packet := bindings[0], bindings[1]
 	f.ready(t, bindings...)
 	_, before := f.status(proxy)
-	if before.Path == nil || before.Path.Security != "SSH" || before.Execution.Pipeline.Profile != connectivity.SSHProfile {
+	if before.Path == nil || before.Path.Security != securityName || before.Execution.Pipeline.Profile != profile {
 		t.Fatal("SSH not negotiated", before)
 	}
 	c := accessTestProxy(t, proxy.Access.Listen, "8.8.8.8:443")
@@ -53,7 +57,7 @@ func TestSSHBindingsProxyAndPacketRecoveryRevocation(t *testing.T) {
 	f.blocked.Store(false)
 	f.ready(t, bindings...)
 	_, after := f.status(proxy)
-	if after.Path == nil || after.Path.ID == before.Path.ID || after.Path.Security != "SSH" {
+	if after.Path == nil || after.Path.ID == before.Path.ID || after.Path.Security != securityName {
 		t.Fatal("SSH not rebuilt", after)
 	}
 	c = accessTestProxy(t, proxy.Access.Listen, "8.8.8.8:443")
@@ -79,8 +83,11 @@ func TestSSHBindingsProxyAndPacketRecoveryRevocation(t *testing.T) {
 	}
 }
 func TestSSHProfileRejectsUnsupportedPathAndUDP(t *testing.T) {
+	testServiceStreamUnsupported(t, connectivity.SSHProfile)
+}
+func testServiceStreamUnsupported(t *testing.T, profile string) {
 	s, b := resourceFixture(t)
-	b.Profile = connectivity.SSHProfile
+	b.Profile = profile
 	if p, e := resourceRule(s, b); e != nil || validateExecution(p) != nil {
 		t.Fatal("SSH proxy plan", e)
 	}
@@ -98,6 +105,9 @@ func TestSSHProfileRejectsUnsupportedPathAndUDP(t *testing.T) {
 }
 
 func TestSSHFixedServiceCannotSelectAnotherTarget(t *testing.T) {
+	testServiceStreamFixed(t, connectivity.SSHProfile)
+}
+func testServiceStreamFixed(t *testing.T, profile string) {
 	f := newPathFaultFixture(t, false)
 	target, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -133,7 +143,7 @@ func TestSSHFixedServiceCannotSelectAnotherTarget(t *testing.T) {
 		_, ok := f.consumer.bindings.view.grant(grant.Ref)
 		return ok
 	})
-	request := bindingRequest{ID: security.RandomID(), Binding: model.AccessBinding{Grant: grant.Ref, Profile: connectivity.SSHProfile, PathPolicy: "https", Enabled: true, Access: model.AccessSpec{Mode: "port", Protocol: "tcp", Listen: accessTestAddress(t)}}}
+	request := bindingRequest{ID: security.RandomID(), Binding: model.AccessBinding{Grant: grant.Ref, Profile: profile, PathPolicy: "https", Enabled: true, Access: model.AccessSpec{Mode: "port", Protocol: "tcp", Listen: accessTestAddress(t)}}}
 	r = call(f.consumer.Handler(), "POST", "/api/bindings", request, f.local)
 	if r.Code != 200 {
 		t.Fatal(r.Body.String())
@@ -164,6 +174,9 @@ func TestSSHFixedServiceCannotSelectAnotherTarget(t *testing.T) {
 }
 
 func TestSSHProxyConnectLargeHTTPResponse(t *testing.T) {
+	testServiceStreamLargeHTTP(t, connectivity.SSHProfile)
+}
+func testServiceStreamLargeHTTP(t *testing.T, profile string) {
 	f := newPathFaultFixture(t, false)
 	body := bytes.Repeat([]byte("SSH HTTP response"), 8192)
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(body) }))
@@ -171,7 +184,7 @@ func TestSSHProxyConnectLargeHTTPResponse(t *testing.T) {
 	f.source.exitDial = func(ctx context.Context, network, address string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, backend.Listener.Addr().String())
 	}
-	req := bindingRequest{ID: security.RandomID(), Binding: model.AccessBinding{Grant: f.grant.Ref, Access: model.AccessSpec{Mode: "proxy", Protocol: "http", Listen: accessTestAddress(t), Networks: []string{"tcp"}, Families: []string{"ipv4"}}, Profile: connectivity.SSHProfile, PathPolicy: "https", Enabled: true}}
+	req := bindingRequest{ID: security.RandomID(), Binding: model.AccessBinding{Grant: f.grant.Ref, Access: model.AccessSpec{Mode: "proxy", Protocol: "http", Listen: accessTestAddress(t), Networks: []string{"tcp"}, Families: []string{"ipv4"}}, Profile: profile, PathPolicy: "https", Enabled: true}}
 	r := call(f.consumer.Handler(), "POST", "/api/bindings", req, f.local)
 	if r.Code != 200 {
 		t.Fatal(r.Body.String())
@@ -200,4 +213,18 @@ func TestSSHProxyConnectLargeHTTPResponse(t *testing.T) {
 			t.Fatal("truncated HTTP body", len(got), err)
 		}
 	}
+	proxyURL, _ := url.Parse("http://" + b.Access.Listen)
+	transport := &http.Transport{Proxy: http.ProxyURL(proxyURL)}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+	response, err := client.Get("http://8.8.8.8:443/")
+	if err != nil {
+		t.Fatal("absolute HTTP proxy", err)
+	}
+	got, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil || !bytes.Equal(got, body) {
+		t.Fatal("absolute HTTP body truncated", len(got), err)
+	}
+
 }

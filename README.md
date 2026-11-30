@@ -47,6 +47,7 @@
 - 按域名或独立 IP HTTPS 端口配置反向代理，每个后端单独选择接入节点和内网地址；支持 WebSocket 和流式响应。
 - 加权轮询、按权重的最少活动请求分配、主动健康检查、异常/离线后端剔除。最少连接统计的是 Gateway 正在转发的请求或升级连接，不是底层 TCP 连接池数量。
 - Let's Encrypt HTTP-01、手动 DNS-01 TXT、统一 DNS-01 API 自动验证；DNS-01 支持单域名或通配符证书，签发后自动安装 Nginx TLS 配置。HTTP 和 DNS API 模式支持 Certbot 定时续期。
+- 节点服务可选择 [SSH](docs/guides/ssh-transport.md) 或 [Shadowsocks](docs/guides/shadowsocks-transport.md) 流承载，复用授权、目标策略和本地接入；支持范围与现场验收分别记录。
 - 配置原子持久化；PBKDF2 密码哈希、Secure/HttpOnly 会话、CSRF 校验、登录限流。密钥与凭据不进入源码包。
 
 ## 部署角色与地址约定
@@ -125,7 +126,7 @@ IP 入口使用控制台的 IP 自签名证书，首次访问可能显示证书�
 
 ## 本地开发与部署
 
-需要 Go 1.24+、Python 3、SSH。主程序使用 coder/websocket、yamux、Pion ICE、WireGuard Go 及其用户态网络栈，依赖版本与校验和在 `go.mod`、`go.sum` 中锁定。若本机没有 Go，构建脚本也会使用 `.local/toolchain/go/bin/go`。
+需要 Go 1.25+、Python 3、SSH。主程序使用 coder/websocket、yamux、Pion ICE、WireGuard Go 及其用户态网络栈，依赖版本与校验和在 `go.mod`、`go.sum` 中锁定。若本机没有 Go，构建脚本也会使用 `.local/toolchain/go/bin/go`。
 
 以下命令在项目根目录执行。当前默认部署读取 `.local/current-inventory.json`，独立实验模式只更新当前公网目标。自行部署完整 Gateway / Agent 时，先复制 [inventory.example.json](deploy/examples/inventory.example.json) 到 `.local/inventory.json`，将全部地址和用户占位符改为自己的配置，并准备好两端 SSH 与 sudo 权限。独立安装请使用前面的部署教程。
 

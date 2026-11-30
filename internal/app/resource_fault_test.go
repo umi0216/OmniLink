@@ -265,3 +265,7 @@ func testResourceControlFault(t *testing.T, explicitAccess, persisted bool, prof
 		t.Fatal("expired grant not actively closed")
 	}
 }
+
+func TestShadowsocksPublishedGrantSurvivesControlFaultUntilLeaseExpiry(t *testing.T) {
+	testResourceControlFault(t, true, true, connectivity.ShadowsocksProfile)
+}

@@ -44,7 +44,7 @@ WireGuard 地址和实际局域网地址是两回事。隧道地址必须避开�
 
 ## 2. 在工作区制作同一份安装包
 
-以下在开发机的项目根目录执行，需要 Go 1.24+、Python 3、tar。将 `/path/to/stun_turn` 替换为你的源码目录。编译脚本也能使用项目已有的 `.local/toolchain/go/bin/go`。
+以下在开发机的项目根目录执行，需要 Go 1.25+、Python 3、tar。将 `/path/to/stun_turn` 替换为你的源码目录。编译脚本也能使用项目已有的 `.local/toolchain/go/bin/go`。
 
 ```bash
 cd /path/to/stun_turn

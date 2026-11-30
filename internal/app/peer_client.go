@@ -425,6 +425,10 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 	}
 	description := connectivity.Description{PublicKey: key.Public()}
 	var sshKey *connectivity.SSHKey
+	streamOnly := connectivity.RequiresStreamPath(peerProfile(rule))
+	if streamOnly && hello.Config.Mode != "" && hello.Config.Mode != "auto" && hello.Config.Mode != "https" {
+		return errors.New("selected protocol requires a stream path")
+	}
 	if peerProfile(rule) == connectivity.SSHProfile {
 		if hello.Config.Mode != "" && hello.Config.Mode != "auto" && hello.Config.Mode != "https" {
 			return errors.New("SSH requires a stream path")
@@ -439,7 +443,7 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 	var agent *ice.Agent
 	var ic *ice.Conn
 	preferRelay = preferRelay && (hello.Config.Mode == "auto" || hello.Config.Mode == "")
-	if sshKey == nil && hello.Config.Mode != "https" && !preferRelay {
+	if !streamOnly && hello.Config.Mode != "https" && !preferRelay {
 		agent, err = connectivity.NewICE(hello.Config)
 		if err == nil {
 			defer agent.Close()
@@ -502,6 +506,17 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 		}
 		stop()
 		return m.servePeerSSH(ctx, rule, provider, peerStreamConn(ctx, ws), sshKey, remote.ProtocolKey, key.Public()[:16])
+	}
+	if peerProfile(rule) == connectivity.ShadowsocksProfile {
+		if decision.ICE {
+			return errors.New("Shadowsocks stream profile cannot use a datagram path")
+		}
+		secret, e := connectivity.ShadowsocksSecret(key, remote.PublicKey, description.ExecutionPlan)
+		if e != nil {
+			return e
+		}
+		stop()
+		return m.servePeerShadowsocks(ctx, rule, provider, peerStreamConn(ctx, ws), secret, key.Public()[:16])
 	}
 	var datagrams io.ReadWriteCloser
 	relay := &wsDatagrams{ctx: ctx, conn: ws, fail: cancel}

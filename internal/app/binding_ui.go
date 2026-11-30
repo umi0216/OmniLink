@@ -83,19 +83,24 @@ func bindingChoices(state *resourceState, g model.AccessGrant, consumer string) 
 	}
 	if service.Definition.Kind != "network" {
 		original := append([]bindingChoice(nil), choices...)
-		for _, choice := range original {
-			choice.ID += "-ssh"
-			choice.Profile = connectivity.SSHProfile
-			if !choice.Configurable {
-				b := model.AccessBinding{Schema: 1, Ref: model.ResourceRef{Network: state.Network, ID: security.RandomID(), Revision: security.RandomID()}, Grant: g.Ref, Consumer: consumer, Access: choice.Access, Profile: choice.Profile, PathPolicy: "https", Enabled: true}
-				_, err := resourceRule(state, b)
-				choice.Supported = err == nil
-				choice.Reason = ""
-				if err != nil {
-					choice.Reason = err.Error()
+		for _, profile := range []struct{ id, suffix string }{{connectivity.SSHProfile, "-ssh"}, {connectivity.ShadowsocksProfile, "-ss"}} {
+			for _, choice := range original {
+				choice.ID += profile.suffix
+				choice.Profile = profile.id
+				if profile.id == connectivity.SSHProfile && choice.Access.Mode == "dns" {
+					choice.Configurable = false
 				}
+				if !choice.Configurable {
+					b := model.AccessBinding{Schema: 1, Ref: model.ResourceRef{Network: state.Network, ID: security.RandomID(), Revision: security.RandomID()}, Grant: g.Ref, Consumer: consumer, Access: choice.Access, Profile: choice.Profile, PathPolicy: "https", Enabled: true}
+					_, err := resourceRule(state, b)
+					choice.Supported = err == nil
+					choice.Reason = ""
+					if err != nil {
+						choice.Reason = err.Error()
+					}
+				}
+				choices = append(choices, choice)
 			}
-			choices = append(choices, choice)
 		}
 	}
 	return choices
