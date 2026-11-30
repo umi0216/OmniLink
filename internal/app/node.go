@@ -64,6 +64,7 @@ func (m *ClientManager) peerReport() peerReport {
 		_, capability, _ := connectivity.LegacyCapability(protocol)
 		r.ExecutionCapabilities = append(r.ExecutionCapabilities, capability)
 	}
+	r.ExecutionCapabilities = append(r.ExecutionCapabilities, connectivity.SSHCapabilities()...)
 	_, packetCapability := connectivity.PacketCapability()
 	r.ExecutionCapabilities = append(r.ExecutionCapabilities, packetCapability)
 	r.ExecutionCapabilities = append(r.ExecutionCapabilities, connectivity.PacketTCPCapability())

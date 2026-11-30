@@ -77,9 +77,13 @@ func grantTestResource(t *testing.T, g *Gateway, auth map[string]string, ref mod
 	}
 	return grant
 }
-func bindTestResource(t *testing.T, m *ClientManager, auth map[string]string, grant model.AccessGrant, spec model.AccessSpec) model.AccessBinding {
+func bindTestResource(t *testing.T, m *ClientManager, auth map[string]string, grant model.AccessGrant, spec model.AccessSpec, profiles ...string) model.AccessBinding {
 	t.Helper()
-	req := bindingRequest{ID: security.RandomID(), Binding: model.AccessBinding{Name: "local-access", Grant: grant.Ref, Access: spec, Profile: "omnilink-wireguard-v1", PathPolicy: "https", Enabled: true}}
+	profile := "omnilink-wireguard-v1"
+	if len(profiles) > 0 {
+		profile = profiles[0]
+	}
+	req := bindingRequest{ID: security.RandomID(), Binding: model.AccessBinding{Name: "local-access", Grant: grant.Ref, Access: spec, Profile: profile, PathPolicy: "https", Enabled: true}}
 	r := call(m.Handler(), "POST", "/api/bindings", req, auth)
 	if r.Code != 200 {
 		t.Fatal("bind", r.Body.String())

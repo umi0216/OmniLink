@@ -424,10 +424,22 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 		return err
 	}
 	description := connectivity.Description{PublicKey: key.Public()}
+	var sshKey *connectivity.SSHKey
+	if peerProfile(rule) == connectivity.SSHProfile {
+		if hello.Config.Mode != "" && hello.Config.Mode != "auto" && hello.Config.Mode != "https" {
+			return errors.New("SSH requires a stream path")
+		}
+		sshKey, err = connectivity.NewSSHKey()
+		if err != nil {
+			return err
+		}
+		description.ProtocolKey = sshKey.Public()
+	}
+
 	var agent *ice.Agent
 	var ic *ice.Conn
 	preferRelay = preferRelay && (hello.Config.Mode == "auto" || hello.Config.Mode == "")
-	if hello.Config.Mode != "https" && !preferRelay {
+	if sshKey == nil && hello.Config.Mode != "https" && !preferRelay {
 		agent, err = connectivity.NewICE(hello.Config)
 		if err == nil {
 			defer agent.Close()
@@ -484,6 +496,13 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 			result = &peerPathFailure{result}
 		}
 	}()
+	if sshKey != nil {
+		if decision.ICE {
+			return errors.New("SSH datagram path is unsupported")
+		}
+		stop()
+		return m.servePeerSSH(ctx, rule, provider, websocket.NetConn(ctx, ws, websocket.MessageBinary), sshKey, remote.ProtocolKey, key.Public()[:16])
+	}
 	var datagrams io.ReadWriteCloser
 	relay := &wsDatagrams{ctx: ctx, conn: ws, fail: cancel}
 	since := time.Now()

@@ -24,7 +24,10 @@ func TestAccessBindingSurvivesControlFaultUntilLeaseExpiry(t *testing.T) {
 func TestPublishedGrantNewLocalBindingWithoutQuorum(t *testing.T) {
 	testResourceControlFault(t, true, true)
 }
-func testResourceControlFault(t *testing.T, explicitAccess, persisted bool) {
+func TestSSHPublishedGrantSurvivesControlFaultUntilLeaseExpiry(t *testing.T) {
+	testResourceControlFault(t, true, true, connectivity.SSHProfile)
+}
+func testResourceControlFault(t *testing.T, explicitAccess, persisted bool, profiles ...string) {
 	ctx, gs, servers, stop := replicatedCoordinators(t)
 	for _, g := range gs {
 		g.config.ResourceContracts = true
@@ -113,7 +116,7 @@ func testResourceControlFault(t *testing.T, explicitAccess, persisted bool) {
 			defer dest.bindings.mu.Unlock()
 			return dest.bindings.view != nil && len(dest.bindings.view.Grants) == 1
 		})
-		binding := bindTestResource(t, dest, clientLogin(t, dest), grant, *rule.Access)
+		binding := bindTestResource(t, dest, clientLogin(t, dest), grant, *rule.Access, profiles...)
 		rule, err = resourceRule(gs[0].store.snapshot().Resources, binding)
 		if err != nil {
 			t.Fatal(err)
@@ -193,7 +196,7 @@ func testResourceControlFault(t *testing.T, explicitAccess, persisted bool) {
 			t.Fatal("minority allocated new source addresses")
 		}
 		spec := model.AccessSpec{Mode: "packet-listener", Protocol: "ipv4", Listen: accessTestAddress(t), Networks: []string{"tcp"}, Families: []string{"ipv4"}, Adapters: []string{connectivity.PacketTCPAdapter}}
-		binding := bindTestResource(t, dest, clientLogin(t, dest), grant, spec)
+		binding := bindTestResource(t, dest, clientLogin(t, dest), grant, spec, profiles...)
 		derived, e := resourceRule(gs[0].store.snapshot().Resources, binding)
 		if e != nil {
 			t.Fatal(e)

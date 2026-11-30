@@ -32,12 +32,36 @@ func (m *ClientManager) accessPolicy(rule PeerRule) *egress.Enforcer {
 		return []model.Service{*rule.ServicePolicy}, nil
 	}}
 }
+
+// Protocol adapters provide stream/target primitives; acquisition, budgets,
+// source validation and current authorization remain in this shared factory.
+type accessTransport struct {
+	OpenStream func(context.Context) (net.Conn, error)
+	DialTarget func(context.Context, string) (net.Conn, error)
+}
+
 func (m *ClientManager) newAccessSession(rule PeerRule, tunnel *connectivity.WireGuard) *access.Session {
+	return m.newAccessWithTransport(rule, accessTransport{OpenStream: func(ctx context.Context) (net.Conn, error) {
+		return tunnel.Net.DialContextTCPAddrPort(ctx, netip.AddrPortFrom(connectivity.GatewayIP, connectivity.TunnelPort))
+	}})
+}
+func (m *ClientManager) newAccessWithTransport(rule PeerRule, transport accessTransport) *access.Session {
 	policy := m.accessPolicy(rule)
 	pool := budget.New(model.ResourceLimits{Sessions: 128, ByPayload: map[model.Payload]int{model.Stream: 128, model.Packet: 32}})
 	check := func(network, address string) error { return policy.Check(network, address, netip.Addr{}) }
-	open := func(ctx context.Context) (net.Conn, error) {
-		return tunnel.Net.DialContextTCPAddrPort(ctx, netip.AddrPortFrom(connectivity.GatewayIP, connectivity.TunnelPort))
+	open := transport.OpenStream
+	dialTarget := transport.DialTarget
+	if dialTarget == nil {
+		dialTarget = func(ctx context.Context, address string) (net.Conn, error) {
+			if open == nil {
+				return nil, errors.New("target stream transport unavailable")
+			}
+			out, err := open(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return egress.Request(ctx, out, address)
+		}
 	}
 	session := &access.Session{Spec: *rule.Access, Check: check, CheckSource: m.sourceCheck(rule)}
 	if rule.Access.DNS != nil && len(rule.Access.DNS.Routes) > 0 {
@@ -62,13 +86,8 @@ func (m *ClientManager) newAccessSession(rule PeerRule, tunnel *connectivity.Wir
 		}()
 		setup, cancel := context.WithTimeout(ctx, 12*time.Second)
 		defer cancel()
-		out, err := open(setup)
-		if err != nil {
-			return nil, err
-		}
-		// Keep the original name: DNS resolution and final policy enforcement belong
-		// to A. Resolving here would lose domain authorization and permit DNS drift.
-		out, err = egress.Request(setup, out, address)
+		// Keep the original name: resolution and pinned policy belong to A.
+		out, err := dialTarget(setup, address)
 		if err != nil {
 			return nil, err
 		}
@@ -79,7 +98,7 @@ func (m *ClientManager) newAccessSession(rule PeerRule, tunnel *connectivity.Wir
 		ok = true
 		return stream.Guard(ctx, out, func() error { return check(network, address) }, release), nil
 	}
-	if rule.Execution.Pipeline.Encoding == "ipv4-packet-v2" || rule.Execution.Pipeline.Encoding == "ip-packet-v3" {
+	if open != nil && (rule.Execution.Pipeline.Encoding == "ipv4-packet-v2" || rule.Execution.Pipeline.Encoding == "ip-packet-v3") {
 		session.DialPackets = func(ctx context.Context) (packet.Endpoint, error) {
 			live := func() error { _, err := policy.Current(); return err }
 			if err := live(); err != nil {

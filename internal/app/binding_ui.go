@@ -81,6 +81,23 @@ func bindingChoices(state *resourceState, g model.AccessGrant, consumer string) 
 		// resolver IP, port and family are checked by the normal preview/save path.
 		choices = append(choices, bindingChoice{ID: "dns", Label: "DNS", Configurable: true, Reason: "需要配置解析上游并预览", Access: model.AccessSpec{Mode: "dns", Protocol: "tls", Listen: "127.0.0.1:11053", Networks: []string{"tcp"}}})
 	}
+	if service.Definition.Kind != "network" {
+		original := append([]bindingChoice(nil), choices...)
+		for _, choice := range original {
+			choice.ID += "-ssh"
+			choice.Profile = connectivity.SSHProfile
+			if !choice.Configurable {
+				b := model.AccessBinding{Schema: 1, Ref: model.ResourceRef{Network: state.Network, ID: security.RandomID(), Revision: security.RandomID()}, Grant: g.Ref, Consumer: consumer, Access: choice.Access, Profile: choice.Profile, PathPolicy: "https", Enabled: true}
+				_, err := resourceRule(state, b)
+				choice.Supported = err == nil
+				choice.Reason = ""
+				if err != nil {
+					choice.Reason = err.Error()
+				}
+			}
+			choices = append(choices, choice)
+		}
+	}
 	return choices
 }
 func (m *ClientManager) bindingOptions(w http.ResponseWriter, r *http.Request) {

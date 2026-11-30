@@ -351,6 +351,9 @@ func validBindingShape(b model.AccessBinding) error {
 	if b.Schema != 1 || !validResourceRef(b.Ref) || !validResourceRef(b.Grant) || b.Ref.Network != b.Grant.Network || b.Consumer == "" || len(b.Consumer) > 100 || len(b.Name) > 100 || !connectivity.ValidAccessProfile(b.Profile, b.Access) || !connectivity.ValidMode(b.PathPolicy) {
 		return errors.New("invalid binding identity or profile")
 	}
+	if b.Profile == connectivity.SSHProfile && b.PathPolicy != "auto" && b.PathPolicy != "https" {
+		return errors.New("SSH 当前需要 HTTPS 流路径")
+	}
 	a := b.Access
 	if a.Mode != "dns" && a.DNS != nil {
 		return errors.New("DNS settings require DNS access")

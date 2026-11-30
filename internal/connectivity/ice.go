@@ -23,6 +23,7 @@ type ICEConfig struct {
 	IncludeLoopback bool     `json:"-"`
 }
 type Description struct {
+	ProtocolKey    string   `json:"protocol_key,omitempty"`
 	BulkPathHealth bool     `json:"path_bulk_health_v1,omitempty"`
 	PathHealth     bool     `json:"path_health_v1,omitempty"`
 	ExecutionPlan  string   `json:"execution_plan,omitempty"`

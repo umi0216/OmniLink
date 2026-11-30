@@ -1,0 +1,159 @@
+package app
+
+import (
+	"encoding/json"
+	"io"
+	"net"
+	"testing"
+	"time"
+
+	"stunturn/internal/connectivity"
+	"stunturn/internal/model"
+	"stunturn/internal/security"
+)
+
+func TestSSHBindingsProxyAndPacketRecoveryRevocation(t *testing.T) {
+	f := newPathFaultFixture(t, false)
+	bindings := []model.AccessBinding{}
+	for _, packet := range []bool{false, true} {
+		spec := model.AccessSpec{Mode: "proxy", Protocol: "http", Listen: accessTestAddress(t), Networks: []string{"tcp"}, Families: []string{"ipv4"}}
+		if packet {
+			spec.Mode = "packet-listener"
+			spec.Protocol = "ipv4"
+			spec.Adapters = []string{connectivity.PacketTCPAdapter}
+		}
+		req := bindingRequest{ID: security.RandomID(), Binding: model.AccessBinding{Grant: f.grant.Ref, Access: spec, Profile: connectivity.SSHProfile, PathPolicy: "https", Enabled: true}}
+		r := call(f.consumer.Handler(), "POST", "/api/bindings", req, f.local)
+		if r.Code != 200 {
+			t.Fatal(r.Body.String())
+		}
+		var b model.AccessBinding
+		if e := json.Unmarshal(r.Body.Bytes(), &b); e != nil {
+			t.Fatal(e)
+		}
+		bindings = append(bindings, b)
+	}
+	proxy, packet := bindings[0], bindings[1]
+	f.ready(t, bindings...)
+	_, before := f.status(proxy)
+	if before.Path == nil || before.Path.Security != "SSH" || before.Execution.Pipeline.Profile != connectivity.SSHProfile {
+		t.Fatal("SSH not negotiated", before)
+	}
+	c := accessTestProxy(t, proxy.Access.Listen, "8.8.8.8:443")
+	accessTestEcho(t, c, "ssh actual proxy")
+	c.Close()
+	faultPacketEcho(t, f.ctx, packet, "same grant TCP packet adaptation over SSH")
+	f.cut()
+	faultEventually(t, 8*time.Second, func() bool { d, _ := f.status(proxy); return d.Code != "ready" })
+	f.blocked.Store(false)
+	f.ready(t, bindings...)
+	_, after := f.status(proxy)
+	if after.Path == nil || after.Path.ID == before.Path.ID || after.Path.Security != "SSH" {
+		t.Fatal("SSH not rebuilt", after)
+	}
+	c = accessTestProxy(t, proxy.Access.Listen, "8.8.8.8:443")
+	accessTestEcho(t, c, "SSH after path recovery")
+	defer c.Close()
+	r := call(f.gateway.ConsoleHandler(), "DELETE", "/api/resources/grants/"+f.grant.Ref.ID, nil, f.admin)
+	if r.Code != 200 {
+		t.Fatal(r.Body.String())
+	}
+	faultEventually(t, 8*time.Second, func() bool { d, _ := f.status(proxy); return d.Code == "grant_revoked" })
+	c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, e := c.Read(make([]byte, 1)); e == nil {
+		t.Fatal("revoked stream accepted")
+	} else if n, ok := e.(net.Error); ok && n.Timeout() {
+		t.Fatal("revoked idle stream left open")
+	}
+	for _, b := range bindings {
+		conn, e := net.DialTimeout("tcp", b.Access.Listen, time.Second)
+		if e == nil {
+			conn.Close()
+			t.Fatal("revoked acquisition still listening")
+		}
+	}
+}
+func TestSSHProfileRejectsUnsupportedPathAndUDP(t *testing.T) {
+	s, b := resourceFixture(t)
+	b.Profile = connectivity.SSHProfile
+	if p, e := resourceRule(s, b); e != nil || validateExecution(p) != nil {
+		t.Fatal("SSH proxy plan", e)
+	}
+	for _, path := range []string{"direct", "turn-udp", "turn-tcp", "turn-tls"} {
+		b.PathPolicy = path
+		if validBindingShape(b) == nil {
+			t.Fatal("SSH falsely claimed datagram path", path)
+		}
+	}
+	b.PathPolicy = "https"
+	b.Access.Networks = []string{"tcp", "udp"}
+	if _, e := resourceRule(s, b); e == nil {
+		t.Fatal("SSH silently dropped UDP")
+	}
+}
+
+func TestSSHFixedServiceCannotSelectAnotherTarget(t *testing.T) {
+	f := newPathFaultFixture(t, false)
+	target, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c, e := target.Accept()
+		if e == nil {
+			defer c.Close()
+			io.Copy(c, c)
+		}
+	}()
+	defer func() { target.Close(); <-done }()
+
+	r := call(f.source.Handler(), "POST", "/api/services", model.Service{Name: "fixed SSH service", Kind: "tcp", Target: target.Addr().String(), Enabled: true}, clientLogin(t, f.source))
+	if r.Code != 200 {
+		t.Fatal(r.Body.String())
+	}
+	var service model.Service
+	for _, s := range f.source.peering.report().Services {
+		if s.Kind == "tcp" {
+			service = s
+		}
+	}
+	ref := publishTestResource(t, f.source, service.ID)
+	grant := grantTestResource(t, f.gateway, f.admin, ref, f.consumer.snapshot().NodeID)
+	faultEventually(t, 8*time.Second, func() bool {
+		f.consumer.bindings.mu.Lock()
+		defer f.consumer.bindings.mu.Unlock()
+		_, ok := f.consumer.bindings.view.grant(grant.Ref)
+		return ok
+	})
+	request := bindingRequest{ID: security.RandomID(), Binding: model.AccessBinding{Grant: grant.Ref, Profile: connectivity.SSHProfile, PathPolicy: "https", Enabled: true, Access: model.AccessSpec{Mode: "port", Protocol: "tcp", Listen: accessTestAddress(t)}}}
+	r = call(f.consumer.Handler(), "POST", "/api/bindings", request, f.local)
+	if r.Code != 200 {
+		t.Fatal(r.Body.String())
+	}
+	var b model.AccessBinding
+	if e := json.Unmarshal(r.Body.Bytes(), &b); e != nil {
+		t.Fatal(e)
+	}
+	f.ready(t, b)
+	c, e := net.Dial("tcp", b.Access.Listen)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer c.Close()
+	accessTestEcho(t, c, "SSH fixed service")
+	f.source.peering.mu.Lock()
+	var rule PeerRule
+	for _, p := range f.source.peering.rules {
+		if p.Binding != nil && *p.Binding == b.Ref {
+			rule = p
+		}
+	}
+	f.source.peering.mu.Unlock()
+	if out, e := f.source.dialPeerTarget(f.ctx, rule, "1.1.1.1:443"); e == nil {
+		out.Close()
+		t.Fatal("fixed service changed target")
+	}
+}
