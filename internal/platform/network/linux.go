@@ -86,6 +86,9 @@ func (l *Linux) Validate(r Request) error {
 	if err := l.validateCapture(r); err != nil {
 		return err
 	}
+	if err := validateSelectionSpec(r, l.uid); err != nil {
+		return err
+	}
 	interfaces := map[string]bool{}
 	mtus := map[string]int{}
 	tables := map[int]RouteSpec{}
@@ -246,7 +249,8 @@ func (l *Linux) Validate(r Request) error {
 				continue
 			}
 			p, e := prefix(s.Destination)
-			if !s.Mesh && (bypassPriority[family] == 0 || s.Priority <= bypassPriority[family]) {
+			sourceCapture := r.Capture != nil && r.Capture.Scope == "sources" && s.Source != ""
+			if !s.Mesh && !sourceCapture && (bypassPriority[family] == 0 || s.Priority <= bypassPriority[family]) {
 				return errors.New("PBR requires a preceding service-UID bypass")
 			}
 			if e != nil || p.Bits() == 0 && r.Capture == nil || !privateTable(s.Priority) || rules[s.Priority] {
@@ -322,11 +326,11 @@ func (l *Linux) Validate(r Request) error {
 	return ValidateProviderReturns(r)
 }
 func (l *Linux) Keys(r Request) []string {
-	keys := []string{}
+	keys := selectionKeys(r.Selection)
 	if _, ok := DNSResource(r.Resources); ok {
 		keys = append(keys, "dns:local-port53")
 	}
-	if r.Capture != nil {
+	if r.Capture != nil && r.Capture.Scope != "sources" {
 		keys = append(keys, "capture:local-default")
 	}
 	for _, v := range r.Resources {
@@ -442,30 +446,11 @@ func number(v any, n int) bool { return fmt.Sprint(v) == strconv.Itoa(n) }
 func (l *Linux) links(ctx context.Context) ([]linkRecord, error) {
 	return queryRows[linkRecord](ctx, l, "-N", "-d", "-j", "link", "show")
 }
-func familyOf(prefix string) string {
-	if strings.Contains(prefix, ":") {
-		return "ipv6"
-	}
-	return "ipv4"
-}
 func familyFlag(family string) string {
 	if family == "ipv6" {
 		return "-6"
 	}
 	return "-4"
-}
-func ruleFamily(s RuleSpec) string {
-	f := s.Family
-	if f == "" {
-		if s.BypassService {
-			return "ipv4"
-		}
-		f = familyOf(s.Destination)
-	}
-	if f != "ipv4" && f != "ipv6" || !s.BypassService && f != familyOf(s.Destination) {
-		return ""
-	}
-	return f
 }
 func (l *Linux) routes(ctx context.Context) ([]routeRecord, error) {
 	var all []routeRecord
@@ -538,6 +523,13 @@ func (l *Linux) Check(ctx context.Context, r Request) error {
 	rules, e := l.rules(ctx)
 	if e != nil {
 		return e
+	}
+	if r.Selection != nil {
+		for _, rule := range rules {
+			if rule.Priority >= r.Selection.Priority && rule.Priority < r.Selection.Priority+r.Selection.Capacity {
+				return errors.New("destination selection priority window is in use")
+			}
+		}
 	}
 	type addr struct {
 		Local string `json:"local"`

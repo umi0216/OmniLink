@@ -22,7 +22,7 @@ func (m *ClientManager) networkAPI(w http.ResponseWriter, r *http.Request) {
 	if action == "" {
 		action = "status"
 	}
-	if action == "lease" {
+	if action == "lease" || action == "select" {
 		httpx.Error(w, 403, errors.New("内核许可仅由授权执行器续期"))
 		return
 	}
@@ -121,6 +121,32 @@ func (m *ClientManager) validateNetworkBinding(r network.Request) error {
 	defer m.bindings.mu.Unlock()
 	if m.bindings.view == nil || !m.bindings.lease.Valid(time.Now()) {
 		return errors.New("接入授权不可用")
+	}
+	if r.Capture != nil {
+		for _, peer := range r.Capture.Peers {
+			found := false
+			for _, b := range m.bindings.disk.Bindings {
+				if b.Ref.Network != r.Owner.Network || b.Ref.Network != peer.Reference.Owner.Network || b.Ref.ID != peer.Reference.Owner.Binding || b.Ref.Revision != peer.Revision || b.Consumer != node || peer.Reference.Owner.Node != node || !b.Enabled || b.Access.Mode != "packet-listener" {
+					continue
+				}
+				rule, err := resourceRule(m.bindings.view, b)
+				if err != nil || rule.Sources == nil {
+					continue
+				}
+				allowed, err := model.ParseSourceSet(rule.Sources.Prefixes)
+				if err != nil {
+					continue
+				}
+				selected, err := model.ParseSourceSet(peer.Sources)
+				if err == nil && allowed.Contains(selected) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return errors.New("其他出口的接入修订或源地址授权已失效")
+			}
+		}
 	}
 	for _, b := range m.bindings.disk.Bindings {
 		if b.Ref.Network != r.Owner.Network || b.Ref.ID != r.Owner.Binding || b.Ref.Revision != r.Revision || b.Consumer != node {

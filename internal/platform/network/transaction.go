@@ -75,12 +75,13 @@ func (m *Transactions) RestoreSafety(ctx context.Context) error {
 }
 
 type transaction struct {
-	Request   Request   `json:"request"`
-	Token     string    `json:"token"`
-	Phase     string    `json:"phase"`
-	Attempted int       `json:"attempted"`
-	Deadline  time.Time `json:"deadline"`
-	Error     string    `json:"error,omitempty"`
+	Selections map[string]selectedAddress `json:"selections,omitempty"`
+	Request    Request                    `json:"request"`
+	Token      string                     `json:"token"`
+	Phase      string                     `json:"phase"`
+	Attempted  int                        `json:"attempted"`
+	Deadline   time.Time                  `json:"deadline"`
+	Error      string                     `json:"error,omitempty"`
 }
 type ledger struct {
 	Schema     int                     `json:"schema"`
@@ -141,6 +142,9 @@ func Open(directory string, driver Driver, confirmTimeout time.Duration) (*Trans
 			if t == nil || k != ownerKey(t.Request.Owner) || ValidateRequest(t.Request) != nil || driver.Validate(t.Request) != nil || !validToken(t.Token) || t.Attempted < 0 || t.Attempted > len(t.Request.Resources) {
 				return fail(errors.New("invalid network recovery record"))
 			}
+			if err = validateSelectionJournal(t); err != nil {
+				return fail(err)
+			}
 			switch t.Phase {
 			case "applying", "pending", "confirmed", "recovering", "recovery_failed":
 			default:
@@ -179,6 +183,9 @@ func (m *Transactions) validate(r Request) error {
 		return err
 	}
 	if err := m.driver.Validate(r); err != nil {
+		return err
+	}
+	if err := m.validateDependencies(r); err != nil {
 		return err
 	}
 	if len(m.state.Entries) >= 256 {
@@ -231,6 +238,9 @@ func (m *Transactions) Plan(ctx context.Context, r Request) (Plan, error) {
 	if err = m.driver.Check(ctx, r); err != nil {
 		return Plan{}, err
 	}
+	if err = m.checkDependencies(ctx, r); err != nil {
+		return Plan{}, err
+	}
 	p := Plan{Request: r, BaseRevision: strconv.FormatUint(m.state.Generation, 10), ExpiresAt: m.now().Add(2 * time.Minute)}
 	kinds := map[Kind]bool{}
 	for _, v := range r.Resources {
@@ -249,6 +259,12 @@ func (m *Transactions) status(t *transaction, o Owner) Status {
 		return s
 	}
 	s.Phase = t.Phase
+	s.Selection = t.Request.Selection
+	for _, v := range t.Selections {
+		if v.Applied {
+			s.Selected = append(s.Selected, v.AddressSelection)
+		}
+	}
 	s.Transaction = t.Token
 	s.Error = t.Error
 	s.Owned = append(s.Owned, t.Request.Resources[:t.Attempted]...)
@@ -278,6 +294,9 @@ func (m *Transactions) Apply(ctx context.Context, p Plan) (Status, error) {
 		return Status{}, err
 	}
 	if err := m.driver.Check(ctx, p.Request); err != nil {
+		return Status{}, err
+	}
+	if err := m.checkDependencies(ctx, p.Request); err != nil {
 		return Status{}, err
 	}
 	var token [32]byte
@@ -375,6 +394,9 @@ func (m *Transactions) Recover(ctx context.Context, o Owner, token string) (Stat
 	if t == nil || t.Token != token {
 		return Status{}, errors.New("network transaction does not match")
 	}
+	if m.hasDependents(o, token) {
+		return m.status(t, o), errors.New("release dependent default capture before removing this packet interface")
+	}
 	err := m.rollbackLocked(ctx, key)
 	return m.status(m.state.Entries[key], o), err
 }
@@ -393,6 +415,11 @@ func (m *Transactions) rollbackLocked(ctx context.Context, key string) error {
 			t.Error = err.Error()
 			return errors.Join(err, m.persist())
 		}
+	}
+	if err := m.pruneSelections(ctx, t, true); err != nil {
+		t.Phase = "recovery_failed"
+		t.Error = err.Error()
+		return errors.Join(err, m.persist())
 	}
 	// Stop at the first ambiguous object; removing its dependencies could damage
 	// the foreign configuration. Keep both the ledger and remaining resources.
@@ -430,6 +457,10 @@ func (m *Transactions) Reconcile(ctx context.Context, startup bool) error {
 	for key, t := range m.state.Entries {
 		if t.Phase == "confirmed" {
 			issue := ""
+			if err := m.pruneSelections(ctx, t, false); err != nil {
+				issue = err.Error()
+				result = errors.Join(result, err)
+			}
 			if d, ok := m.driver.(SafetyRestoringDriver); ok {
 				if err := d.RestoreSafety(ctx, t.Request.Owner, t.Token, t.Request); err != nil {
 					issue = err.Error()
@@ -444,6 +475,15 @@ func (m *Transactions) Reconcile(ctx context.Context, startup bool) error {
 					issue = err.Error()
 					result = errors.Join(result, err)
 					break
+				}
+			}
+			if issue == "" {
+				for _, v := range t.Selections {
+					if err := m.driver.Verify(ctx, t.Request.Owner, t.Token, selectionResource(t.Request, v)); err != nil {
+						issue = err.Error()
+						result = errors.Join(result, err)
+						break
+					}
 				}
 			}
 			if t.Error != issue {

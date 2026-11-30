@@ -41,12 +41,13 @@ type Resource struct {
 	Spec json.RawMessage `json:"spec"`
 }
 type Request struct {
-	Capture     *CaptureSpec `json:"capture,omitempty"`
-	Mesh        bool         `json:"mesh,omitempty"`
-	KernelGuard bool         `json:"kernel_guard,omitempty"`
-	Owner       Owner        `json:"owner"`
-	Revision    string       `json:"revision"`
-	Resources   []Resource   `json:"resources"`
+	Selection   *SelectionSpec `json:"selection,omitempty"`
+	Capture     *CaptureSpec   `json:"capture,omitempty"`
+	Mesh        bool           `json:"mesh,omitempty"`
+	KernelGuard bool           `json:"kernel_guard,omitempty"`
+	Owner       Owner          `json:"owner"`
+	Revision    string         `json:"revision"`
+	Resources   []Resource     `json:"resources"`
 }
 type Plan struct {
 	Request      Request   `json:"request"`
@@ -56,13 +57,15 @@ type Plan struct {
 	ExpiresAt    time.Time `json:"expires_at"`
 }
 type Status struct {
-	Owner           Owner      `json:"owner"`
-	AppliedRevision string     `json:"applied_revision"`
-	Owned           []Resource `json:"owned"`
-	Error           string     `json:"error,omitempty"`
-	Phase           string     `json:"phase"`
-	Transaction     string     `json:"transaction,omitempty"`
-	ConfirmBefore   *time.Time `json:"confirm_before,omitempty"`
+	Selection       *SelectionSpec     `json:"selection,omitempty"`
+	Selected        []AddressSelection `json:"selected,omitempty"`
+	Owner           Owner              `json:"owner"`
+	AppliedRevision string             `json:"applied_revision"`
+	Owned           []Resource         `json:"owned"`
+	Error           string             `json:"error,omitempty"`
+	Phase           string             `json:"phase"`
+	Transaction     string             `json:"transaction,omitempty"`
+	ConfirmBefore   *time.Time         `json:"confirm_before,omitempty"`
 }
 
 // Implementations must persist an ownership/recovery journal before applying,

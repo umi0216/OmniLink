@@ -35,6 +35,12 @@ func (l *Linux) validateCapture(r Request) error {
 		}
 		return nil
 	}
+	if r.Capture.Scope == "sources" {
+		return l.validateSourceCapture(r)
+	}
+	if r.Capture.Scope != "" || len(r.Capture.Sources) != 0 {
+		return errors.New("unsupported capture scope")
+	}
 	if !l.capture || !r.KernelGuard || r.Mesh {
 		return errors.New("default capture requires explicit helper opt-in and guarded local Packet binding")
 	}
@@ -195,7 +201,7 @@ func parseCaptureSockets(b []byte) ([]captureSocket, error) {
 	return out, nil
 }
 func (l *Linux) checkCaptureManagement(ctx context.Context, r Request) error {
-	if r.Capture == nil {
+	if r.Capture == nil || r.Capture.Scope == "sources" {
 		return nil
 	}
 	var sockets []captureSocket

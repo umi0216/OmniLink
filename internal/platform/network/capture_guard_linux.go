@@ -6,6 +6,9 @@ package network
 // It never accepts an arbitrary established connection: permission is checked
 // on each packet, and a pre-existing application socket cannot escape capture.
 func captureObjects(s GuardSpec, table string, serviceUID int) []nftObject {
+	if s.Capture.Scope == "sources" {
+		return sourceCaptureObjects(s, table)
+	}
 	o := []nftObject{{"chain": nftObject{"family": "inet", "table": table, "name": "capture", "type": "filter", "hook": "output", "prio": 300, "policy": "accept"}}}
 	rule := func(expr ...any) {
 		o = append(o, nftObject{"rule": nftObject{"family": "inet", "table": table, "chain": "capture", "expr": expr}})
@@ -33,6 +36,19 @@ func captureObjects(s GuardSpec, table string, serviceUID int) []nftObject {
 	rule(nftMatch(nftPayload("ip", "daddr"), "255.255.255.255", "=="), nftMatch(nftPayload("udp", "sport"), 68, "=="), nftMatch(nftPayload("udp", "dport"), 67, "=="), ret)
 	rule(nftMatch(nftPayload("ip6", "daddr"), "ff02::1:2", "=="), nftMatch(nftPayload("udp", "sport"), 546, "=="), nftMatch(nftPayload("udp", "dport"), 547, "=="), ret)
 	rule(nftMatch(nftMeta("oifname"), s.Interface, "=="), ret)
+	for _, peer := range s.Capture.Peers {
+		for _, v6 := range []bool{false, true} {
+			prefixes := nftPrefixes(peer.Sources, v6)
+			if len(prefixes) == 0 {
+				continue
+			}
+			ip := "ip"
+			if v6 {
+				ip = "ip6"
+			}
+			rule(nftMatch(nftMeta("oifname"), peer.Interface, "=="), nftMatch(nftPayload(ip, "saddr"), nftSet(prefixes), "=="), ret)
+		}
+	}
 	rule(nftObject{"drop": nil})
 	return o
 }

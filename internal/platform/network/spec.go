@@ -1,6 +1,9 @@
 package network
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 type InterfaceSpec struct {
 	Forward   bool     `json:"forward,omitempty"`
@@ -36,17 +39,50 @@ type RuleSpec struct {
 // underlay access, not additional remote-service permissions. Both IP families
 // must be captured; IPv4-only plans must not silently leak IPv6.
 type CaptureSpec struct {
-	UID    *uint32  `json:"uid,omitempty"`
-	Bypass []string `json:"bypass,omitempty"`
+	Scope   string        `json:"scope,omitempty"`
+	Sources []string      `json:"sources,omitempty"`
+	UID     *uint32       `json:"uid,omitempty"`
+	Bypass  []string      `json:"bypass,omitempty"`
+	Peers   []CapturePeer `json:"peers,omitempty"`
+}
+
+// A default capture may coexist with explicitly selected, independently guarded
+// packet exits. The helper verifies these exact confirmed transactions; an
+// interface name or prefix alone is never sufficient to bypass its output gate.
+type CapturePeer struct {
+	Reference TransactionRef `json:"reference"`
+	Revision  string         `json:"revision"`
+	Interface string         `json:"interface"`
+	Sources   []string       `json:"sources"`
 }
 
 // These routes permit only link maintenance through the separate output guard;
 // they are not general LAN bypass permissions.
 func CaptureRouteBypasses(c *CaptureSpec) []string {
-	if c == nil {
+	if c == nil || c.Scope == "sources" {
 		return nil
 	}
 	out := append(slices.Clone(c.Bypass), "255.255.255.255/32", "fe80::/10", "ff00::/8")
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+func familyOf(prefix string) string {
+	if strings.Contains(prefix, ":") {
+		return "ipv6"
+	}
+	return "ipv4"
+}
+func ruleFamily(s RuleSpec) string {
+	f := s.Family
+	if f == "" {
+		if s.BypassService {
+			return "ipv4"
+		}
+		f = familyOf(s.Destination)
+	}
+	if f != "ipv4" && f != "ipv6" || !s.BypassService && f != familyOf(s.Destination) {
+		return ""
+	}
+	return f
 }

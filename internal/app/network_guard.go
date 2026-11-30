@@ -145,7 +145,7 @@ func (m *ClientManager) renewNetworkGuard(ctx context.Context, s network.Status)
 	if !network.GuardResources(s.Owned) {
 		return nil
 	}
-	r := network.Request{KernelGuard: true, Owner: s.Owner, Revision: s.AppliedRevision, Resources: s.Owned}
+	r := network.Request{Selection: s.Selection, KernelGuard: true, Owner: s.Owner, Revision: s.AppliedRevision, Resources: s.Owned}
 	for _, res := range s.Owned {
 		if res.Kind == network.Firewall {
 			g, _ := network.DecodeGuard(res)

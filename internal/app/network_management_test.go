@@ -65,6 +65,14 @@ func TestNetworkManagementRequiresAdminAndCSRF(t *testing.T) {
 	if hits.Load() != 2 {
 		t.Fatal("unknown operation reached helper")
 	}
+	for _, action := range []string{"lease", "select"} {
+		if r := call(handler, "POST", "/api/network/"+action, map[string]any{}, headers); r.Code != 403 {
+			t.Fatal("internal execution exposed", action, r.Code)
+		}
+	}
+	if hits.Load() != 2 {
+		t.Fatal("internal operation reached helper from browser")
+	}
 	// Console route refers to the local node, without a leader/authority dependency.
 	g, _ := enrollmentFixture(t)
 	g.local = m

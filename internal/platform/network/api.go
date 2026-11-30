@@ -32,6 +32,19 @@ func Handler(m *Transactions) http.Handler {
 		}
 		httpx.Reply(w, 200, map[string]bool{"ok": true})
 	})
+	mux.HandleFunc("POST /select", func(w http.ResponseWriter, r *http.Request) {
+		var req SelectRequest
+		if err := httpx.Decode(w, r, &req); err != nil {
+			httpx.Error(w, 400, err)
+			return
+		}
+		selected, err := m.Select(r.Context(), req)
+		if err != nil {
+			httpx.Error(w, 409, err)
+			return
+		}
+		httpx.Reply(w, 200, selected)
+	})
 	mux.HandleFunc("POST /plan", func(w http.ResponseWriter, r *http.Request) {
 		var v Request
 		if e := httpx.Decode(w, r, &v); e != nil {

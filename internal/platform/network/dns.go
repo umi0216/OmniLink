@@ -27,7 +27,7 @@ func DNSResource(resources []Resource) (Resource, bool) {
 	return Resource{}, false
 }
 func ValidateDNSRequest(r Request, serviceUID int) error {
-	if len(r.Resources) != 1 || r.Resources[0].Kind != DNS || !r.KernelGuard || r.Mesh || r.Capture != nil {
+	if len(r.Resources) != 1 || r.Resources[0].Kind != DNS || !r.KernelGuard || r.Mesh || r.Capture != nil || r.Selection != nil {
 		return errors.New("DNS capture requires one independent guarded binding")
 	}
 	var s DNSSpec

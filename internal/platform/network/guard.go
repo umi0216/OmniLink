@@ -70,6 +70,27 @@ func ValidateGuard(s GuardSpec) error {
 		return errors.New("invalid kernel guard scope")
 	}
 	if s.Capture != nil {
+		if err := validateCapturePeers(s.Capture); err != nil {
+			return err
+		}
+		if s.Capture.Scope != "" && s.Capture.Scope != "sources" {
+			return errors.New("unsupported capture scope")
+		}
+		if s.Capture.Scope == "sources" {
+			if s.Capture.UID != nil || len(s.Capture.Bypass) > 0 || len(s.Capture.Sources) == 0 || len(s.Capture.Sources) > 16 || !prefixesCover(s.Sources, s.Capture.Sources) {
+				return errors.New("source capture must remain within authorized sources")
+			}
+			seen := map[string]bool{}
+			for _, text := range s.Capture.Sources {
+				p, e := netip.ParsePrefix(text)
+				if e != nil || p.Bits() != p.Addr().BitLen() || p.String() != text || p.Addr().Is4In6() || seen[text] {
+					return errors.New("source capture requires unique host addresses")
+				}
+				seen[text] = true
+			}
+		} else if len(s.Capture.Sources) > 0 {
+			return errors.New("sources require source capture scope")
+		}
 		if s.Direction != "" && s.Direction != "consumer" || s.Forwarding != nil && *s.Forwarding || len(s.Capture.Bypass) > 32 {
 			return errors.New("invalid local capture guard")
 		}
