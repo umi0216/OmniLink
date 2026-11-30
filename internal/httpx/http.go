@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"stunturn/internal/platform/socketx"
 	"time"
 )
 
@@ -56,7 +57,7 @@ func Transport() *http.Transport {
 func ControlTransport() *http.Transport {
 	t := Transport()
 	d := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
-	controlSegments(d)
+	socketx.BoundTCPSegments(d)
 	t.DialContext = d.DialContext
 	return t
 }

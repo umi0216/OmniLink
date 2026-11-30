@@ -1,8 +1,8 @@
 //go:build !linux
 
-package httpx
+package socketx
 
 import "net"
 
 // Other platforms currently retain their native TCP segment policy.
-func controlSegments(d *net.Dialer) {}
+func BoundTCPSegments(d *net.Dialer) {}

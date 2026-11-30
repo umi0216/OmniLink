@@ -79,6 +79,11 @@ func NewICE(c ICEConfig) (*ice.Agent, error) {
 	// Never bootstrap an underlying connection through OmniLink's own overlay.
 	// Managed interfaces have the reserved ol- prefix, including Mesh TUNs.
 	cfg.InterfaceFilter = func(name string) bool { return iceInterfaceAllowed(c.Interface, name) }
+	n, err := newICENet()
+	if err != nil {
+		return nil, err
+	}
+	cfg.Net = n
 	return ice.NewAgent(cfg)
 }
 

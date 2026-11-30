@@ -1,6 +1,6 @@
 //go:build linux
 
-package httpx
+package socketx
 
 import (
 	"net"
@@ -11,8 +11,8 @@ import (
 
 // Applied before connect, this also advertises the receive MSS to the peer.
 // TCP accounts for its options within this bound. 1200 leaves room below the
-// IPv6 minimum MTU; it is a control transport policy, not a discovered path MTU.
-func controlSegments(d *net.Dialer) {
+// IPv6 minimum MTU; it is an underlay transport policy, not a discovered path MTU.
+func BoundTCPSegments(d *net.Dialer) {
 	d.Control = func(network, address string, c syscall.RawConn) error {
 		var optionErr error
 		if err := c.Control(func(fd uintptr) {
