@@ -74,6 +74,9 @@ func (m *ClientManager) peerReport() peerReport {
 	if m.config.NetworkSocket != "" {
 		r.ExecutionCapabilities = append(r.ExecutionCapabilities, connectivity.NativePacketCapability(), connectivity.NativeWireGuardCapability(), connectivity.NativeQUICCapability())
 	}
+	if m.ipsecAvailable.Load() {
+		r.ExecutionCapabilities = append(r.ExecutionCapabilities, connectivity.NativeIPsecCapability())
+	}
 	filtered := []TCPService{}
 	for _, s := range r.Services {
 		if m.serviceEnabled(s) {

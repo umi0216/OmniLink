@@ -136,6 +136,7 @@ func (m *ClientManager) meshAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		n.mu.Unlock()
 		m.meshSessionState(view)
+		view["ipsec_available"] = m.ipsecAvailable.Load()
 		view["node_id"] = m.snapshot().NodeID
 		view["names"] = m.meshNames()
 		httpx.Reply(w, 200, view)
@@ -151,6 +152,10 @@ func (m *ClientManager) meshAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.Enabled {
+		if c.Profile == connectivity.NativeIPsecProfile && !m.ipsecAvailable.Load() {
+			httpx.Error(w, 409, errors.New("本机 IPsec 执行器未启用"))
+			return
+		}
 		m.bindings.mu.Lock()
 		valid := m.bindings.lease.Valid(time.Now())
 		err := validateMeshConfig(c, m.bindings.view, m.snapshot().NodeID, time.Now())

@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"stunturn/internal/app"
+	"stunturn/internal/platform/ipsec"
 	"stunturn/internal/platform/network"
 	"stunturn/internal/platform/tun"
 )
@@ -28,6 +29,14 @@ func Main(version string) {
 	defer stop()
 	var err error
 	switch *role {
+	case "ipsec-worker":
+		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+		err = ipsec.RunWorker(ctx)
+	case "network-ipsec-manager":
+		var c network.IPsecManagerConfig
+		if err = app.LoadConfig(*config, &c); err == nil {
+			err = network.RunIPsecManager(ctx, c)
+		}
 	case "network-manager":
 		var c network.HelperConfig
 		if err = app.LoadConfig(*config, &c); err == nil {

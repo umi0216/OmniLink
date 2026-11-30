@@ -432,6 +432,7 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 			return err
 		}
 	}
+	ipsecProfile := peerProfile(rule) == connectivity.NativeIPsecProfile
 	streamOnly := connectivity.RequiresStreamPath(peerProfile(rule))
 	if streamOnly && hello.Config.Mode != "" && hello.Config.Mode != "auto" && hello.Config.Mode != "https" {
 		return errors.New("selected protocol requires a stream path")
@@ -583,16 +584,25 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 			if quicKey != nil {
 				p.Security = "QUIC/TLS1.3"
 			}
+			if ipsecProfile {
+				p.Security = "IPsec/IKEv2"
+			}
 			return &p
 		}
 		security := "WireGuard"
 		if quicKey != nil {
 			security = "QUIC/TLS1.3"
 		}
+		if ipsecProfile {
+			security = "IPsec/IKEv2"
+		}
 		return &connectivity.Path{ID: key.Public()[:16], Carrier: "HTTPS", Security: security, Kind: "gateway-relay", ConnectedAt: since, BytesSent: relay.sent.Load(), BytesReceived: relay.received.Load()}
 	}
 	if quicKey != nil {
 		return m.serveNativeQUIC(ctx, setup, stop, rule, provider, datagrams, quicKey, remote.ProtocolKey, observe)
+	}
+	if ipsecProfile {
+		return m.serveNativeIPsec(ctx, setup, stop, rule, provider, datagrams, key, remote.PublicKey, description.ExecutionPlan, observe)
 	}
 	if peerProfile(rule) == connectivity.NativeWireGuardProfile {
 		return m.serveNativeWireGuard(ctx, setup, stop, rule, provider, datagrams, key, remote.PublicKey, observe)
