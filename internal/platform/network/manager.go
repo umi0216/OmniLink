@@ -12,13 +12,14 @@ import (
 type Kind string
 
 const (
-	TUN      Kind = "tun"
-	TAP      Kind = "tap"
-	Route    Kind = "route"
-	Rule     Kind = "rule"
-	Firewall Kind = "firewall"
-	DNS      Kind = "dns"
-	NAT      Kind = "nat"
+	TUN        Kind = "tun"
+	TAP        Kind = "tap"
+	Route      Kind = "route"
+	Rule       Kind = "rule"
+	Firewall   Kind = "firewall"
+	DNS        Kind = "dns"
+	NAT        Kind = "nat"
+	Forwarding Kind = "forwarding"
 )
 
 type Owner struct {
@@ -82,7 +83,7 @@ func ValidateRequest(r Request) error {
 	seen := map[string]bool{}
 	for _, v := range r.Resources {
 		switch v.Kind {
-		case TUN, TAP, Route, Rule, Firewall, DNS, NAT:
+		case TUN, TAP, Route, Rule, Firewall, DNS, NAT, Forwarding:
 		default:
 			return errors.New("unknown network resource")
 		}

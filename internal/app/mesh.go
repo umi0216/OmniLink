@@ -25,6 +25,7 @@ import (
 )
 
 type meshConfig struct {
+	Attachments []meshAttachment          `json:"attachments,omitempty"`
 	Enabled     bool                      `json:"enabled"`
 	Network     string                    `json:"network"`
 	Ownership   model.SourceAuthorization `json:"ownership"`
@@ -118,6 +119,9 @@ func validateMeshConfig(c meshConfig, state *resourceState, node string, now tim
 	if err := p.Validate(); err != nil {
 		return err
 	}
+	if err := validateMeshAttachments(c, policy.Prefixes); err != nil {
+		return err
+	}
 	return validateMeshDNS(c.DNS)
 }
 func (m *ClientManager) meshAPI(w http.ResponseWriter, r *http.Request) {
@@ -195,7 +199,7 @@ func (m *ClientManager) meshAPI(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			httpx.Reply(w, 200, map[string]any{"config": c, "request": req, "preview_only": true, "reconcile_required": rebuild, "waiting_for_peers": err != nil})
+			httpx.Reply(w, 200, map[string]any{"config": c, "request": req, "preview_only": true, "reconcile_required": rebuild, "waiting_for_peers": err != nil, "return_routes": meshLANReturns(req)})
 			return
 		}
 	}
@@ -300,7 +304,7 @@ func (m *ClientManager) meshRequest(c meshConfig) (network.Request, time.Time, e
 		return network.Resource{Kind: k, ID: id, Spec: b}
 	}
 	r.Resources = append(r.Resources, encode(network.TUN, "interface", network.InterfaceSpec{Name: c.Interface, MTU: 1280, Addresses: c.Addresses, Forward: c.Forward}))
-	guard := network.GuardSpec{Interface: c.Interface}
+	guard := network.GuardSpec{Interface: c.Interface, Forwarding: &c.Forward}
 	remote := map[string]bool{}
 	for _, p := range rules {
 		if p.Protocol != "route" || p.Sources == nil || p.Targets == nil || p.Sources.RoutingDomain != c.Ownership.RoutingDomain {
@@ -372,6 +376,7 @@ func (m *ClientManager) meshRequest(c meshConfig) (network.Request, time.Time, e
 	for i, dst := range destinations {
 		r.Resources = append(r.Resources, encode(network.Rule, fmt.Sprintf("mesh-rule-%d", i), network.RuleSpec{Mesh: true, Destination: dst, Table: c.Table, Priority: c.Table + i}))
 	}
+	r.Resources = append(r.Resources, meshForwardingResources(c, guard)...)
 	r.Revision = model.Digest([]any{r.Owner, r.Resources})
 	return r, until, nil
 }

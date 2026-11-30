@@ -91,6 +91,12 @@ func guardObjects(s GuardSpec, token string) []nftObject {
 	}{{"outbound", "postrouting", -10}, {"inbound", "prerouting", -150}} {
 		objects = append(objects, nftObject{"chain": nftObject{"family": "inet", "table": table, "name": c.name, "type": "filter", "hook": c.hook, "prio": c.prio, "policy": "accept"}})
 	}
+	if s.Forwarding != nil && !*s.Forwarding {
+		objects = append(objects, nftObject{"chain": nftObject{"family": "inet", "table": table, "name": "local_only", "type": "filter", "hook": "forward", "prio": -5, "policy": "accept"}})
+		for _, side := range []string{"iifname", "oifname"} {
+			objects = append(objects, nftObject{"rule": nftObject{"family": "inet", "table": table, "chain": "local_only", "expr": []any{nftMatch(nftMeta(side), s.Interface, "=="), nftObject{"drop": nil}}}})
+		}
+	}
 	objects = append(objects, nftObject{"set": nftObject{"family": "inet", "table": table, "name": "live", "type": "ifname", "size": 1, "flags": []string{"timeout"}}})
 	rule := func(chain string, expr []any) {
 		objects = append(objects, nftObject{"rule": nftObject{"family": "inet", "table": table, "chain": chain, "expr": expr}})
@@ -163,7 +169,9 @@ func (l *Linux) createGuard(ctx context.Context, token string, r Resource) error
 	if e != nil {
 		return e
 	}
-	objects := guardObjects(s, token)
+	return l.createNFTObjects(ctx, guardObjects(s, token))
+}
+func (l *Linux) createNFTObjects(ctx context.Context, objects []nftObject) error {
 	commands := []nftObject{}
 	for i, o := range objects {
 		action := "add"
@@ -173,7 +181,7 @@ func (l *Linux) createGuard(ctx context.Context, token string, r Resource) error
 		commands = append(commands, nftObject{action: o})
 	}
 	input, _ := json.Marshal(nftObject{"nftables": commands})
-	_, e = l.nftRun(ctx, input, "-j", "-f", "-")
+	_, e := l.nftRun(ctx, input, "-j", "-f", "-")
 	return e
 }
 
@@ -277,6 +285,9 @@ func normalizeNFT(v any) any {
 	return v
 }
 func (l *Linux) guardExists(ctx context.Context, s GuardSpec) (bool, error) {
+	return l.nftTableExists(ctx, guardTable(s))
+}
+func (l *Linux) nftTableExists(ctx context.Context, table string) (bool, error) {
 	data, e := l.nftRun(ctx, nil, "-j", "list", "tables")
 	if e != nil {
 		return false, e
@@ -290,7 +301,7 @@ func (l *Linux) guardExists(ctx context.Context, s GuardSpec) (bool, error) {
 		return false, e
 	}
 	for _, o := range doc.Objects {
-		if o.Table.Family == "inet" && o.Table.Name == guardTable(s) {
+		if o.Table.Family == "inet" && o.Table.Name == table {
 			return true, nil
 		}
 	}
@@ -301,34 +312,38 @@ func (l *Linux) inspectGuard(ctx context.Context, token string, r Resource, comp
 	if e != nil {
 		return e
 	}
-	exists, e := l.guardExists(ctx, s)
+	return l.inspectNFTObjects(ctx, guardTable(s), s.Interface, guardObjects(s, token), complete)
+}
+func (l *Linux) inspectNFTObjects(ctx context.Context, table, iface string, objects []nftObject, complete bool) error {
+	exists, e := l.nftTableExists(ctx, table)
 	if e != nil {
 		return e
 	}
 	if !exists {
 		if complete {
-			return errors.New("kernel guard missing")
+			return errors.New("owned nft table missing")
 		}
 		return nil
 	}
-	data, e := l.nftRun(ctx, nil, "-j", "list", "table", "inet", guardTable(s))
+	data, e := l.nftRun(ctx, nil, "-j", "list", "table", "inet", table)
 	if e != nil {
 		return e
 	}
-	actual, e := canonicalNFT(data, s.Interface)
+	actual, e := canonicalNFT(data, iface)
 	if e != nil {
 		return e
 	}
-	expectedData, _ := json.Marshal(nftObject{"nftables": guardObjects(s, token)})
-	expected, e := canonicalNFT(expectedData, s.Interface)
+	expectedData, _ := json.Marshal(nftObject{"nftables": objects})
+	expected, e := canonicalNFT(expectedData, iface)
 	if e != nil {
 		return e
 	}
 	if !reflect.DeepEqual(actual, expected) {
-		return errors.New("kernel guard contains external changes")
+		return errors.New("owned nft table contains external changes")
 	}
 	return nil
 }
+
 func (l *Linux) RenewGuard(ctx context.Context, _ Owner, token string, r Resource, until time.Time) error {
 	if e := l.inspectGuard(ctx, token, r, true); e != nil {
 		return e

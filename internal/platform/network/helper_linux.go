@@ -18,6 +18,7 @@ import (
 )
 
 type HelperConfig struct {
+	AllowSiteRouting bool   `json:"allow_site_routing,omitempty"`
 	AllowKernelGuard bool   `json:"allow_kernel_guard,omitempty"`
 	ServiceUID       int    `json:"service_uid"`
 	ServiceGID       int    `json:"service_gid"`
@@ -60,6 +61,11 @@ func RunHelper(ctx context.Context, c HelperConfig) error {
 	}
 	if c.AllowKernelGuard {
 		if err = driver.EnableKernelGuard(); err != nil {
+			return err
+		}
+	}
+	if c.AllowSiteRouting {
+		if err = driver.EnableSiteRouting(); err != nil {
 			return err
 		}
 	}

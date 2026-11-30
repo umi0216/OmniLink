@@ -13,6 +13,7 @@ import (
 // editor. The application derives it from a current Grant and explicit routes.
 // Return traffic additionally requires a matching conntrack reply.
 type GuardSpec struct {
+	Forwarding   *bool       `json:"forwarding,omitempty"`
 	Policies     []GuardSpec `json:"policies,omitempty"`
 	Direction    string      `json:"direction,omitempty"`
 	Interface    string      `json:"interface"`
@@ -48,7 +49,7 @@ func ValidateGuard(s GuardSpec) error {
 			return errors.New("invalid aggregate guard")
 		}
 		for _, p := range s.Policies {
-			if p.Interface != "" || len(p.Policies) > 0 {
+			if p.Interface != "" || p.Forwarding != nil || len(p.Policies) > 0 {
 				return errors.New("nested kernel policy denied")
 			}
 			p.Interface = s.Interface

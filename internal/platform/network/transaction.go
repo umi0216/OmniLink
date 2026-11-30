@@ -31,6 +31,13 @@ type Driver interface {
 	Remove(context.Context, Owner, string, Resource) error
 }
 
+// PreparingDriver captures pre-existing settings inside the privileged boundary.
+// The result is covered by the plan signature and journal, and Check must reject
+// a changed preimage at apply time. Callers never supply restoration values.
+type PreparingDriver interface {
+	Prepare(context.Context, Request) (Request, error)
+}
+
 type transaction struct {
 	Request   Request   `json:"request"`
 	Token     string    `json:"token"`
@@ -175,6 +182,15 @@ func (m *Transactions) Plan(ctx context.Context, r Request) (Plan, error) {
 	r = detached
 	if err = m.validate(r); err != nil {
 		return Plan{}, err
+	}
+	if d, ok := m.driver.(PreparingDriver); ok {
+		r, err = d.Prepare(ctx, r)
+		if err != nil {
+			return Plan{}, err
+		}
+		if err = m.validate(r); err != nil {
+			return Plan{}, err
+		}
 	}
 	if err = m.driver.Check(ctx, r); err != nil {
 		return Plan{}, err

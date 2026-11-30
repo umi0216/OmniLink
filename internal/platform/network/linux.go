@@ -25,9 +25,10 @@ import (
 // explicit destination rules, with optional owned-interface kernel guards.
 // No shell, sysctl, user firewall, DNS or main-table writes.
 type Linux struct {
-	uid int
-	ip  string
-	nft string
+	uid         int
+	ip          string
+	nft         string
+	siteRouting bool
 }
 
 var interfaceName = regexp.MustCompile(`^ol-[a-z0-9-]{1,12}$`)
@@ -44,7 +45,7 @@ func NewLinux(uid int) (*Linux, error) {
 }
 func (l *Linux) Capabilities(context.Context) []Capability {
 	_, err := os.Stat("/dev/net/tun")
-	return []Capability{{Kind: TUN, Available: err == nil}, {Kind: TAP, Available: err == nil}, {Kind: Route, Available: true}, {Kind: Rule, Available: true}, {Kind: Firewall, Available: l.nft != "", Reason: guardReason(l.nft)}, {Kind: NAT, Reason: "disabled"}, {Kind: DNS, Reason: "not implemented"}}
+	return []Capability{{Kind: TUN, Available: err == nil}, {Kind: TAP, Available: err == nil}, {Kind: Route, Available: true}, {Kind: Rule, Available: true}, {Kind: Firewall, Available: l.nft != "", Reason: guardReason(l.nft)}, {Kind: Forwarding, Available: l.siteRouting, Reason: "scoped physical interface forwarding"}, {Kind: NAT, Reason: "disabled"}, {Kind: DNS, Reason: "not implemented"}}
 }
 func spec[T any](r Resource) (T, error) {
 	var s T
@@ -77,6 +78,7 @@ func (l *Linux) Validate(r Request) error {
 	stage := 0
 	guards := map[string]bool{}
 	bypassPriority := map[string]int{}
+	forwarding := map[string]bool{}
 	for _, v := range r.Resources {
 		switch v.Kind {
 		case TUN, TAP:
@@ -189,6 +191,9 @@ func (l *Linux) Validate(r Request) error {
 			}
 			tables[s.Table] = s
 		case Rule:
+			if stage > 3 {
+				return errors.New("PBR must precede physical forwarding")
+			}
 			s, e := spec[RuleSpec](v)
 			if e != nil {
 				return e
@@ -231,6 +236,26 @@ func (l *Linux) Validate(r Request) error {
 				return errors.New("PBR destination lacks fail-closed coverage")
 			}
 			rules[s.Priority] = true
+		case Forwarding:
+			s, e := spec[ForwardingSpec](v)
+			if e != nil {
+				return e
+			}
+			if !l.siteRouting || !r.Mesh || !r.KernelGuard || !guards[s.Overlay] || !interfaces[s.Overlay] {
+				return errors.New("site routing requires opt-in and guarded Mesh")
+			}
+			if e = validateForwarding(s); e != nil {
+				return e
+			}
+			key := s.Interface + ":" + s.Family
+			if forwarding[key] {
+				return errors.New("duplicate physical forwarding resource")
+			}
+			forwarding[key] = true
+			if e = forwardingCovered(r, s); e != nil {
+				return e
+			}
+			stage = 4
 		default:
 			return fmt.Errorf("unsupported Linux network resource: %s", v.Kind)
 		}
@@ -255,6 +280,9 @@ func (l *Linux) Keys(r Request) []string {
 		case Firewall:
 			s, _ := spec[GuardSpec](v)
 			keys = append(keys, "guard:"+guardTable(s))
+		case Forwarding:
+			s, _ := spec[ForwardingSpec](v)
+			keys = append(keys, "forwarding:"+s.Interface+":"+s.Family)
 		case Route:
 			s, _ := spec[RouteSpec](v)
 			keys = append(keys, fmt.Sprint("table:", s.Table))
@@ -456,6 +484,11 @@ func (l *Linux) Check(ctx context.Context, r Request) error {
 					return errors.New("interface exists outside this transaction")
 				}
 			}
+		case Forwarding:
+			s, _ := spec[ForwardingSpec](v)
+			if e := l.checkForwarding(ctx, s); e != nil {
+				return e
+			}
 		case Firewall:
 			s, _ := spec[GuardSpec](v)
 			exists, e := l.guardExists(ctx, s)
@@ -512,6 +545,8 @@ func (l *Linux) ruleArgs(action string, s RuleSpec) []string {
 func (l *Linux) Create(ctx context.Context, _ Owner, token string, r Resource) error {
 	run := func(args ...string) error { _, e := l.run(ctx, args...); return e }
 	switch r.Kind {
+	case Forwarding:
+		return l.createForwarding(ctx, token, r)
 	case Firewall:
 		return l.createGuard(ctx, token, r)
 	case TUN, TAP:
@@ -639,6 +674,8 @@ func (l *Linux) ruleMatches(x ruleRecord, s RuleSpec) bool {
 }
 func (l *Linux) inspect(ctx context.Context, token string, r Resource, complete bool) error {
 	switch r.Kind {
+	case Forwarding:
+		return l.inspectForwarding(ctx, token, r, complete)
 	case Firewall:
 		return l.inspectGuard(ctx, token, r, complete)
 	case TUN, TAP:
@@ -751,6 +788,9 @@ func (l *Linux) Verify(ctx context.Context, _ Owner, token string, r Resource) e
 	return l.inspect(ctx, token, r, true)
 }
 func (l *Linux) Remove(ctx context.Context, _ Owner, token string, r Resource) error {
+	if r.Kind == Forwarding {
+		return l.removeForwarding(ctx, token, r)
+	}
 	if e := l.inspect(ctx, token, r, false); e != nil {
 		return e
 	}

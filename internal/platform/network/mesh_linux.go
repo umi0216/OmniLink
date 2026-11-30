@@ -69,6 +69,17 @@ func (l *Linux) checkMeshPhysical(ctx context.Context, r Request) error {
 	return nil
 }
 func (l *Linux) CheckRenewal(ctx context.Context, r Request) error {
+	for _, res := range r.Resources {
+		if res.Kind == Forwarding {
+			s, err := spec[ForwardingSpec](res)
+			if err != nil {
+				return err
+			}
+			if err = l.checkAttachmentRoutes(ctx, s); err != nil {
+				return err
+			}
+		}
+	}
 	if r.Mesh {
 		return l.checkMeshPhysical(ctx, r)
 	}
@@ -85,11 +96,29 @@ func (l *Linux) setForward(s InterfaceSpec) error {
 		if err != nil {
 			return err
 		}
-		if strings.TrimSpace(string(current)) == value {
-			continue
+		if strings.TrimSpace(string(current)) != value {
+			if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+				return err
+			}
 		}
-		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
-			return err
+		if family == "ipv6" {
+			force := ForwardingSpec{Interface: s.Name, Family: family}
+			_, err := forwardingRead(force, "force_forwarding")
+			if err == nil {
+				if err = forwardingWrite(force, "force_forwarding", map[bool]int{false: 0, true: 1}[s.Forward]); err != nil {
+					return err
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			} else if s.Forward {
+				global, err := forwardingRead(ForwardingSpec{Interface: "all", Family: family}, "forwarding")
+				if err != nil {
+					return err
+				}
+				if global != 1 {
+					return errors.New("IPv6 forwarding requires force_forwarding or operator-enabled global forwarding")
+				}
+			}
 		}
 	}
 	return nil
@@ -106,6 +135,24 @@ func (l *Linux) checkForward(s InterfaceSpec) error {
 		}
 		if strings.TrimSpace(string(b)) != value {
 			return errors.New("owned interface forwarding changed")
+		}
+		if family == "ipv6" {
+			force, err := forwardingRead(ForwardingSpec{Interface: s.Name, Family: family}, "force_forwarding")
+			if err == nil {
+				if force != map[bool]int{false: 0, true: 1}[s.Forward] {
+					return errors.New("owned IPv6 force_forwarding changed")
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			} else if s.Forward {
+				global, err := forwardingRead(ForwardingSpec{Interface: "all", Family: family}, "forwarding")
+				if err != nil {
+					return err
+				}
+				if global != 1 {
+					return errors.New("IPv6 global forwarding no longer available")
+				}
+			}
 		}
 	}
 	return nil

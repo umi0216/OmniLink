@@ -378,6 +378,7 @@ func (m *ClientManager) Handler() http.Handler {
 	mux.HandleFunc("POST /api/bindings", protected(m.bindingAPI))
 	mux.HandleFunc("PUT /api/bindings/{id}", protected(m.bindingAPI))
 	mux.HandleFunc("DELETE /api/bindings/{id}", protected(m.bindingAPI))
+	mux.HandleFunc("GET /api/system", protected(systemStatus))
 	mux.HandleFunc("GET /api/services", protected(m.localServices))
 	mux.HandleFunc("POST /api/services", protected(m.localServices))
 	mux.HandleFunc("DELETE /api/services/{id}", protected(m.localServices))
