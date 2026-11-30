@@ -40,11 +40,12 @@ type frameLocalState struct {
 	Dropped  uint64 `json:"dropped"`
 }
 type frameNetworks struct {
-	mu       sync.Mutex
-	file     string
-	configs  []frameConfig
-	switches map[string]*frame.Switch
-	states   map[string]frameLocalState
+	mu               sync.Mutex
+	file             string
+	configs          []frameConfig
+	switches         map[string]*frame.Switch
+	states           map[string]frameLocalState
+	declarationError string
 }
 
 func openFrameNetworks(file string) (*frameNetworks, error) {
@@ -175,7 +176,7 @@ func (m *ClientManager) framesAPI(w http.ResponseWriter, r *http.Request) {
 			}
 			states[id] = s
 		}
-		httpx.Reply(w, 200, map[string]any{"configs": n.configs, "states": states, "node_id": m.snapshot().NodeID, "enabled": m.roles.Has("bridge") && m.config.NetworkSocket != ""})
+		httpx.Reply(w, 200, map[string]any{"configs": n.configs, "states": states, "node_id": m.snapshot().NodeID, "enabled": m.roles.Has("bridge") && m.config.NetworkSocket != "", "declaration_error": n.declarationError})
 		return
 	}
 	if !m.roles.Has("bridge") || m.config.NetworkSocket == "" {

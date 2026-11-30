@@ -19,6 +19,16 @@ func (m *ClientManager) maintainFrames(ctx context.Context) {
 		return
 	}
 	n := m.frames
+	// Publishing a new declaration may need a controller. Existing domains
+	// renew solely from their own valid authority cache, independently of that
+	// request's latency or failure. Do not couple every TAP to a global error.
+	declarations, stopDeclarations := context.WithCancel(ctx)
+	declarationsDone := make(chan struct{})
+	go func() {
+		defer close(declarationsDone)
+		m.maintainFrameDeclarations(declarations)
+	}()
+	defer func() { stopDeclarations(); <-declarationsDone }()
 	active := map[string]network.Status{}
 	closeSwitch := func(id string) {
 		n.mu.Lock()
@@ -54,16 +64,11 @@ func (m *ClientManager) maintainFrames(ctx context.Context) {
 	defer tick.Stop()
 	for ctx.Err() == nil {
 		configs := n.snapshot()
-		e := m.framePublications(ctx, configs)
-		if e == nil {
-			e = m.frameBindings(configs)
-		}
 		var state struct {
 			Transactions []network.Status `json:"transactions"`
 		}
-		if statusErr := m.meshHelper(ctx, "status", nil, &state); statusErr != nil {
-			e = statusErr
-		} else {
+		helperErr := m.meshHelper(ctx, "status", nil, &state)
+		if helperErr == nil {
 			for _, s := range state.Transactions {
 				if strings.HasPrefix(s.Owner.Binding, "frame-") && s.Owner.Node == m.snapshot().NodeID {
 					id := strings.TrimPrefix(s.Owner.Binding, "frame-")
@@ -93,8 +98,8 @@ func (m *ClientManager) maintainFrames(ctx context.Context) {
 			}
 			id := c.Ownership.Domain.ID
 			request, until, err := m.frameRequest(c)
-			if e != nil {
-				err = e
+			if helperErr != nil {
+				err = helperErr
 			}
 			s := active[id]
 			n.mu.Lock()
@@ -163,6 +168,26 @@ func (m *ClientManager) maintainFrames(ctx context.Context) {
 			n.states[id] = view
 			n.mu.Unlock()
 		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (m *ClientManager) maintainFrameDeclarations(ctx context.Context) {
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	for ctx.Err() == nil {
+		configs := m.frames.snapshot()
+		// Bindings use cached authority and must reconcile even when another
+		// domain cannot publish. They still reject revoked or expired grants.
+		bindingErr := m.frameBindings(configs)
+		publishErr := m.framePublications(ctx, configs)
+		m.frames.mu.Lock()
+		m.frames.declarationError = errorText(errors.Join(bindingErr, publishErr))
+		m.frames.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return
