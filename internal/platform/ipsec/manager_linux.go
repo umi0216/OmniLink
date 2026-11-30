@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -21,6 +22,22 @@ type Manager struct {
 	workers  sync.WaitGroup
 }
 
+var kernelCheckOnce sync.Once
+var kernelSupportsXFRM bool
+
+// Test the actual kernel in a disposable namespace. Dependency installation
+// alone does not imply XFRM support (for example a restricted WSL kernel).
+func kernelAvailable() bool {
+	kernelCheckOnce.Do(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "ip", "link", "add", "ol-probe", "type", "xfrm", "if_id", "42")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: unix.CLONE_NEWNET, Pdeathsig: syscall.SIGKILL}
+		cmd.WaitDelay = time.Second
+		kernelSupportsXFRM = cmd.Run() == nil
+	})
+	return kernelSupportsXFRM
+}
 func Available() bool {
 	if os.Geteuid() != 0 {
 		return false
@@ -45,7 +62,7 @@ func Available() bool {
 			return false
 		}
 	}
-	return true
+	return kernelAvailable()
 }
 func NewManager(parent context.Context) *Manager {
 	ctx, cancel := context.WithCancel(parent)

@@ -39,7 +39,7 @@ internal/
   platform/network/     系统网络资源归属、计划和恢复契约
   transport/            packet 帧、stream 复制/策略守卫、ipstack、budget、mux 配置
   model/                跨组件服务模型与域名规则
-  security/             身份辅助、随机令牌、固定证书校验
+  security/             身份辅助、随机令牌、固定证书校验、单调有界期限
   storage/              原子 JSON 持久化
   httpx/                HTTP 编解码与连接配置
   webui/static/
@@ -133,3 +133,5 @@ Go 版本遵循 `go.mod`，Python 使用 3.12 或更新版本。`GO_BIN` 可指�
 结构重构以本地编译、竞态回归、资源路径测试与源码包复现验证为门槛；真实网络切换和远程浏览器验收属于后续明确部署时的验证，不能用本地通过替代现场结果。
 
 `internal/ipam` 是独立的权威地址选址组件，仅依赖基础资源模型；不访问应用状态、Raft 或宿主网络。选址与持久化事务由 `internal/app` 组装，依赖方向由工程检查约束。
+
+IPsec 的平台执行器与连接内核通过窄 Packet 接口注入，由 `app` 组装；`connectivity` 不导入平台组件。`security.BoundedLease` 仅处理本机单调期限，授权组件和平台监督器复用它，但源范围、Grant 和授权期限仍由权威视图决定。

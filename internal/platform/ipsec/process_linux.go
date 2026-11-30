@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
-	"stunturn/internal/authorization"
+	"stunturn/internal/security"
 )
 
 // Session owns one namespace worker and its private datagram channels. It is
@@ -30,7 +30,7 @@ type Session struct {
 	done    chan struct{}
 	stop    context.CancelFunc
 	once    sync.Once
-	lease   authorization.Lease
+	lease   security.BoundedLease
 	cmd     *exec.Cmd
 }
 

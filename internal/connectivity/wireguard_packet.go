@@ -25,9 +25,10 @@ import (
 // The session handler must admit the full-size path before attaching this
 // endpoint, and keep authorization and path health checks active afterwards.
 type PacketWireGuard struct {
-	device  *device.Device
-	packets *packetTUN
-	once    sync.Once
+	device    *device.Device
+	packets   *packetTUN
+	once      sync.Once
+	initiator bool
 }
 
 const packetWireGuardMTU = packetTransportMTU
@@ -137,8 +138,14 @@ func NewPacketWireGuard(c io.ReadWriteCloser, key *Key, remoteKey string, localP
 	}
 	t := newPacketTUN(local, remoteSet)
 	d := device.NewDevice(t, &datagramBind{conn: c}, device.NewLogger(device.LogLevelSilent, ""))
-	w := &PacketWireGuard{device: d, packets: t}
-	cfg := fmt.Sprintf("private_key=%s\npublic_key=%s\nendpoint=127.0.0.1:1\npersistent_keepalive_interval=15\n", hex.EncodeToString(key.private.Bytes()), remoteKey)
+	w := &PacketWireGuard{device: d, packets: t, initiator: key.Public() < remoteKey}
+	// One deterministic startup initiator avoids simultaneous keepalive/probe
+	// handshakes. Peer identity is already pinned by authenticated signaling.
+	keepalive := 0
+	if w.initiator {
+		keepalive = 15
+	}
+	cfg := fmt.Sprintf("private_key=%s\npublic_key=%s\nendpoint=127.0.0.1:1\npersistent_keepalive_interval=%d\n", hex.EncodeToString(key.private.Bytes()), remoteKey, keepalive)
 	for _, p := range remoteSet.Prefixes() {
 		cfg += "allowed_ip=" + p + "\n"
 	}

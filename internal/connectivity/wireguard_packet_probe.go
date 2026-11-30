@@ -103,6 +103,13 @@ func (w *PacketWireGuard) Probe(parent context.Context) (time.Duration, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
+	// The responder admits its own full-size path after the shared handshake.
+	// This prevents two fresh bidirectional probes from initiating concurrently.
+	if !w.initiator {
+		if err := w.WaitHandshake(ctx); err != nil {
+			return 0, err
+		}
+	}
 	var src, dst netip.Addr
 	for _, s := range w.packets.local.Prefixes() {
 		for _, d := range w.packets.remote.Prefixes() {
