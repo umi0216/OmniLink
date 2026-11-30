@@ -77,6 +77,7 @@ type Gateway struct {
 	reverseTransports map[string]*http.Transport
 	paths             map[string]*nodePath
 	pathPending       map[string]bool
+	pathCooldown      map[string]time.Time
 	pathErrors        map[string]string
 }
 
@@ -100,7 +101,7 @@ func NewGateway(c GatewayConfig) (*Gateway, error) {
 	}
 	return &Gateway{metrics: telemetry.New(), peering: newPeerGateway(), config: c, store: store, auth: newConsoleAuth(c), leases: map[string]Lease{}, probes: map[string]Probe{}, sequences: map[string]uint64{}, active: map[string]int{},
 		client: &http.Client{Transport: httpx.Transport(), Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, probeWake: make(chan struct{}, 1), now: time.Now,
-		enrollLimiter: newConsoleAuth(c), reverse: map[string]*reverseNode{}, reverseTransports: map[string]*http.Transport{}, paths: map[string]*nodePath{}, pathPending: map[string]bool{}, pathErrors: map[string]string{}}, nil
+		enrollLimiter: newConsoleAuth(c), reverse: map[string]*reverseNode{}, reverseTransports: map[string]*http.Transport{}, paths: map[string]*nodePath{}, pathPending: map[string]bool{}, pathCooldown: map[string]time.Time{}, pathErrors: map[string]string{}}, nil
 }
 
 func (g *Gateway) ControlHandler() http.Handler {

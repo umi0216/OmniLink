@@ -111,6 +111,7 @@ func (g *Gateway) disconnectNode(id string) {
 	link := g.reverse[id]
 	path := g.paths[id]
 	delete(g.paths, id)
+	delete(g.pathCooldown, id)
 	delete(g.reverse, id)
 	priorTransport := g.reverseTransports[id]
 	delete(g.reverseTransports, id)
@@ -150,7 +151,7 @@ func (g *Gateway) nodeTransport(id string, p NodePolicy) http.RoundTripper {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if t := g.reverseTransports[id]; t != nil {
-		return t
+		return &nodePathTransport{base: t, gateway: g, node: id}
 	}
 	t := httpx.Transport()
 	t.ForceAttemptHTTP2 = false
@@ -162,7 +163,7 @@ func (g *Gateway) nodeTransport(id string, p NodePolicy) http.RoundTripper {
 		return g.dialNodeStream(ctx, id)
 	}
 	g.reverseTransports[id] = t
-	return t
+	return &nodePathTransport{base: t, gateway: g, node: id}
 }
 func nodeURL(p NodePolicy) (*url.URL, error) {
 	if p.reverse {

@@ -304,6 +304,7 @@ func (m *ClientManager) maintainPeers(ctx context.Context, state clientIdentity,
 }
 func (m *ClientManager) runPeer(ctx context.Context, state clientIdentity, client *http.Client, headers http.Header, rule PeerRule, target string) {
 	lastError := ""
+	var relayUntil time.Time
 	for ctx.Err() == nil {
 		if state.ActiveActive {
 			m.mu.RLock()
@@ -315,12 +316,16 @@ func (m *ClientManager) runPeer(ctx context.Context, state clientIdentity, clien
 			}
 		}
 		m.peering.status(PeerStatus{Execution: rule.Execution, Name: rule.Name, Listen: rule.Listen, Role: peerRole(rule, state.NodeID), Rule: rule.ID, Revision: rule.Revision, State: "connecting", Error: lastError})
-		err := m.servePeer(ctx, state, client, headers, rule, target)
+		err := m.servePeer(ctx, state, client, headers, rule, target, time.Now().Before(relayUntil))
 		if state.ActiveActive {
 			client.CloseIdleConnections()
 		}
 		if ctx.Err() != nil {
 			return
+		}
+		var failed *peerPathFailure
+		if errors.As(err, &failed) && (rule.Mode == "auto" || rule.Mode == "") {
+			relayUntil = time.Now().Add(pathRecoveryDelay)
 		}
 		message := "连接中断，正在重新协商"
 		if err != nil {
@@ -370,7 +375,7 @@ func (c *wsDatagrams) Write(b []byte) (int, error) {
 }
 func (c *wsDatagrams) Close() error { return c.conn.CloseNow() }
 
-func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, client *http.Client, headers http.Header, rule PeerRule, target string) error {
+func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, client *http.Client, headers http.Header, rule PeerRule, target string, preferRelay bool) (result error) {
 	if rule.Targets != nil {
 		var stop context.CancelFunc
 		parent, stop = context.WithDeadline(parent, rule.Targets.ExpiresAt)
@@ -413,7 +418,8 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 	description := connectivity.Description{PublicKey: key.Public()}
 	var agent *ice.Agent
 	var ic *ice.Conn
-	if hello.Config.Mode != "https" {
+	preferRelay = preferRelay && (hello.Config.Mode == "auto" || hello.Config.Mode == "")
+	if hello.Config.Mode != "https" && !preferRelay {
 		agent, err = connectivity.NewICE(hello.Config)
 		if err == nil {
 			defer agent.Close()
@@ -462,6 +468,12 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 	if wsjson.Read(setup, ws, &decision) != nil {
 		return errors.New("指定路径不可用，等待重新协商")
 	}
+	defer func() {
+		// Expired/revoked grants and deliberate shutdown are not path failures.
+		if decision.ICE && result != nil && parent.Err() == nil {
+			result = &peerPathFailure{result}
+		}
+	}()
 	var datagrams io.ReadWriteCloser
 	relay := &wsDatagrams{ctx: ctx, conn: ws, fail: cancel}
 	since := time.Now()
@@ -532,6 +544,9 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 	pathNote := ""
 	if !decision.ICE && hello.Config.Mode != "https" {
 		pathNote = "ICE/TURN 协商未成功，当前使用 HTTPS 兜底"
+		if preferRelay {
+			pathNote = "路径恢复观察期，当前使用 HTTPS 中继"
+		}
 	}
 	publish := func() {
 		errorMu.Lock()

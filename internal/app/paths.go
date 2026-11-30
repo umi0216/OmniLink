@@ -143,6 +143,11 @@ func (g *Gateway) connectNodePath(w http.ResponseWriter, r *http.Request) {
 	}
 	g.mu.Lock()
 	base := g.reverse[node.ID]
+	if nodeMode(node) == "auto" && time.Now().Before(g.pathCooldown[node.ID]) {
+		g.mu.Unlock()
+		httpx.Error(w, 409, errors.New("路径恢复观察期，暂用 HTTPS 中继"))
+		return
+	}
 	if base == nil || base.session.IsClosed() || g.pathPending[node.ID] || len(g.pathPending) >= 16 {
 		g.mu.Unlock()
 		httpx.Error(w, 409, errors.New("节点未连接或已有路径协商"))
@@ -299,7 +304,7 @@ func (g *Gateway) connectNodePath(w http.ResponseWriter, r *http.Request) {
 		case <-signalingDone:
 			return
 		case <-sess.CloseChan():
-			g.pathFailed(node.ID, errors.New("加速路径断开；自动模式使用 HTTPS 兜底"))
+			g.retireNodePath(node.ID, path)
 			return
 		case <-ticker.C:
 			pingCtx, done := context.WithTimeout(ctx, 5*time.Second)
@@ -361,9 +366,11 @@ func (g *Gateway) dialLocalNodeStream(ctx context.Context, id string) (net.Conn,
 	if path != nil && !path.session.IsClosed() && mode != "https" {
 		c, err := openMuxStream(ctx, path.session)
 		if err == nil {
-			return c, nil
+			return &nodePathConn{Conn: c, path: path}, nil
 		}
-		path.cancel()
+		if ctx.Err() == nil {
+			g.retireNodePath(id, path)
+		}
 		if mode != "auto" {
 			return nil, err
 		}
