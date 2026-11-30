@@ -495,7 +495,7 @@ func (g *Gateway) connectPeer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stop()
-	// Only WireGuard ciphertext traverses this relay. On ICE paths these sockets
+	// Only end-to-end encrypted protocol bytes traverse this relay. On ICE paths these sockets
 	// remain as authenticated lifetime channels; no business data uses the gateway.
 	done := make(chan struct{})
 	go func() { defer close(done); defer cancel(); relayPeer(ctx, a, b, &pair.bytes) }()
@@ -511,7 +511,7 @@ func relayPeer(ctx context.Context, from, to *websocket.Conn, counter *atomic.Ui
 		if err != nil {
 			return
 		}
-		if kind != websocket.MessageBinary || len(data) > 2048 {
+		if kind != websocket.MessageBinary || len(data) > peerRelayMessageLimit {
 			return
 		}
 		if to.Write(ctx, kind, data) != nil {

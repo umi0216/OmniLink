@@ -501,7 +501,7 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 			return errors.New("SSH datagram path is unsupported")
 		}
 		stop()
-		return m.servePeerSSH(ctx, rule, provider, websocket.NetConn(ctx, ws, websocket.MessageBinary), sshKey, remote.ProtocolKey, key.Public()[:16])
+		return m.servePeerSSH(ctx, rule, provider, peerStreamConn(ctx, ws), sshKey, remote.ProtocolKey, key.Public()[:16])
 	}
 	var datagrams io.ReadWriteCloser
 	relay := &wsDatagrams{ctx: ctx, conn: ws, fail: cancel}

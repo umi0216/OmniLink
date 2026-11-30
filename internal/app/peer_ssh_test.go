@@ -1,9 +1,14 @@
 package app
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -155,5 +160,44 @@ func TestSSHFixedServiceCannotSelectAnotherTarget(t *testing.T) {
 	if out, e := f.source.dialPeerTarget(f.ctx, rule, "1.1.1.1:443"); e == nil {
 		out.Close()
 		t.Fatal("fixed service changed target")
+	}
+}
+
+func TestSSHProxyConnectLargeHTTPResponse(t *testing.T) {
+	f := newPathFaultFixture(t, false)
+	body := bytes.Repeat([]byte("SSH HTTP response"), 8192)
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(body) }))
+	defer backend.Close()
+	f.source.exitDial = func(ctx context.Context, network, address string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, backend.Listener.Addr().String())
+	}
+	req := bindingRequest{ID: security.RandomID(), Binding: model.AccessBinding{Grant: f.grant.Ref, Access: model.AccessSpec{Mode: "proxy", Protocol: "http", Listen: accessTestAddress(t), Networks: []string{"tcp"}, Families: []string{"ipv4"}}, Profile: connectivity.SSHProfile, PathPolicy: "https", Enabled: true}}
+	r := call(f.consumer.Handler(), "POST", "/api/bindings", req, f.local)
+	if r.Code != 200 {
+		t.Fatal(r.Body.String())
+	}
+	var b model.AccessBinding
+	if err := json.Unmarshal(r.Body.Bytes(), &b); err != nil {
+		t.Fatal(err)
+	}
+	f.ready(t, b)
+	for i := 0; i < 5; i++ {
+		conn := accessTestProxy(t, b.Access.Listen, "8.8.8.8:443")
+		_, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: service.example\r\nConnection: close\r\n\r\n")
+		if err != nil {
+			conn.Close()
+			t.Fatal(err)
+		}
+		response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			conn.Close()
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		conn.Close()
+		if err != nil || !bytes.Equal(got, body) {
+			t.Fatal("truncated HTTP body", len(got), err)
+		}
 	}
 }
