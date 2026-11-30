@@ -1,0 +1,3 @@
+{
+  "socket": "/run/omnilink-ipsec/control.sock"
+}

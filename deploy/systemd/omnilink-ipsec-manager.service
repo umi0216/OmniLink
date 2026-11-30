@@ -1,0 +1,35 @@
+[Unit]
+Description=OmniLink isolated IPsec executor manager
+After=local-fs.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/local/lib/omnilink/omnilink -role network-ipsec-manager -config /etc/omnilink/ipsec-manager.json
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=15
+KillMode=control-group
+LimitCORE=0
+TasksMax=512
+MemoryMax=512M
+UMask=0077
+RuntimeDirectory=omnilink-ipsec
+RuntimeDirectoryMode=0700
+NoNewPrivileges=true
+# Namespace creation is kept out of the main node and route/firewall helper.
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SETPCAP CAP_CHOWN CAP_DAC_OVERRIDE
+RestrictNamespaces=net mnt
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+ReadWritePaths=/run/omnilink-ipsec
+
+[Install]
+WantedBy=multi-user.target

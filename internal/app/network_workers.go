@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"stunturn/internal/model"
+	"stunturn/internal/platform/ipsec"
 	"stunturn/internal/platform/network"
 	"stunturn/internal/platform/tun"
 )
@@ -68,6 +69,10 @@ func (m *ClientManager) maintainNetwork(ctx context.Context) {
 		}
 	}()
 	syncWorkers := func() {
+		probe, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		available := ipsec.Check(probe, m.config.NetworkSocket)
+		cancel()
+		m.ipsecAvailable.Store(available)
 		desired := map[string]managedTUN{}
 		code, body, err := network.Forward(ctx, m.config.NetworkSocket, "GET", "status", nil)
 		if err == nil && code == 200 {

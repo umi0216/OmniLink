@@ -18,6 +18,7 @@ import (
 )
 
 type HelperConfig struct {
+	IPsecSocket         string `json:"ipsec_socket,omitempty"`
 	AllowDNSCapture     bool   `json:"allow_dns_capture,omitempty"`
 	AllowDefaultCapture bool   `json:"allow_default_capture,omitempty"`
 	AllowSiteNAT        bool   `json:"allow_site_nat,omitempty"`
@@ -57,6 +58,9 @@ func RunHelper(ctx context.Context, c HelperConfig) error {
 	}
 	if c.ServiceUID <= 0 || c.ServiceGID <= 0 || !filepath.IsAbs(c.Socket) || !filepath.IsAbs(c.StateDirectory) || c.ConfirmSeconds < 10 || c.ConfirmSeconds > 600 {
 		return errors.New("invalid network helper configuration")
+	}
+	if c.IPsecSocket != "" && !filepath.IsAbs(c.IPsecSocket) {
+		return errors.New("IPsec socket must be absolute")
 	}
 	driver, err := NewLinux(c.ServiceUID)
 	if err != nil {
@@ -157,7 +161,9 @@ func RunHelper(ctx context.Context, c HelperConfig) error {
 	if err = notifyNetworkReady(); err != nil {
 		return err
 	}
-	server := httpx.Server("", Handler(manager))
+	handler, closeProxy := ipsecProxy(ctx, c.IPsecSocket, Handler(manager))
+	defer closeProxy()
+	server := httpx.Server("", handler)
 	server.ReadTimeout = 30 * time.Second
 	server.WriteTimeout = 40 * time.Second
 	result := make(chan error, 1)

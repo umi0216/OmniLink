@@ -91,6 +91,9 @@ func testNativePacketBusinessPacketsRevocationAndSharedRouter(t *testing.T, prof
 		a := s.Addresses[i]
 		m.native.Config = meshConfig{Enabled: true, Network: s.Network, Ownership: model.SourceAuthorization{RoutingDomain: a.RoutingDomain, Allocations: []model.ResourceRef{a.Ref}, Prefixes: a.Prefixes}, Addresses: a.Prefixes, Interface: "ol-mesh", Table: 24500, Profile: profile, Path: "direct", Networks: []string{"tcp", "udp", "icmp"}, Ports: model.PortSet{All: true}}
 		m.peering.rules[p.ID] = p
+		if profile == connectivity.NativeIPsecProfile {
+			setupNativeIPsecTest(t, ctx, m, p)
+		}
 		host, device := net.Pipe()
 		router := mesh.New(packet.NewStream(device))
 		m.native.router = router
@@ -169,6 +172,8 @@ func testNativePacketBusinessPacketsRevocationAndSharedRouter(t *testing.T, prof
 				state.GatewayURL = gatewayURL
 				headers := http.Header{"X-Node-Id": []string{state.NodeID}, "Authorization": []string{"Bearer " + state.NodeID + "-token"}}
 				done <- ms[i].servePeer(ctx, state, gatewayClient, headers, p, "", false)
+			} else if profile == connectivity.NativeIPsecProfile {
+				done <- ms[i].serveNativeIPsec(ctx, setup, stop, p, i == 0, c, key, remote, "test-execution", observe)
 			} else if profile == connectivity.NativeQUICProfile {
 				qk, qr := qa, qb.Public()
 				if i == 1 {
@@ -212,7 +217,11 @@ func testNativePacketBusinessPacketsRevocationAndSharedRouter(t *testing.T, prof
 			t.Fatal(err)
 		}
 		got, err := packet.Read(hosts[direction.to])
-		if err != nil || !bytes.Equal(got, direction.payload) {
+		expected := direction.payload
+		if profile == connectivity.NativeIPsecProfile {
+			expected = ipsecRoutedTestPacket(expected)
+		}
+		if err != nil || !bytes.Equal(got, expected) {
 			t.Fatal("native business packet changed", err)
 		}
 	}
@@ -221,7 +230,11 @@ func testNativePacketBusinessPacketsRevocationAndSharedRouter(t *testing.T, prof
 			m.peering.mu.Lock()
 			status := m.peering.statuses[p.ID]
 			m.peering.mu.Unlock()
-			if status.Path == nil || status.Path.Security != "QUIC/TLS1.3" || status.Path.Carrier != "HTTPS" {
+			security := "QUIC/TLS1.3"
+			if profile == connectivity.NativeIPsecProfile {
+				security = "IPsec/IKEv2"
+			}
+			if status.Path == nil || status.Path.Security != security || status.Path.Carrier != "HTTPS" {
 				t.Fatal("wrong native signaling path", status)
 			}
 		}

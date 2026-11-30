@@ -8,6 +8,7 @@ import (
 )
 
 type HelperConfig struct {
+	IPsecSocket         string `json:"ipsec_socket,omitempty"`
 	AllowDNSCapture     bool   `json:"allow_dns_capture,omitempty"`
 	AllowDefaultCapture bool   `json:"allow_default_capture,omitempty"`
 	AllowSiteNAT        bool   `json:"allow_site_nat,omitempty"`

@@ -6,6 +6,7 @@ import (
 	"stunturn/internal/authorization"
 	"stunturn/internal/connectivity"
 	"stunturn/internal/model"
+	"stunturn/internal/platform/ipsec"
 	"stunturn/internal/platform/network"
 	"stunturn/internal/transport/packet"
 	"testing"
@@ -74,6 +75,12 @@ func testNativeControlFault(t *testing.T, profile string) {
 			if !guards[i].Allow(request, true) || !guards[i].Allow(reply, false) {
 				t.Fatal("valid native packet denied", i)
 			}
+			if profile == connectivity.NativeIPsecProfile {
+				d, e := m.ipsecLease(p)
+				if e != nil || d.After(until) || time.Until(d) > ipsec.MaxLease {
+					t.Fatal("IPsec executor lease exceeds authority", e, d)
+				}
+			}
 			r, deadline, e := m.meshRequest(m.native.config())
 			if e != nil || !r.Mesh || deadline.After(until) || time.Until(deadline) > network.MaxGuardLease {
 				t.Fatal("invalid native kernel renewal", i, e, deadline)
@@ -104,6 +111,11 @@ func testNativeControlFault(t *testing.T, profile string) {
 	for i, m := range managers {
 		if guards[i].Allow(request, true) || guards[i].Allow(reply, false) {
 			t.Fatal("expired native authorization accepted", i)
+		}
+		if profile == connectivity.NativeIPsecProfile {
+			if _, e := m.ipsecLease(p); e == nil {
+				t.Fatal("expired IPsec authority renewed")
+			}
 		}
 		if _, _, e := m.meshRequest(m.native.config()); e == nil {
 			t.Fatal("expired native kernel lease renewed")

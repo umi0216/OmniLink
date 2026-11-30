@@ -16,6 +16,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -58,6 +59,7 @@ type clientIdentity struct {
 	Token        string                `json:"token,omitempty"`
 }
 type ClientManager struct {
+	ipsecAvailable   atomic.Bool
 	domainCache      *routing.Cache
 	domainCacheError error
 	native           *nativeMesh

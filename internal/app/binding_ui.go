@@ -37,6 +37,7 @@ func bindingChoices(state *resourceState, g model.AccessGrant, consumer string) 
 			choices = append(choices, bindingChoice{ID: "mesh", Label: "Mesh · 流承载", Access: model.AccessSpec{Mode: "mesh", Protocol: "ip-native", Networks: g.Scope.Networks, Families: g.Scope.Families, Adapters: []string{connectivity.NativePacketAdapter}}})
 			choices = append(choices, bindingChoice{ID: "mesh-wireguard", Label: "Mesh · 原生 WireGuard", Profile: connectivity.NativeWireGuardProfile, Access: model.AccessSpec{Mode: "mesh", Protocol: "ip-native", Networks: g.Scope.Networks, Families: g.Scope.Families}})
 			choices = append(choices, bindingChoice{ID: "mesh-quic", Label: "Mesh · 原生 QUIC", Profile: connectivity.NativeQUICProfile, Access: model.AccessSpec{Mode: "mesh", Protocol: "ip-native", Networks: g.Scope.Networks, Families: g.Scope.Families}})
+			choices = append(choices, bindingChoice{ID: "mesh-ipsec", Label: "Mesh · 原生 IPsec", Profile: connectivity.NativeIPsecProfile, Access: model.AccessSpec{Mode: "mesh", Protocol: "ip-native", Networks: g.Scope.Networks, Families: g.Scope.Families}})
 		}
 	} else if service.Definition.Kind == "port" {
 		choices = append(choices, bindingChoice{ID: "tcp", Label: "TCP 端口", Access: model.AccessSpec{Mode: "port", Protocol: "tcp", Listen: "127.0.0.1:18080"}})

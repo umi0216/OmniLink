@@ -32,6 +32,9 @@ func AccessCapabilityForProfile(s model.ServiceDefinition, a model.AccessSpec, p
 	if profile == NativeQUICProfile {
 		c = NativeQUICCapability()
 	}
+	if profile == NativeIPsecProfile {
+		c = NativeIPsecCapability()
+	}
 	req := Requirement{Input: Packet, AddressMode: c.AddressMode, SourcePolicy: c.SourcePolicy, Networks: slices.Clone(a.Networks), Families: slices.Clone(a.Families)}
 	slices.Sort(req.Networks)
 	slices.Sort(req.Families)
