@@ -3,12 +3,10 @@ package connectivity
 import (
 	"context"
 	"crypto/ecdh"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -32,7 +30,7 @@ type PacketWireGuard struct {
 	once    sync.Once
 }
 
-const packetWireGuardMTU = 1280
+const packetWireGuardMTU = packetTransportMTU
 
 type packetTUN struct {
 	local, remote     model.SourceSet
@@ -107,28 +105,6 @@ func (t *packetTUN) Write(bufs [][]byte, offset int) (int, error) {
 		}
 	}
 	return len(bufs), nil
-}
-func packetAddresses(p []byte) (netip.Addr, netip.Addr, bool) {
-	var src, dst netip.Addr
-	if len(p) < 20 || len(p) > packetWireGuardMTU {
-		return src, dst, false
-	}
-	switch p[0] >> 4 {
-	case 4:
-		h := int(p[0]&15) * 4
-		if h < 20 || h > len(p) || int(binary.BigEndian.Uint16(p[2:4])) != len(p) {
-			return src, dst, false
-		}
-		src, dst = netip.AddrFrom4([4]byte(p[12:16])), netip.AddrFrom4([4]byte(p[16:20]))
-	case 6:
-		if len(p) < 40 || int(binary.BigEndian.Uint16(p[4:6]))+40 != len(p) {
-			return src, dst, false
-		}
-		src, dst = netip.AddrFrom16([16]byte(p[8:24])), netip.AddrFrom16([16]byte(p[24:40]))
-	default:
-		return src, dst, false
-	}
-	return src, dst, !src.Is4In6() && !dst.Is4In6()
 }
 
 // The caller owns c until argument validation succeeds. Afterwards Close owns

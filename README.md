@@ -126,7 +126,7 @@ IP 入口使用控制台的 IP 自签名证书，首次访问可能显示证书�
 
 ## 本地开发与部署
 
-需要 Go 1.25+、Python 3、SSH。主程序使用 coder/websocket、yamux、Pion ICE、WireGuard Go 及其用户态网络栈，依赖版本与校验和在 `go.mod`、`go.sum` 中锁定。若本机没有 Go，构建脚本也会使用 `.local/toolchain/go/bin/go`。
+需要 Go 1.26+、Python 3、SSH。主程序使用 coder/websocket、yamux、Pion ICE、WireGuard Go 及其用户态网络栈，依赖版本与校验和在 `go.mod`、`go.sum` 中锁定。若本机没有 Go，构建脚本也会使用 `.local/toolchain/go/bin/go`。
 
 以下命令在项目根目录执行。当前默认部署读取 `.local/current-inventory.json`，独立实验模式只更新当前公网目标。自行部署完整 Gateway / Agent 时，先复制 [inventory.example.json](deploy/examples/inventory.example.json) 到 `.local/inventory.json`，将全部地址和用户占位符改为自己的配置，并准备好两端 SSH 与 sudo 权限。独立安装请使用前面的部署教程。
 
@@ -203,3 +203,5 @@ IPv6 包接入须显式授权并协商 v3，当前为 MTU 1280 的 TCP/UDP 用�
 受管 TUN 可选择[内核守卫](docs/guides/kernel-guard.md)：源地址、目标 CIDR、协议及端口 ACL，授权失效时由内核停止放行。需显式启用，不接管已有防火墙；原生 Mesh 的双向策略与限时许可复用该助手。
 
 地址管理支持[可视化地址池和双栈自动分配](docs/guides/address-pools.md)，分配与服务授权、网卡配置独立。提供方原生内核路由已绑定正式业务会话；配置与验收见[原生 Mesh](docs/guides/native-mesh.md)及[专项记录](docs/validation/native-mesh.md)。
+
+QUIC 原生包承载见 [使用说明](docs/guides/quic-transport.md) 与 [验收记录](docs/validation/quic-transport.md)。
