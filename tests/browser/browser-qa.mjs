@@ -60,11 +60,11 @@ try{
  const certForm=page.locator('#cert-form');
  assert.equal(await certForm.locator('[name=method]').inputValue(),'dns_manual');
  await shot('certificate-dns-manual');
- await certForm.locator('[name=method]').selectOption('dns_alidns');
+ await certForm.locator('[name=method]').selectOption('dns_api');
  await certForm.locator('#configure-dns').click();
  await page.locator('#provider-editor').waitFor({state:'visible'});
- assert.equal(await page.locator('#provider-form [name=access_key_secret]').getAttribute('type'),'password');
- await shot('certificate-alidns-provider');
+ assert.equal(await page.locator('#provider-form [data-dns-field=token]').getAttribute('type'),'password');
+ await shot('certificate-api-provider');
  await page.locator('#provider-editor').getByRole('button',{name:'取消',exact:true}).click();
  await certForm.locator('[name=method]').selectOption('http01');
  await page.locator('#cert-form').getByLabel('域名',{exact:false}).first().fill('not-a-domain');
@@ -98,7 +98,7 @@ try{
  await page.getByRole('button',{name:'退出登录',exact:true}).click();
  await page.getByRole('heading',{name:'登录接入控制台',exact:true}).waitFor();
  assert.equal(errors.length,0,errors.join('\n'));
- console.log(JSON.stringify({passed:true,node_online:initial.nodes.some(n=>n.online),checks:['login','node details','disabled proxy CRUD','backend selection and weights','algorithm editing','HTTP/DNS method selection','AliDNS credential form','manual TXT confirm/cancel UI (isolated fixture)','mobile navigation/layout','logout'],screenshots:screenshots.pathname}));
+ console.log(JSON.stringify({passed:true,node_online:initial.nodes.some(n=>n.online),checks:['login','node details','disabled proxy CRUD','backend selection and weights','algorithm editing','HTTP/DNS method selection','DNS driver credential form','manual TXT confirm/cancel UI (isolated fixture)','mobile navigation/layout','logout'],screenshots:screenshots.pathname}));
 }catch(error){
  await shot('qa-failure').catch(()=>{});
  console.error('Browser errors:',JSON.stringify(errors));

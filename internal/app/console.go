@@ -184,6 +184,7 @@ func (g *Gateway) ConsoleHandler() http.Handler {
 	mux.HandleFunc("POST /api/certificates", protected(g.requestCertificate))
 	mux.HandleFunc("POST /api/certificates/dns/{job}/{action}", protected(g.dnsAction))
 	mux.HandleFunc("POST /api/dns/providers", protected(g.configureDNS))
+	mux.HandleFunc("GET /api/dns/drivers", protected(g.dnsDrivers))
 	mux.HandleFunc("GET /api/domains/check", protected(func(w http.ResponseWriter, r *http.Request) {
 		domain := normalizedDomain(r.URL.Query().Get("domain"))
 		if !model.ValidDomain(domain) {

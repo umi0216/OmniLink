@@ -80,7 +80,7 @@ scp .local/stun-turn-release.tar.gz 内网用户@内网服务器:/tmp/stun-turn-
 sudo -i
 apt-get update
 apt-get install -y --no-install-recommends \
-  python3 sudo wireguard-tools nginx certbot openssl dnsutils ca-certificates
+  python3 python3-venv sudo wireguard-tools nginx certbot openssl dnsutils ca-certificates
 ```
 
 再在**内网端**执行：
@@ -198,8 +198,7 @@ PY
 set -e
 cd /opt/stun-turn/src
 install -m 644 deploy/systemd/stun-turn-gateway.service /etc/systemd/system/
-install -m 755 deploy/certificates/certificate-helper.py /usr/local/libexec/stun-turn-cert
-install -m 755 deploy/certificates/stun_turn_dns.py /usr/local/libexec/stun_turn_dns.py
+bash deploy/certificates/install-runtime.sh
 install -d -m 700 /etc/stun-turn/dns-credentials /var/lib/letsencrypt/stun-turn-dns-records
 install -d -m 750 -o root -g stunturn /var/lib/stun-turn-dns-jobs
 install -d -m 755 /var/lib/stun-turn/acme \
@@ -247,7 +246,7 @@ systemctl is-active wg-quick@st0 stun-turn-gateway nginx
 openssl x509 -in /etc/stun-turn/console.crt -noout -fingerprint -sha256
 ```
 
-这个自签名证书有效期 365 天，不由 Certbot 自动续期。域名业务证书单独在控制台申请；阿里云 API DNS-01 可自动续期，手动 TXT 需要人工续期。Nginx 配置预先监听 `9443–9452`，只需在防火墙开放实际分配的端口；未分配端口不转发业务。
+这个自签名证书有效期 365 天，不由 Certbot 自动续期。域名业务证书单独在控制台申请；DNS API DNS-01 可自动续期，手动 TXT 需要人工续期。Nginx 配置预先监听 `9443–9452`，只需在防火墙开放实际分配的端口；未分配端口不转发业务。
 
 ## 6. 把接入文件交给内网端
 

@@ -33,7 +33,7 @@
 
 IPv6 数据执行阶段见[双栈包接入](../guides/dual-stack.md)与[专项验收](../validation/dual-stack.md)。它扩展 A3/A4 的用户态执行器；N3 的内核 ACL/到期阻断是原生路由的前置条件，再推进 M1 自动地址和 M2 Mesh/回程，不因双栈通道可用而跳过这些依赖。
 
-内核守卫阶段见[配置说明](../guides/kernel-guard.md)：授权派生策略、双栈逐包过滤及内核限时许可复用网络事务。当前策略只覆盖使用方自有 TUN 的出站和已建立连接回包，不能据此开启提供方原生内核转发、默认路由或全局 conntrack 放行。
+内核守卫阶段见[配置说明](../guides/kernel-guard.md)：授权派生策略、双栈逐包过滤及内核限时许可复用网络事务。该阶段最初只覆盖使用方自有 TUN。后续提供方及 M2 已扩展双向策略与显式回程；仍不允许默认路由或全局 conntrack 放行。
 
 ## 提供方策略与自动 IPAM
 
@@ -44,3 +44,5 @@ IPv6 数据执行阶段见[双栈包接入](../guides/dual-stack.md)与[专项�
 ## M2 当前交付
 
 见[原生 Mesh 操作](../guides/native-mesh.md)和[专项验收](../validation/native-mesh.md)。格式 5、双向授权、自动 Binding、IPv4/IPv6 原生包与内部 DNS 共用既有控制/数据边界。`native-ip-over-stream-v1` 是显式承载适配，不是强迫未来原生 WireGuard 或 Frame 执行器经过流转换。
+
+后续稳定性、子网运维、出口分流、拓扑和协议阶段详见[执行清单](network-completion.md)，复用本账本，不另设授权或系统资源管理实现。

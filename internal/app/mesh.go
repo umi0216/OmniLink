@@ -127,6 +127,7 @@ func (m *ClientManager) meshAPI(w http.ResponseWriter, r *http.Request) {
 		view := map[string]any{"config": n.Config, "state": n.status, "error": n.error, "revision": n.activeRevision, "links": 0, "dns_error": n.dnsError}
 		if n.router != nil {
 			view["links"] = n.router.Links()
+			view["traffic"] = n.router.Metrics()
 		}
 		n.mu.Unlock()
 		view["node_id"] = m.snapshot().NodeID

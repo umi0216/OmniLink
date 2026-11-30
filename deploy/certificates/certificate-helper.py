@@ -85,14 +85,18 @@ def main():
     if os.geteuid() != 0:
         raise RuntimeError("root helper must run through sudo")
     if len(sys.argv)<2: raise RuntimeError('缺少证书操作')
+    if sys.argv[1]=='dns-drivers' and len(sys.argv)==2:
+        print(json.dumps(dns_module().driver_call('catalog')));return
+    if sys.argv[1]=='dns-recover' and len(sys.argv)==2:
+        print(json.dumps(dns_module().recover_records()));return
     if sys.argv[1]=='configure-dns' and len(sys.argv)==2:
-        data=json.loads(sys.stdin.buffer.read(8193))
+        data=json.loads(sys.stdin.buffer.read(65537))
         print(json.dumps(dns_module().configure(data)));return
     if sys.argv[1]=='dns-confirm' and len(sys.argv)==4:
         print(json.dumps(dns_module().confirm(sys.argv[2],sys.argv[3])));return
     if sys.argv[1]=='dns-cancel' and len(sys.argv)==3:
         print(json.dumps(dns_module().cancel(sys.argv[2])));return
-    if len(sys.argv) not in (3,4,5,6) or sys.argv[1] not in ('issue','inspect','issue-dns-manual','issue-dns-alidns'):
+    if len(sys.argv) not in (3,4,5,6) or sys.argv[1] not in ('issue','inspect','issue-dns-manual','issue-dns-api'):
         raise RuntimeError('证书操作参数无效')
     mode, domain = sys.argv[1:3]
     base_domain=domain.removeprefix('*.')
@@ -103,7 +107,7 @@ def main():
             raise RuntimeError("invalid arguments")
         print(json.dumps(inspect(domain)))
         return
-    required={'issue':4,'issue-dns-manual':5,'issue-dns-alidns':6}
+    required={'issue':4,'issue-dns-manual':5,'issue-dns-api':6}
     if len(sys.argv)!=required[mode] or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", sys.argv[3]) or len(sys.argv[3])>254:
         raise RuntimeError("invalid email")
     with open("/run/lock/stun-turn-cert.lock", "w") as lock:
@@ -118,9 +122,9 @@ def main():
             if mode=='issue-dns-manual':
                 reference=sys.argv[4];dns.prepare_job(reference,domain,'dns_manual');provider='manual';extra_env={'ST_DNS_INTERACTIVE':'1'};timeout=2100
             else:
-                reference=sys.argv[4];provider='alidns';timeout=600
+                reference=sys.argv[4];provider='api';timeout=600
                 if not dns.valid_domain(reference) or not dns.belongs(base_domain,reference): raise RuntimeError('证书域名不属于 DNS 区域')
-                if not dns.credential_path(reference).exists(): raise RuntimeError('请先在控制台配置该 DNS 区域的阿里云 API 凭据')
+                if not dns.credential_path(reference).exists(): raise RuntimeError('请先在控制台配置该 DNS 区域的DNS API 凭据')
                 dns.job_path(sys.argv[5])
             hook='/usr/local/libexec/stun_turn_dns.py'
             desired_auth='manual';desired_hook=hook+' auth '+provider+' '+reference

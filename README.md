@@ -46,7 +46,7 @@
 - 节点注册、10 秒心跳、30 秒租约、自动重连；Agent 可配置多个 Gateway 并独立注册。
 - 按域名或独立 IP HTTPS 端口配置反向代理，每个后端单独选择接入节点和内网地址；支持 WebSocket 和流式响应。
 - 加权轮询、按权重的最少活动请求分配、主动健康检查、异常/离线后端剔除。最少连接统计的是 Gateway 正在转发的请求或升级连接，不是底层 TCP 连接池数量。
-- Let's Encrypt HTTP-01、手动 DNS-01 TXT、阿里云 DNS-01 API 自动验证；DNS-01 支持单域名或通配符证书，签发后自动安装 Nginx TLS 配置。HTTP 和阿里云 API 模式支持 Certbot 定时续期。
+- Let's Encrypt HTTP-01、手动 DNS-01 TXT、统一 DNS-01 API 自动验证；DNS-01 支持单域名或通配符证书，签发后自动安装 Nginx TLS 配置。HTTP 和 DNS API 模式支持 Certbot 定时续期。
 - 配置原子持久化；PBKDF2 密码哈希、Secure/HttpOnly 会话、CSRF 校验、登录限流。密钥与凭据不进入源码包。
 
 ## 部署角色与地址约定
@@ -93,7 +93,7 @@ SSH 22 保留。内网节点需能主动访问公网 UDP 51820；不需要把内
 
 后端目前要求使用内网/回环 **IP 地址**，不接受主机名或公网地址；HTTPS 后端必须具有可验证的证书。健康检查默认 `/`，如应用首页需登录，请选择不需要登录的健康检查路径。多个域名共用一条规则时，保留 Host 的健康检查以第一个域名为准。
 
-证书失败不会删除已有证书。面板显示最近一次申请的状态与签发时有效期；HTTP 与阿里云 API 模式的自动续期由 Certbot 管理，手动 TXT 模式需在到期前回到面板重新发起验证，续期后的实时到期时间可在服务器执行 `sudo certbot certificates` 查看。删除代理只停止业务路由，不删除证书。
+证书失败不会删除已有证书。面板显示最近一次申请的状态与签发时有效期；HTTP 与 DNS API 模式的自动续期由 Certbot 管理，手动 TXT 模式需在到期前回到面板重新发起验证，续期后的实时到期时间可在服务器执行 `sudo certbot certificates` 查看。删除代理只停止业务路由，不删除证书。
 
 ## IP 备用入口
 
@@ -117,21 +117,11 @@ IP 入口使用控制台的 IP 自签名证书，首次访问可能显示证书�
 
 手动 TXT **不能自动续期**，需要在到期前重新申请；Certbot 后台续期遇到手动证书会立即提示人工验证，不会启动长时间等待。
 
-### 阿里云 API 自动验证与续期
+### DNS API 自动验证与续期
 
-域名 DNS 托管在阿里云时，可使用 API 自动验证与续期。以下 `example.com` 是示例域名，需替换为自己的 DNS 区域。操作步骤：
+在「域名与证书 → 配置 API」选择本机安装的驱动、填写区域及凭据，再选择「DNS-01 · API 自动续期」。所有自动驱动共用验证、精确 TXT 清理与 Certbot 定时续期流程，面板不绑定服务商。驱动集合由 DNS-Lexicon 提供；其他 API 可通过版本化 HTTPS 驱动接口接入。未知 API 仍需兼容驱动，不能只填写一个 URL 就推断其鉴权和增删记录格式。
 
-1. 为阿里云 RAM 用户配置 DNS 权限。参考 [alidns-policy.example.json](deploy/examples/alidns-policy.example.json)，将 `YOUR_ALIBABA_ACCOUNT_ID` 替换为账户 UID，将域名替换为实际 DNS 区域。需要 `DescribeDomainInfo`、`AddDomainRecord`、`DeleteDomainRecord`；读操作的权限资源与写操作的域名范围分开配置。
-2. 在面板「域名与证书 → 配置阿里云 API」填写 DNS 区域（例如 `example.com`）、AccessKey ID、AccessKey Secret。保存时会先执行区域查询，验证成功后才保存凭据。密钥直接在 HTTPS 面板填写，不发送到聊天或放入源码。
-3. 申请证书时选择「DNS-01 · 阿里云 API 自动验证与续期」，选择已配置区域，填写域名和邮箱。
-4. 组件创建 `_acme-challenge` TXT，检查传播，完成签发后按 API 返回的记录 ID 清理本次记录。创建后传播失败时也会尝试清理；不会删除其他已有 TXT。
-5. Certbot 保存 DNS hooks 并使用现有 `certbot.timer` 自动续期。切换验证方式时会重新签发以保存新的续期配置；权限或密钥变更后可在面板重新验证并更新。
-
-密钥以 root 所有、`0600` 权限保存于 `/etc/stun-turn/dns-credentials/`，不进入普通状态 JSON、源码同步包、API 响应或命令行参数。面板只显示 DNS 区域和遮盖后的 AccessKey ID。备份凭据目录和 `/etc/letsencrypt/` 时保持私密。
-
-DNS-01 解决的是证书域名验证；域名解析、云平台的域名接入要求和业务网络可达性仍需要分别满足。
-
-参考：[Certbot DNS hooks](https://eff-certbot.readthedocs.io/en/stable/using.html#pre-and-post-validation-hooks)、[阿里云 DNS RAM 权限](https://www.alibabacloud.com/help/en/dns/api-alidns-2015-01-09-ram)。
+凭据只存在当前节点的 root 私有目录，不进入集群快照、源码或响应。驱动以独立普通账号执行；验证任务落盘后才改 DNS，凭据轮换不改变未完成任务的清理归属。手动 TXT 仍需人工续期。安装、驱动契约及故障恢复见 [DNS 自动化](docs/guides/dns-automation.md)。
 
 ## 本地开发与部署
 

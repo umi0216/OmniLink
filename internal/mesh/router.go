@@ -8,6 +8,8 @@ import (
 	"sort"
 	"stunturn/internal/transport/packet"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 type Link struct {
@@ -15,14 +17,16 @@ type Link struct {
 	Provider bool
 	Endpoint packet.Endpoint
 	Guard    *packet.NativeGuard
+	counters *linkCounters
 	done     chan struct{}
 	out      chan []byte
 }
 type Router struct {
-	mu      sync.RWMutex
-	device  packet.Endpoint
-	links   map[string]*Link
-	stopped bool
+	mu       sync.RWMutex
+	device   packet.Endpoint
+	links    map[string]*Link
+	unrouted atomic.Uint64
+	stopped  bool
 }
 
 func New(device packet.Endpoint) *Router { return &Router{device: device, links: map[string]*Link{}} }
@@ -60,14 +64,20 @@ func (r *Router) Run(ctx context.Context) error {
 			}
 			return links[i].ID < links[j].ID
 		})
+		matched := false
 		for _, l := range links {
 			if l.Guard.Allow(b, !l.Provider) {
+				matched = true
 				select {
 				case l.out <- b:
 				default:
+					l.counters.queueDropped.Add(1)
 				}
 				break
 			}
+		}
+		if !matched {
+			r.unrouted.Add(1)
 		}
 	}
 }
@@ -78,6 +88,7 @@ func (r *Router) Attach(ctx context.Context, l Link) error {
 	if l.ID == "" || l.Endpoint == nil || l.Guard == nil {
 		return errors.New("authenticated guarded Mesh link required")
 	}
+	l.counters = &linkCounters{started: time.Now().UTC()}
 	l.done = make(chan struct{})
 	l.out = make(chan []byte, 64)
 	r.mu.Lock()
@@ -107,12 +118,14 @@ func (r *Router) Attach(ctx context.Context, l Link) error {
 				return
 			case b := <-l.out:
 				if !l.Guard.Allow(b, !l.Provider) {
+					l.counters.rejected.Add(1)
 					continue
 				}
 				if err := l.Endpoint.WritePacket(b); err != nil {
 					l.Endpoint.Close()
 					return
 				}
+				l.counters.tx.Add(uint64(len(b)))
 			}
 		}
 	}()
@@ -125,11 +138,13 @@ func (r *Router) Attach(ctx context.Context, l Link) error {
 			return err
 		}
 		if !l.Guard.Allow(b, l.Provider) {
+			l.counters.rejected.Add(1)
 			continue
 		}
 		if err = r.device.WritePacket(b); err != nil {
 			return err
 		}
+		l.counters.rx.Add(uint64(len(b)))
 	}
 }
 func (r *Router) Links() int { r.mu.RLock(); defer r.mu.RUnlock(); return len(r.links) }

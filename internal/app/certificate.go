@@ -74,7 +74,7 @@ func (g *Gateway) requestCertificate(w http.ResponseWriter, r *http.Request) {
 	if input.Method == "" {
 		input.Method = "http01"
 	}
-	if input.Method != "http01" && input.Method != "dns_manual" && input.Method != "dns_alidns" {
+	if input.Method != "http01" && input.Method != "dns_manual" && input.Method != "dns_api" {
 		httpx.Error(w, 400, errors.New("验证方式无效"))
 		return
 	}
@@ -97,16 +97,16 @@ func (g *Gateway) requestCertificate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if input.Method == "dns_alidns" {
+	if input.Method == "dns_api" {
 		input.DNSZone = normalizedDomain(input.DNSZone)
 		found := false
 		for _, p := range g.store.snapshot().DNSProviders {
-			if p.Provider == "alidns" && p.Zone == input.DNSZone && (g.plane == nil || !g.plane.active || p.OwnerID == g.plane.config.ID) {
+			if p.Zone == input.DNSZone && (g.plane == nil || !g.plane.active || p.OwnerID == g.plane.config.ID) {
 				found = true
 			}
 		}
 		if !found || !model.ValidDomain(input.DNSZone) || (baseDomain != input.DNSZone && !strings.HasSuffix(baseDomain, "."+input.DNSZone)) {
-			httpx.Error(w, 400, errors.New("请先配置并选择管理该域名的阿里云 DNS 区域"))
+			httpx.Error(w, 400, errors.New("请先配置并选择管理该域名的 DNS API 区域"))
 			return
 		}
 	}
@@ -159,7 +159,7 @@ func (g *Gateway) requestCertificate(w http.ResponseWriter, r *http.Request) {
 func (g *Gateway) issueCertificate(cert Certificate) {
 	defer func() { g.certMu.Lock(); g.certBusy = false; g.certMu.Unlock() }()
 	timeout := 9 * time.Minute
-	if cert.Method == "dns_alidns" {
+	if cert.Method == "dns_api" {
 		timeout = 12 * time.Minute
 	}
 	if cert.Method == "dns_manual" {
@@ -171,8 +171,8 @@ func (g *Gateway) issueCertificate(cert Certificate) {
 	if cert.Method == "dns_manual" {
 		args = []string{"issue-dns-manual", cert.Domain, cert.Email, cert.JobID}
 	}
-	if cert.Method == "dns_alidns" {
-		args = []string{"issue-dns-alidns", cert.Domain, cert.Email, cert.DNSZone, cert.JobID}
+	if cert.Method == "dns_api" {
+		args = []string{"issue-dns-api", cert.Domain, cert.Email, cert.DNSZone, cert.JobID}
 	}
 	cmd := exec.CommandContext(ctx, "sudo", append([]string{"-n", g.config.CertificateHelper}, args...)...)
 	output, err := cmd.CombinedOutput()
@@ -305,10 +305,9 @@ func (g *Gateway) dnsAction(w http.ResponseWriter, r *http.Request) {
 
 func (g *Gateway) configureDNS(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Provider        string `json:"provider"`
-		Zone            string `json:"zone"`
-		AccessKeyID     string `json:"access_key_id"`
-		AccessKeySecret string `json:"access_key_secret"`
+		Provider    string         `json:"provider"`
+		Zone        string         `json:"zone"`
+		Credentials map[string]any `json:"credentials"`
 	}
 	if err := httpx.Decode(w, r, &input); err != nil {
 		httpx.Error(w, 400, err)
@@ -327,8 +326,12 @@ func (g *Gateway) configureDNS(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if input.Provider != "alidns" || !model.ValidDomain(input.Zone) || len(input.AccessKeyID) < 8 || len(input.AccessKeyID) > 128 || len(input.AccessKeySecret) < 8 || len(input.AccessKeySecret) > 256 {
-		httpx.Error(w, 400, errors.New("请填写完整的阿里云 DNS 区域与 API 密钥"))
+	if !regexp.MustCompile(`^(webhook|lexicon:[a-z0-9_]{1,48})$`).MatchString(input.Provider) || !model.ValidDomain(input.Zone) || len(input.Credentials) == 0 || len(input.Credentials) > 64 {
+		httpx.Error(w, 400, errors.New("请填写 DNS 区域、驱动与凭据"))
+		return
+	}
+	if g.config.CertificateHelper == "" {
+		httpx.Error(w, 503, errors.New("证书组件尚未配置"))
 		return
 	}
 	payload, _ := json.Marshal(input)
@@ -368,4 +371,30 @@ func (g *Gateway) configureDNS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.Reply(w, 200, provider)
+}
+
+// Driver metadata is local runtime capability, never an authority write or a
+// credential projection. All installed automatic drivers use dns_api renewal.
+func (g *Gateway) dnsDrivers(w http.ResponseWriter, r *http.Request) {
+	if g.config.CertificateHelper == "" {
+		httpx.Error(w, 503, errors.New("证书组件尚未配置"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "sudo", "-n", g.config.CertificateHelper, "dns-drivers").Output()
+	if err != nil || len(output) > 65536 {
+		httpx.Error(w, 503, errors.New("DNS 驱动目录不可用"))
+		return
+	}
+	var result struct {
+		Version int               `json:"version"`
+		Drivers []json.RawMessage `json:"drivers"`
+		Runtime string            `json:"runtime"`
+	}
+	if json.Unmarshal(output, &result) != nil || result.Version != 1 {
+		httpx.Error(w, 503, errors.New("DNS 驱动协议不兼容"))
+		return
+	}
+	httpx.Reply(w, 200, result)
 }

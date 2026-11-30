@@ -1,0 +1,14 @@
+[Unit]
+Description=OmniLink DNS challenge recovery
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/stun-turn-cert dns-recover
+UMask=0077
+PrivateTmp=true
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

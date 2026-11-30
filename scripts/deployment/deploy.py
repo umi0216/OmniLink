@@ -129,6 +129,7 @@ def deploy(inventory, bootstrap):
     remote(gw_host,"sudo install -d -m 700 /etc/stun-turn/dns-credentials /var/lib/letsencrypt/stun-turn-dns-records && sudo install -d -m 750 -o root -g stunturn /var/lib/stun-turn-dns-jobs")
     put(gw_host, "/etc/sudoers.d/stun-turn-cert", "stunturn ALL=(root) NOPASSWD: /usr/local/libexec/stun-turn-cert\n", 0o440)
     remote(gw_host, "sudo visudo -cf /etc/sudoers.d/stun-turn-cert")
+    remote(gw_host, "sudo bash /opt/stun-turn/src/deploy/certificates/install-runtime.sh", timeout=900)
     remote(gw_host, "sudo install -d -m 755 /var/lib/stun-turn/acme /var/lib/stun-turn/acme/.well-known /var/lib/stun-turn/acme/.well-known/acme-challenge /etc/letsencrypt/renewal-hooks/deploy && sudo chmod 711 /var/lib/stun-turn")
     remote(gw_host, "if ! sudo test -s /etc/stun-turn/console.key; then sudo openssl req -x509 -newkey rsa:2048 -noenc -days 365 -subj " + shlex.quote("/CN="+gateway["public_ip"]) + " -addext " + shlex.quote("subjectAltName=IP:"+gateway["public_ip"]) + " -keyout /etc/stun-turn/console.key -out /etc/stun-turn/console.crt >/dev/null 2>&1; fi; sudo chmod 600 /etc/stun-turn/console.key; sudo chmod 644 /etc/stun-turn/console.crt; sudo chmod 755 /etc/stun-turn")
     # Preserve the fresh Nginx default symlink outside sites-enabled.

@@ -37,7 +37,7 @@ def deploy_lab(inventory, bootstrap):
         print("Installing standalone lab dependencies on the current target", flush=True)
         # Mask the unconfigured distribution TURN instance before installation.
         # The authenticated experiment runs under its own service name.
-        remote(host, "systemctl mask coturn.service && apt-get update -qq && env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sudo python3 nginx certbot openssl dnsutils ca-certificates coturn", timeout=600)
+        remote(host, "systemctl mask coturn.service && apt-get update -qq && env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sudo python3 python3-venv nginx certbot openssl dnsutils ca-certificates coturn", timeout=600)
     remote(host, """set -eu
 if ! id stunturn >/dev/null 2>&1; then sudo useradd --system --home-dir /var/lib/stun-turn --shell /usr/sbin/nologin stunturn; fi
 sudo install -d -m 755 /opt/stun-turn/bin /opt/stun-turn/src /usr/local/libexec
@@ -74,7 +74,7 @@ sudo install -d -m 755 /var/lib/stun-turn/acme/.well-known/acme-challenge /etc/l
     unit = unit.replace("After=network-online.target wg-quick@st0.service", "After=network-online.target")
     unit = unit.replace("Requires=wg-quick@st0.service\n", "")
     put(host, "/etc/systemd/system/stun-turn-gateway.service", unit)
-    for source, destination in [("certificate-helper.py", "stun-turn-cert"), ("stun_turn_dns.py", "stun_turn_dns.py")]:
+    for source, destination in [("certificate-helper.py", "stun-turn-cert"), ("stun_turn_dns.py", "stun_turn_dns.py"), ("dns_drivers.py", "dns_drivers.py")]:
         put(host, "/usr/local/libexec/" + destination, (ROOT / "deploy/certificates" / source).read_bytes(), 0o755)
     put(host, "/etc/sudoers.d/stun-turn-cert", "stunturn ALL=(root) NOPASSWD: /usr/local/libexec/stun-turn-cert\n", 0o440)
     remote(host, "sudo visudo -cf /etc/sudoers.d/stun-turn-cert")
@@ -87,6 +87,7 @@ sudo install -d -m 755 /var/lib/stun-turn/acme/.well-known/acme-challenge /etc/l
     put(host, "/etc/letsencrypt/renewal-hooks/deploy/stun-turn-nginx", "#!/bin/sh\n/usr/sbin/nginx -t && /usr/bin/systemctl reload nginx\n", 0o755)
     subprocess.run(["bash", "scripts/build.sh"], cwd=ROOT, check=True)
     remote(host, source_install_command("/opt/stun-turn/src"), source_archive())
+    remote(host, "sudo bash /opt/stun-turn/src/deploy/certificates/install-runtime.sh", timeout=900)
     put(host, "/opt/stun-turn/bin/stun-turn.new", (ROOT / "bin/stun-turn").read_bytes(), 0o755)
     remote(host, "sudo nginx -t && sudo mv /opt/stun-turn/bin/stun-turn.new /opt/stun-turn/bin/stun-turn && sudo systemctl daemon-reload && sudo systemctl enable --now nginx certbot.timer && sudo systemctl enable stun-turn-gateway && sudo systemctl restart stun-turn-gateway && sudo systemctl reload nginx")
     version = subprocess.check_output([str(ROOT / "bin/stun-turn"), "-version"], text=True).strip()

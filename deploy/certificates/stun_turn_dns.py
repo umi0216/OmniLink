@@ -1,10 +1,10 @@
 #!/usr/bin/python3
 """Certbot DNS hooks and credential operations. Installed root-owned beside helper."""
-import base64
 import datetime
 import grp
+import fcntl
+import pwd
 import hashlib
-import hmac
 import json
 import os
 from pathlib import Path
@@ -14,9 +14,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 
 CREDENTIALS = Path('/etc/stun-turn/dns-credentials')
 JOBS = Path('/var/lib/stun-turn-dns-jobs')
@@ -48,38 +45,42 @@ def credential_path(zone):
     if not valid_domain(zone): raise RuntimeError('DNS zone 格式无效')
     return CREDENTIALS/(hashlib.sha256(zone.encode()).hexdigest()+'.json')
 
-def quote(value):
-    return urllib.parse.quote(str(value),safe='-_.~')
+DRIVER_PYTHON = Path('/opt/omnilink-dns/bin/python')
+DRIVER_SCRIPT = Path('/usr/local/libexec/dns_drivers.py')
 
-class AliDNS:
-    def __init__(self,credentials): self.credentials=credentials
-    def call(self,action,**parameters):
-        args={'Format':'JSON','Version':'2015-01-09','AccessKeyId':self.credentials['access_key_id'],'SignatureMethod':'HMAC-SHA1','Timestamp':datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'SignatureVersion':'1.0','SignatureNonce':secrets.token_hex(16),'Action':action,**parameters}
-        canonical='&'.join(quote(k)+'='+quote(v) for k,v in sorted(args.items()))
-        to_sign='POST&%2F&'+quote(canonical)
-        args['Signature']=base64.b64encode(hmac.new((self.credentials['access_key_secret']+'&').encode(),to_sign.encode(),hashlib.sha1).digest()).decode()
-        request=urllib.request.Request('https://alidns.aliyuncs.com/',data=urllib.parse.urlencode(args).encode(),headers={'Content-Type':'application/x-www-form-urlencoded'})
-        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        try:
-            with opener.open(request,timeout=20) as response: body=response.read(1<<20)
-        except urllib.error.HTTPError as error:
-            body=error.read(1<<20)
-        except Exception:
-            raise RuntimeError('无法连接阿里云 DNS API，请检查公网出口') from None
-        try: result=json.loads(body)
-        except Exception: raise RuntimeError('阿里云 DNS API 返回无效响应') from None
-        if 'Code' in result: raise RuntimeError('阿里云 DNS API 错误：'+str(result['Code']))
-        return result
+
+def driver_call(operation, config=None, **fields):
+    interpreter = DRIVER_PYTHON.parent.parent.resolve() / 'bin/python' if DRIVER_PYTHON.is_file() else Path('/usr/bin/python3')
+    account = pwd.getpwnam('omnilink-dns')
+    payload = {'version': 1, 'operation': operation, **fields}
+    if config is not None: payload['config'] = config
+    result = subprocess.run([str(interpreter), '-I', str(DRIVER_SCRIPT)],
+                            input=json.dumps(payload).encode(), capture_output=True, timeout=90,
+                            user=account.pw_uid, group=account.pw_gid, extra_groups=[],
+                            cwd='/', env={'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent', 'LANG': 'C.UTF-8'})
+    if len(result.stdout) > 65536:
+        raise RuntimeError('DNS 驱动执行失败，请检查驱动、凭据和 DNS 区域权限')
+    try: response = json.loads(result.stdout)
+    except (ValueError, TypeError): raise RuntimeError('DNS 驱动返回无效响应') from None
+    if result.returncode:
+        code = response.get('error', '')
+        messages = {'dns_timeout': 'DNS API 请求超时', 'dns_auth_denied': 'DNS API 拒绝凭据或权限', 'dns_driver_unavailable': 'DNS 驱动未安装', 'dns_driver_capability_mismatch': 'DNS API 缺少幂等或精确 TXT 清理能力', 'dns_missing_credentials': 'DNS 驱动缺少凭据', 'dns_unknown_credentials': 'DNS 驱动不接受这些配置字段'}
+        raise RuntimeError(messages.get(code, 'DNS 驱动执行失败，请检查驱动、凭据和 DNS 区域权限'))
+    if response.get('version') != 1 or operation != 'catalog' and response.get('ok') is not True:
+        raise RuntimeError('DNS 驱动协议不兼容')
+    return response
+
 
 def configure(data):
-    zone=data.get('zone','').lower().strip();key=data.get('access_key_id','').strip();secret=data.get('access_key_secret','').strip()
-    if data.get('provider')!='alidns' or not valid_domain(zone) or not re.fullmatch(r'[A-Za-z0-9]{8,128}',key) or not re.fullmatch(r'[A-Za-z0-9+/=_-]{8,256}',secret):
-        raise RuntimeError('请填写有效的阿里云 DNS 区域、AccessKey ID 和 AccessKey Secret')
-    credentials={'provider':'alidns','zone':zone,'access_key_id':key,'access_key_secret':secret}
-    result=AliDNS(credentials).call('DescribeDomainInfo',DomainName=zone)
-    if result.get('DomainName','').lower()!=zone: raise RuntimeError('阿里云账户未返回所选 DNS 区域，请检查域名和权限')
-    atomic_json(credential_path(zone),credentials)
-    return {'provider':'alidns','zone':zone,'key_hint':key[:4]+'…'+key[-4:],'updated_at':utc_now()}
+    zone = data.get('zone', '').lower().strip()
+    if not valid_domain(zone): raise RuntimeError('DNS 区域格式无效')
+    if not credential_path(zone).exists() and len(list(CREDENTIALS.glob('*.json'))) >= 128:
+        raise RuntimeError('最多管理 128 个 DNS 区域')
+    credentials = {'provider': data.get('provider'), 'zone': zone, 'credentials': data.get('credentials')}
+    driver_call('check', credentials)
+    atomic_json(credential_path(zone), credentials)
+    return {'provider': credentials['provider'], 'zone': zone, 'key_hint': '已保存', 'updated_at': utc_now()}
+
 
 def job_path(job_id):
     if not JOB_ID.fullmatch(job_id): raise RuntimeError('DNS 验证任务 ID 无效')
@@ -150,47 +151,80 @@ def auth_manual(domain,value,job_id):
 def record_path(domain,value):
     return RECORDS/(hashlib.sha256((domain+'\0'+value).encode()).hexdigest()+'.json')
 
-def auth_alidns(domain,value,zone):
-    if not valid_domain(zone) or not belongs(domain,zone): raise RuntimeError('证书域名不属于所选 DNS 区域')
-    credentials=json.loads(credential_path(zone).read_text());client=AliDNS(credentials)
-    name='_acme-challenge.'+domain
-    rr=name[:-(len(zone)+1)]
-    result=client.call('AddDomainRecord',DomainName=zone,RR=rr,Type='TXT',Value=value,TTL=600)
-    record_id=result.get('RecordId')
-    if not record_id: raise RuntimeError('阿里云未返回 TXT 记录 ID')
-    atomic_json(record_path(domain,value),{'record_id':str(record_id),'zone':zone,'domain':domain,'value':value})
-    # Let DNS caches age and verify the exact token before notifying the CA.
-    try:
-        time.sleep(60)
-        deadline=time.monotonic()+300
-        while time.monotonic()<deadline:
-            if value in txt_values(name): return
-            time.sleep(10)
-        raise RuntimeError('TXT 记录已创建，但传播检查超时，请检查 DNS 委派和解析线路')
-    except Exception:
-        # A failed authentication hook may not be followed by Certbot cleanup.
-        cleanup_alidns(domain,value,zone)
-        raise
+def auth_api(domain, value, zone):
+    if not valid_domain(zone) or not belongs(domain, zone): raise RuntimeError('证书域名不属于所选 DNS 区域')
+    path = record_path(domain, value)
+    RECORDS.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # Serialize retries of this token; other records at the same owner name stay independent.
+    with open(path.with_suffix('.lock'), 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if path.exists():
+            record = json.loads(path.read_text())
+            if record['zone'] != zone: raise RuntimeError('DNS 任务区域冲突')
+        else:
+            if len(list(RECORDS.glob('*.json'))) >= 512:
+                raise RuntimeError('DNS 任务过多，请先恢复未完成的清理任务')
+            record = {'zone': zone, 'domain': domain, 'value': value, 'created_at': time.time(),
+                      'config': json.loads(credential_path(zone).read_text()), 'receipt': ''}
+            # A crash after API success still leaves enough intent for exact cleanup.
+            atomic_json(path, record)
+        name = '_acme-challenge.' + domain
+        try:
+            result = driver_call('present', record['config'], name=name, value=value)
+            record['receipt'] = result.get('receipt', '')
+            atomic_json(path, record)
+            deadline = time.monotonic() + 300
+            while time.monotonic() < deadline:
+                if value in txt_values(name): return
+                time.sleep(10)
+            raise RuntimeError('TXT 记录已创建，但传播检查超时，请检查 DNS 委派和解析线路')
+        except Exception:
+            _cleanup_record(path, record)
+            raise
 
-def cleanup_alidns(domain,value,zone):
-    path=record_path(domain,value)
+
+def _cleanup_record(path, record):
+    driver_call('cleanup', record['config'], name='_acme-challenge.' + record['domain'],
+                value=record['value'], receipt=record.get('receipt', ''))
+    path.unlink(missing_ok=True)
+
+
+def cleanup_api(domain, value, zone):
+    path = record_path(domain, value)
     if not path.exists(): return
-    record=json.loads(path.read_text())
-    if record['domain']!=domain or record['value']!=value or record['zone']!=zone: raise RuntimeError('DNS 清理记录与任务不匹配')
-    credentials=json.loads(credential_path(zone).read_text())
-    AliDNS(credentials).call('DeleteDomainRecord',RecordId=record['record_id'])
-    path.unlink()
+    with open(path.with_suffix('.lock'), 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not path.exists(): return
+        record = json.loads(path.read_text())
+        if record['domain'] != domain or record['value'] != value or record['zone'] != zone:
+            raise RuntimeError('DNS 清理记录与任务不匹配')
+        # Credential rotation does not change ownership of an outstanding record.
+        _cleanup_record(path, record)
+
+
+def recover_records():
+    failures = 0
+    for path in RECORDS.glob('*.json'):
+        try:
+            record = json.loads(path.read_text())
+            if time.time() - record['created_at'] > 3600:
+                cleanup_api(record['domain'], record['value'], record['zone'])
+        except Exception:
+            failures += 1
+    if failures: raise RuntimeError('存在未清理 DNS 任务；稍后重试，原始凭据与记录已保留')
+    return {'ok': True}
+
 
 def main():
     if os.geteuid()!=0: raise RuntimeError('DNS hook 必须由证书组件执行')
-    if len(sys.argv)!=4 or sys.argv[1] not in ('auth','cleanup') or sys.argv[2] not in ('manual','alidns'): raise RuntimeError('DNS hook 参数无效')
+    if len(sys.argv)!=4 or sys.argv[1] not in ('auth','cleanup') or sys.argv[2] not in ('manual','api'): raise RuntimeError('DNS hook 参数无效')
     operation,mode,reference=sys.argv[1:]
     domain=os.environ.get('CERTBOT_DOMAIN','').removeprefix('*.');value=os.environ.get('CERTBOT_VALIDATION','')
     if not valid_domain(domain) or not re.fullmatch(r'[A-Za-z0-9_-]{20,256}',value): raise RuntimeError('DNS challenge 参数无效')
     if mode=='manual':
         if operation=='auth': auth_manual(domain,value,reference)
-    elif operation=='auth': auth_alidns(domain,value,reference)
-    else: cleanup_alidns(domain,value,reference)
+    elif operation=='auth': auth_api(domain,value,reference)
+    else: cleanup_api(domain,value,reference)
 
 if __name__=='__main__':
     try: main()

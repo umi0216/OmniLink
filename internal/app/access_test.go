@@ -404,14 +404,14 @@ func TestDNSViewsAndCredentialValidation(t *testing.T) {
 	cookie, csrf := login(t, g)
 	headers := map[string]string{"Cookie": cookie, "X-CSRF-Token": csrf}
 	for path, body := range map[string]any{
-		"/api/dns/providers":                map[string]string{"provider": "alidns", "zone": "example.com", "access_key_id": "short", "access_key_secret": "short"},
+		"/api/dns/providers":                map[string]any{"provider": "invalid-driver", "zone": "example.com", "credentials": map[string]string{"token": "short"}},
 		"/api/certificates/dns/bad/confirm": map[string]string{"challenge_id": "bad"},
 	} {
 		if rec := call(g.ConsoleHandler(), "POST", path, body, headers); rec.Code != 400 {
 			t.Fatalf("invalid DNS input accepted: %s %d", path, rec.Code)
 		}
 	}
-	if rec := call(g.ConsoleHandler(), "POST", "/api/certificates", map[string]any{"domain": "*.example.com", "email": "a@example.com", "agree_tos": true, "method": "dns_alidns", "dns_zone": "example.com"}, headers); rec.Code != 400 {
+	if rec := call(g.ConsoleHandler(), "POST", "/api/certificates", map[string]any{"domain": "*.example.com", "email": "a@example.com", "agree_tos": true, "method": "dns_api", "dns_zone": "example.com"}, headers); rec.Code != 400 {
 		t.Fatalf("unconfigured provider validation: HTTP %d %s", rec.Code, rec.Body)
 	}
 }

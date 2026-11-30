@@ -17,7 +17,7 @@ window.ResourceServices={create({admin=false}={}){
  const serviceFor=g=>(source()?.services||[]).find(p=>equal(p.definition.ref,g.service));
  const providerText=d=>d.kind==='port'?d.port?.target:(d.network_service?.targets?.prefixes||d.egress?.hosts||[]).join(', ');
  const chips=d=>d.kind==='network'?pill('Mesh')+' '+pill((d.network_service?.networks||[]).join(' / ')):d.kind==='port'?pill('TCP'):`${pill((d.egress?.networks||[]).map(v=>v.toUpperCase()).join(' / '))} ${pill((d.egress?.families||[]).join(' / '))}`;
- function unmount(){mounted=false;generation++;NodeIngress.unmount();}
+ function unmount(){mounted=false;generation++;root?.removeEventListener('click',click);NodeIngress.unmount();}
  function mount(container,model,api){state=model;request=api;if(mounted){refresh();return;}root=container;mounted=true;generation++;
   root.innerHTML=`<div class="service-context"><span class="node-box">↗</span><strong id="srv-node"></strong>${pill('本节点')}<span id="srv-state"></span></div>
    <div id="srv-activation"></div><div class="section-tabs" role="tablist" aria-label="节点服务分类">${[['provide','提供服务'],['use','使用服务'],['bindings','本机接入'],...(admin?[['grants','授权管理'],['addresses','地址授权']]:[]),['ingress','本机反代']].map(([id,label])=>`<button data-tab="${id}" role="tab">${label}</button>`).join('')}</div>
@@ -82,7 +82,7 @@ window.ResourceServices={create({admin=false}={}){
  async function formTask(f,task){const b=f.querySelector('[type=submit]');if(b.dataset.busy)return;b.dataset.busy='1';b.disabled=true;f.querySelector('.form-error').textContent='';try{await task(f)}catch(e){f.querySelector('.form-error').textContent=e.message}finally{delete b.dataset.busy;b.disabled=f.id==='srv-use-form'?!preview:false;}}
  const operationIDs=new Map();
  function operation(key){if(!operationIDs.has(key))operationIDs.set(key,uid());return operationIDs.get(key)}
- async function click(e){const b=e.target.closest('button');if(!b||b.disabled)return;if(b.hasAttribute('data-close')){b.closest('dialog').close();return;}if(b.dataset.tab){tab=b.dataset.tab;NodeIngress.unmount();paint();return;}const action=b.dataset.action;if(!action)return;
+ async function click(e){if(!mounted)return;const b=e.target.closest('button');if(!b||b.disabled)return;if(b.hasAttribute('data-close')){b.closest('dialog').close();return;}if(b.dataset.tab){tab=b.dataset.tab;NodeIngress.unmount();paint();return;}const action=b.dataset.action;if(!action)return;
   if(action==='create'){q('#srv-create-form').reset();q('#srv-create .form-error').textContent='';syncCreate();q('#srv-create').showModal();return;}
   if(action==='pool-new'){const f=q('#srv-pool-form');f.reset();f._request=null;q('#srv-pool .form-error').textContent='';q('#srv-pool').showModal();return;}
   if(action==='address-new'){const f=q('#srv-address-form');f.reset();f._request=null;f.elements.owner.innerHTML=(state.nodes||[]).filter(n=>n.managed!==false).map(n=>`<option value="${esc(n.id)}">${esc(n.name)}</option>`).join('');const date=new Date(Date.now()+30*86400000);date.setMinutes(date.getMinutes()-date.getTimezoneOffset());f.elements.expires.value=date.toISOString().slice(0,16);f._pools=(resources?.pools||[]).filter(p=>p.enabled);f.elements.pool.innerHTML='<option value="">手动声明</option>'+f._pools.map((p,i)=>`<option value="${i}">${esc(p.name)} · ${esc(p.prefixes.join(' / '))}</option>`).join('');if(f._pools.length)f.elements.pool.value='0';syncAddress();q('#srv-address .form-error').textContent='';q('#srv-address').showModal();return;}

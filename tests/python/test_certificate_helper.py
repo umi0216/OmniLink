@@ -43,14 +43,14 @@ class CertificateHelperTests(unittest.TestCase):
             self.assertEqual(destination.read_bytes(),old)
 
     def test_dns_issuance_persists_provider_hooks_for_renewal(self):
-        for mode,reference in [('issue-dns-manual','a'*48),('issue-dns-alidns','example.com')]:
+        for mode,reference in [('issue-dns-manual','a'*48),('issue-dns-api','example.com')]:
             argv=['helper',mode,'*.example.com','a@example.com',reference]
-            if mode=='issue-dns-alidns':argv.append('b'*48)
+            if mode=='issue-dns-api':argv.append('b'*48)
             module=mock.Mock();module.valid_domain.return_value=True;module.belongs.return_value=True;module.credential_path.return_value.exists.return_value=True
             with mock.patch.object(helper.os,'geteuid',return_value=0),mock.patch.object(helper.sys,'argv',argv),mock.patch.object(helper,'dns_module',return_value=module),mock.patch('builtins.open',mock.mock_open()),mock.patch.object(helper.fcntl,'flock'),mock.patch.object(helper,'run',return_value='') as runner,mock.patch.object(helper,'install_nginx'),mock.patch.object(helper,'inspect',return_value={'expires_at':'2027-01-01T00:00:00Z'}),mock.patch.object(helper,'authentication_changed',return_value=False),mock.patch('sys.stdout',io.StringIO()):
                 helper.main()
             arguments=runner.call_args.args[0]
-            provider='manual' if mode=='issue-dns-manual' else 'alidns'
+            provider='manual' if mode=='issue-dns-manual' else 'api'
             self.assertIn('--manual-auth-hook=/usr/local/libexec/stun_turn_dns.py auth '+provider+' '+reference,arguments)
             self.assertIn('--manual-cleanup-hook=/usr/local/libexec/stun_turn_dns.py cleanup '+provider+' '+reference,arguments)
             self.assertNotIn('--webroot',arguments)

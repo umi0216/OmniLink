@@ -91,6 +91,22 @@ func TestRouterConcurrentPeersAndIsolation(t *testing.T) {
 			t.Fatal("wrong reply", e)
 		}
 	}
+	// Counters measure successful packet forwarding in both directions.
+	deadline = time.Now().Add(time.Second)
+	for {
+		metrics := r.Metrics()
+		good := len(metrics.Links) == 2
+		for _, l := range metrics.Links {
+			good = good && l.RXBytes == 32 && l.TXBytes == 32 && l.Rejected == 0 && !l.Started.IsZero()
+		}
+		if good {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("incorrect live metrics: %+v", metrics)
+		}
+		time.Sleep(time.Millisecond)
+	}
 	// Cancel one peer. Shared device and unrelated traffic remain available.
 	endpoints[0].Close()
 	p := testUDP("10.42.0.1", "10.42.0.3", 42001, 8080)

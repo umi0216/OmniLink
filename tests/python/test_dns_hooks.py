@@ -24,53 +24,60 @@ class DNSHooksTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.root=Path(self.tmp.name)
         for attr in ('CREDENTIALS','JOBS','RECORDS'):
             patch=mock.patch.object(dns,attr,self.root/attr.lower());patch.start();self.addCleanup(patch.stop)
-        self.credentials={'provider':'alidns','zone':'example.com','access_key_id':'LTAIExampleKeyId','access_key_secret':'ExampleSecretNotReal012345'}
+        self.credentials={'provider':'webhook','zone':'example.com','credentials':{'endpoint':'https://dns.example.com/solve','token':'not-a-real-key'}}
 
-    def test_configuration_validates_before_storing_and_masks_key(self):
-        with mock.patch.object(dns.AliDNS,'call',return_value={'DomainName':'example.com'}):
+    def test_configuration_checks_before_storing_and_never_returns_credentials(self):
+        with mock.patch.object(dns,'driver_call',return_value={'version':1,'ok':True}) as driver:
             metadata=dns.configure(self.credentials)
+        driver.assert_called_once_with('check',self.credentials)
         stored=dns.credential_path('example.com')
         self.assertEqual(stored.stat().st_mode&0o777,0o600)
-        self.assertEqual(json.loads(stored.read_text())['access_key_secret'],self.credentials['access_key_secret'])
-        self.assertNotIn(self.credentials['access_key_id'],json.dumps(metadata))
-        self.assertNotIn(self.credentials['access_key_secret'],json.dumps(metadata))
-        with mock.patch.object(dns.AliDNS,'call',side_effect=RuntimeError('Forbidden')):
-            with self.assertRaisesRegex(RuntimeError,'Forbidden'):
+        self.assertEqual(json.loads(stored.read_text()),self.credentials)
+        self.assertNotIn('not-a-real-key',json.dumps(metadata))
+        with mock.patch.object(dns,'driver_call',side_effect=RuntimeError('denied')):
+            with self.assertRaisesRegex(RuntimeError,'denied'):
                 dns.configure({**self.credentials,'zone':'other.example.com'})
         self.assertFalse(dns.credential_path('other.example.com').exists())
 
-    def test_signed_post_does_not_put_secret_in_url_or_body(self):
-        response=mock.MagicMock();response.__enter__.return_value.read.return_value=b'{"DomainName":"example.com"}'
-        opener=mock.Mock();opener.open.return_value=response
-        with mock.patch.object(dns.urllib.request,'build_opener',return_value=opener):
-            dns.AliDNS(self.credentials).call('DescribeDomainInfo',DomainName='example.com')
-        request=opener.open.call_args.args[0]
-        self.assertEqual(request.full_url,'https://alidns.aliyuncs.com/')
-        self.assertNotIn(self.credentials['access_key_secret'].encode(),request.data)
-        parameters=dict(urllib.parse.parse_qsl(request.data.decode()));signature=parameters.pop('Signature')
-        canonical=urllib.parse.urlencode(sorted(parameters.items()),quote_via=urllib.parse.quote,safe='-_.~')
-        signed='POST&%2F&'+urllib.parse.quote(canonical,safe='-_.~')
-        expected=base64.b64encode(hmac.new((self.credentials['access_key_secret']+'&').encode(),signed.encode(),hashlib.sha1).digest()).decode()
-        self.assertEqual(signature,expected)
-
-    def test_create_and_cleanup_only_our_record(self):
+    def test_create_cleanup_and_rotation_preserve_record_ownership(self):
         dns.atomic_json(dns.credential_path('example.com'),self.credentials)
         value='A'*43
-        with mock.patch.object(dns.AliDNS,'call',return_value={'RecordId':'created-id'}) as api,mock.patch.object(dns,'txt_values',return_value=[value]),mock.patch.object(dns.time,'sleep'):
-            dns.auth_alidns('api.example.com',value,'example.com')
-            api.assert_called_once_with('AddDomainRecord',DomainName='example.com',RR='_acme-challenge.api',Type='TXT',Value=value,TTL=600)
-            dns.cleanup_alidns('api.example.com',value,'example.com')
-            self.assertEqual(api.call_args,mock.call('DeleteDomainRecord',RecordId='created-id'))
+        with mock.patch.object(dns,'driver_call',return_value={'receipt':'created-id'}) as api,mock.patch.object(dns,'txt_values',return_value=[value]):
+            dns.auth_api('api.example.com',value,'example.com')
+            api.assert_called_once_with('present',self.credentials,name='_acme-challenge.api.example.com',value=value)
+            # Updating the configured driver must not redirect cleanup to another account.
+            dns.atomic_json(dns.credential_path('example.com'),{**self.credentials,'provider':'another'})
+            dns.cleanup_api('api.example.com',value,'example.com')
+            self.assertEqual(api.call_args,mock.call('cleanup',self.credentials,name='_acme-challenge.api.example.com',value=value,receipt='created-id'))
         self.assertFalse(dns.record_path('api.example.com',value).exists())
-        with mock.patch.object(dns.AliDNS,'call') as api:
-            dns.cleanup_alidns('api.example.com','B'*43,'example.com');api.assert_not_called()
+        with mock.patch.object(dns,'driver_call') as api:
+            dns.cleanup_api('api.example.com','B'*43,'example.com');api.assert_not_called()
 
-    def test_failed_propagation_cleans_up_created_record(self):
+    def test_failed_propagation_cleans_up_only_its_token(self):
         dns.atomic_json(dns.credential_path('example.com'),self.credentials)
-        with mock.patch.object(dns.AliDNS,'call',return_value={'RecordId':'created-id'}) as api,mock.patch.object(dns.time,'sleep'),mock.patch.object(dns.time,'monotonic',side_effect=[0,301]):
+        with mock.patch.object(dns,'driver_call',return_value={'receipt':'created-id'}) as api,mock.patch.object(dns.time,'monotonic',side_effect=[0,301]):
             with self.assertRaisesRegex(RuntimeError,'传播检查超时'):
-                dns.auth_alidns('example.com','A'*43,'example.com')
-            self.assertEqual(api.call_args,mock.call('DeleteDomainRecord',RecordId='created-id'))
+                dns.auth_api('example.com','A'*43,'example.com')
+            self.assertEqual(api.call_args,mock.call('cleanup',self.credentials,name='_acme-challenge.example.com',value='A'*43,receipt='created-id'))
+
+    def test_intent_precedes_mutation_and_failed_cleanup_remains_recoverable(self):
+        dns.atomic_json(dns.credential_path('example.com'),self.credentials)
+        path=dns.record_path('example.com','A'*43)
+        def failure(*args,**kwargs):
+            self.assertTrue(path.exists())
+            raise RuntimeError('unreachable')
+        with mock.patch.object(dns,'driver_call',side_effect=failure):
+            with self.assertRaisesRegex(RuntimeError,'unreachable'):
+                dns.auth_api('example.com','A'*43,'example.com')
+        record=json.loads(path.read_text());record['created_at']=time.time()-4000;dns.atomic_json(path,record)
+        with mock.patch.object(dns,'driver_call',return_value={}):
+            self.assertTrue(dns.recover_records()['ok'])
+        self.assertFalse(path.exists())
+
+    def test_out_of_zone_never_calls_driver(self):
+        with mock.patch.object(dns,'driver_call') as driver:
+            with self.assertRaises(RuntimeError):dns.auth_api('badexample.com','A'*43,'example.com')
+        driver.assert_not_called()
 
     def test_manual_confirm_requires_current_matching_txt(self):
         job='a'*48;path=dns.job_path(job);path.mkdir(parents=True)

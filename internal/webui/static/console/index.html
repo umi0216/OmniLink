@@ -17,20 +17,21 @@
  <dialog id="cert-editor" aria-labelledby="cert-title"><form id="cert-form">
   <div class="dialog-heading"><div><div class="eyebrow">DOMAIN & CERTIFICATE</div><h2 id="cert-title">申请域名证书</h2></div><button class="icon-button" type="button" data-close aria-label="关闭">×</button></div>
   <div class="dialog-body"><div class="info-box" id="cert-method-help"></div>
-   <label>验证方式<select name="method"><option value="dns_manual">DNS-01 · 手动添加 TXT</option><option value="dns_alidns">DNS-01 · 阿里云 API 自动验证与续期</option><option value="http01">HTTP-01 · 公网 HTTP 验证</option></select></label>
+   <label>验证方式<select name="method"><option value="dns_manual">DNS-01 · 手动添加 TXT</option><option value="dns_api">DNS-01 · API 自动续期</option><option value="http01">HTTP-01 · 公网 HTTP 验证</option></select></label>
    <label>域名<input name="domain" placeholder="app.example.com 或 *.example.com" required><span class="field-help">DNS-01 支持通配符；每次申请一张单域名证书。</span></label>
    <div id="http-dns-check" class="dns-check" hidden><button class="button secondary small" type="button" id="check-dns">检查 DNS 解析</button><p id="dns-result" role="status"></p></div>
-   <div id="alidns-zone-field" hidden><label>阿里云 DNS 区域<select name="dns_zone"></select></label><button class="button secondary small" type="button" id="configure-dns">配置阿里云 API</button><p class="field-help">密钥只保存在公网服务器，由续期任务使用。</p></div>
+   <div id="dns-api-zone-field" hidden><label>DNS 区域<select name="dns_zone"></select></label><button class="button secondary small" type="button" id="configure-dns">配置 DNS API</button><p class="field-help">密钥只保存在公网服务器，由续期任务使用。</p></div>
    <label>联系邮箱<input type="email" name="email" placeholder="admin@example.com" required></label>
    <label class="checkbox-label"><input type="checkbox" name="agree_tos" required>我同意 <a href="https://letsencrypt.org/repository/" target="_blank" rel="noopener">Let's Encrypt 服务条款</a></label><p id="cert-error" class="form-error" role="alert"></p>
   </div><div class="dialog-footer"><button class="button secondary" type="button" data-close>取消</button><button class="button primary" type="submit">申请证书</button></div>
  </form></dialog>
  <dialog id="provider-editor" aria-labelledby="provider-title"><form id="provider-form">
-  <div class="dialog-heading"><div><div class="eyebrow">ALIBABA CLOUD DNS</div><h2 id="provider-title">配置阿里云 DNS API</h2></div><button class="icon-button" type="button" data-close aria-label="关闭">×</button></div>
-  <div class="dialog-body"><div class="info-box">RAM AccessKey · 仅授予 DNS 验证权限</div>
-   <label>DNS 区域<input name="zone" placeholder="example.com" required><span class="field-help" title="填写阿里云 DNS 控制台中的完整区域名称，例如 example.com。">ⓘ</span></label>
-   <label>AccessKey ID<input name="access_key_id" autocomplete="off" spellcheck="false" required></label>
-   <label>AccessKey Secret<input name="access_key_secret" type="password" autocomplete="new-password" required></label><p id="provider-error" class="form-error" role="alert"></p>
+  <div class="dialog-heading"><div><div class="eyebrow">DNS API</div><h2 id="provider-title">DNS 自动验证</h2></div><button class="icon-button" type="button" data-close aria-label="关闭">×</button></div>
+  <div class="dialog-body"><div class="info-box">凭据仅授予所选区域的 TXT 权限</div>
+   <label>DNS 区域<input name="zone" placeholder="example.com" required><span class="field-help" title="填写 DNS 管理区域，例如 example.com。">ⓘ</span></label>
+   <label>驱动<select name="provider" required></select></label>
+   <div id="dns-driver-fields"></div><p class="form-error" id="provider-error" role="alert"></p>
+   <p class="field-help">凭据仅存本机 · 所有 API 驱动自动续期</p>
   </div><div class="dialog-footer"><button class="button secondary" type="button" data-close>取消</button><button class="button primary" type="submit">验证并保存</button></div>
  </form></dialog>
  <dialog id="dns-challenge-dialog" aria-labelledby="dns-challenge-title">

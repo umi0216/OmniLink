@@ -95,10 +95,10 @@ function proxiesPage() {
 }
 function certificatesPage() {
  const statuses = {remote:['所属节点','outline'],issuing:['签发中','warn'],waiting_dns:['等待 TXT','warn'],issued:['已签发','good'],failed:['失败','bad'],interrupted:['已中断','warn']};
- const methods = {http01:'HTTP-01',dns_manual:'DNS-01 · 手动 TXT',dns_alidns:'DNS-01 · 阿里云 API'};
+ const methods = {http01:'HTTP-01',dns_manual:'DNS-01 · 手动 TXT',dns_api:'DNS-01 · API'};
  const providers = state.dns_providers || [];
  return `<div class="capability-strip"><span class="pill good">HTTP-01</span><span class="pill good">DNS-01</span><span class="pill outline">证书共享 · 待开发</span><span class="pill outline">证书选择 · 待开发</span></div>
- <details class="card compact-disclosure" id="dns-providers"><summary>DNS API <span class="pill outline">阿里云</span></summary><div class="card-heading"><h2>自动续期</h2>${actionButton('配置阿里云 API','configure-dns','','button secondary small')}</div>${providers.length ? `<div class="card-body">${providers.map(p=>`<div class="hint-line">${icon('certificates')}<span><strong>${esc(p.zone)}</strong> ${badge('已配置','good')}<br>AccessKey ${esc(p.key_hint)} · ${esc(date(p.updated_at))}</span></div>`).join('')}</div>` : '<div class="card-body field-help">未配置 API</div>'}</details>
+ <details class="card compact-disclosure" id="dns-providers"><summary>DNS API <span class="pill outline">自动续期</span></summary><div class="card-heading"><h2>自动续期</h2>${actionButton('配置 API','configure-dns','','button secondary small')}</div>${providers.length ? `<div class="card-body">${providers.map(p=>`<div class="hint-line">${icon('certificates')}<span><strong>${esc(p.zone)}</strong> ${badge('已配置','good')}<br>${esc(p.provider)} · ${esc(p.key_hint)} · ${esc(date(p.updated_at))}</span></div>`).join('')}</div>` : '<div class="card-body field-help">未配置 API</div>'}</details>
  <section class="card"><div class="card-heading"><h2>域名证书 <span class="field-help">${state.certificates.length}</span></h2>${badge("Let's Encrypt",'outline')}</div>${state.certificates.length ? `<div class="table-wrap"><table><thead><tr><th>域名 / 验证方式</th><th>状态</th><th>最近签发有效期</th><th>任务信息</th><th></th></tr></thead><tbody>${state.certificates.map(c => `<tr><td><div class="cell-title">${esc(c.domain)}</div><div class="cell-sub">${esc(methods[c.method] || 'HTTP-01')}</div><div class="cell-sub">${esc(c.email)}</div></td><td>${badge(...(statuses[c.status] || [c.status,'']))}</td><td class="cell-sub">${c.expires_at && !c.expires_at.startsWith('0001') ? esc(date(c.expires_at)) : '—'}<div class="cell-sub">${c.auto_renew ? '自动续期' : '手动续期'}</div></td><td><details id="cert-detail-${esc(c.domain)}"><summary>详情</summary><div class="cert-message">${esc(c.message)}</div></details><div class="cell-sub">${esc(date(c.updated_at))}</div></td><td>${c.method === 'dns_manual' && ['issuing','waiting_dns'].includes(c.status) ? actionButton('验证 TXT','view-dns',c.job_id) : ['issuing','remote'].includes(c.status) ? '' : actionButton('申请','retry-cert',c.domain)}</td></tr>`).join('')}</tbody></table></div>` : empty('certificates','暂无证书','',actionButton('申请第一张证书','new-cert','','button secondary small'))}</section>`;
 }
 const eventNames = {'operation.shell.open':'打开终端','operation.shell.close':'关闭终端','operation.file':'文件操作','operation.copy':'节点文件复制','node.invite':'生成入网码','node.join':'节点注册加入','node.remove':'移除接入节点','proxy.save':'保存代理配置','proxy.delete':'删除代理配置','proxy.toggle':'切换代理状态','certificate.request':'申请域名证书','certificate.issued':'证书签发成功','certificate.failed':'证书申请失败','dns.configure':'保存 DNS API 配置'};
@@ -134,8 +134,8 @@ function addBackend(b = {}) {
 }
 function syncCertMethod() {
  const f = $('#cert-form'), method = f.elements.method.value;
- $('#http-dns-check').hidden = method !== 'http01'; $('#alidns-zone-field').hidden = method !== 'dns_alidns';
- $('#cert-method-help').textContent = {http01:'域名指向本机，开放 TCP 80。',dns_manual:'添加 TXT 后继续验证；续期需手动操作。',dns_alidns:'自动验证与续期。'}[method];
+ $('#http-dns-check').hidden = method !== 'http01'; $('#dns-api-zone-field').hidden = method !== 'dns_api';
+ $('#cert-method-help').textContent = {http01:'域名指向本机，开放 TCP 80。',dns_manual:'添加 TXT 后继续验证；续期需手动操作。',dns_api:'自动验证与续期。'}[method];
  const current = f.elements.dns_zone.value;
  f.elements.dns_zone.innerHTML = (state.dns_providers || []).map(p=>`<option value="${esc(p.zone)}">${esc(p.zone)} · ${esc(p.key_hint)}</option>`).join('');
  if (current) f.elements.dns_zone.value = current;
@@ -147,12 +147,19 @@ function openCert(domain = '') {
  syncCertMethod(); if (cert?.dns_zone) f.elements.dns_zone.value = cert.dns_zone;
  $('#cert-error').textContent = ''; $('#dns-result').textContent = ''; $('#cert-editor').showModal();
 }
-function openProvider() {
+let dnsDrivers=[];
+async function openProvider() {
  const f=$('#provider-form');f.reset(); $('#provider-error').textContent='';
  const domain=$('#cert-form').elements.domain.value.replace(/^\*\./,'');
  f.elements.zone.value=(state.dns_providers || []).find(p=>domain===p.zone || domain.endsWith('.'+p.zone))?.zone || (domain.split('.').length===2 ? domain : '');
  $('#provider-editor').showModal();
+ try {const result=await api('/dns/drivers');dnsDrivers=result.drivers||[];f.elements.provider.innerHTML=dnsDrivers.map(d=>`<option value="${esc(d.id)}" ${d.available?'':'disabled'}>${esc(d.name)}${d.available?'':' · 未安装'}</option>`).join('');renderDriverFields();}catch(e){$('#provider-error').textContent=e.message;}
 }
+function renderDriverFields(){
+ const driver=dnsDrivers.find(d=>d.id===$('#provider-form').elements.provider.value);
+ $('#dns-driver-fields').innerHTML=(driver?.fields||[]).map(f=>`<label>${esc(f.name)}<input data-dns-field="${esc(f.name)}" type="${f.type==='boolean'?'checkbox':f.type==='number'?'number':f.name==='endpoint'?'url':'password'}" data-field-type="${esc(f.type||'string')}" autocomplete="new-password" ${f.required?'required':''} title="${esc(f.help||f.name)}"></label>`).join('');
+}
+$('#provider-form').elements.provider.addEventListener('change',renderDriverFields);
 let currentDNSJob='';
 function updateChallengeDialog() {
  if (!$('#dns-challenge-dialog').open || !currentDNSJob) return;
@@ -229,7 +236,7 @@ $('#cert-form').elements.method.addEventListener('change',syncCertMethod);
 $('#configure-dns').addEventListener('click',openProvider);
 $('#provider-form').addEventListener('submit',async e=>{
  e.preventDefault();const f=e.currentTarget,button=$('[type=submit]',f);button.disabled=true;$('#provider-error').textContent='';
- try{await api('/dns/providers',{method:'POST',body:JSON.stringify({provider:'alidns',zone:f.elements.zone.value,access_key_id:f.elements.access_key_id.value,access_key_secret:f.elements.access_key_secret.value})});f.reset();$('#provider-editor').close();await refresh();syncCertMethod();toast('阿里云 DNS 凭据已验证并保存');}
+ try{await api('/dns/providers',{method:'POST',body:JSON.stringify({provider:f.elements.provider.value,zone:f.elements.zone.value,credentials:Object.fromEntries([...f.querySelectorAll('[data-dns-field]')].filter(e=>e.type==='checkbox'||e.value).map(e=>[e.dataset.dnsField,e.type==='checkbox'?e.checked:e.type==='number'?Number(e.value):e.value]))})});f.reset();$('#provider-editor').close();await refresh();syncCertMethod();toast('DNS 凭据已验证并保存');}
  catch(err){$('#provider-error').textContent=err.message;}finally{button.disabled=false;}
 });
 async function dnsJobAction(operation){
