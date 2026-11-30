@@ -127,16 +127,10 @@ func (s *SSHClient) Probe(ctx context.Context) error {
 	}
 }
 
-type SSHServerOptions struct {
-	Current func() error
-	Dial    func(context.Context, string) (net.Conn, error)
-	Ready   func()
-}
-
 // ServeSSH rejects every channel except direct-tcpip and bounds in-flight
 // channels before performing DNS/dial. Target authorization belongs to Dial;
 // Current also fences idle sessions and all encrypted transport I/O.
-func ServeSSH(ctx context.Context, c net.Conn, key *SSHKey, remote string, o SSHServerOptions) error {
+func ServeSSH(ctx context.Context, c net.Conn, key *SSHKey, remote string, o StreamServiceOptions) error {
 	if c == nil || key == nil || key.signer == nil || o.Current == nil || o.Dial == nil {
 		return errors.New("SSH requires identity, authorization and target executor")
 	}

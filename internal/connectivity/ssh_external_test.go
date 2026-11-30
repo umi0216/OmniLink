@@ -78,7 +78,7 @@ func TestSSHOpenSSHDirectTCPInterop(t *testing.T) {
 			return
 		}
 		defer c.Close()
-		done <- ServeSSH(ctx, c, serverKey, clientKey.Public(), SSHServerOptions{Current: func() error { return nil }, Dial: func(ctx context.Context, address string) (net.Conn, error) {
+		done <- ServeSSH(ctx, c, serverKey, clientKey.Public(), StreamServiceOptions{Current: func() error { return nil }, Dial: func(ctx context.Context, address string) (net.Conn, error) {
 			if address != "service.example:443" {
 				return nil, errors.New("denied")
 			}

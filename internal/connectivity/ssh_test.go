@@ -48,7 +48,7 @@ func TestSSHStreamPolicyAndRevocation(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		done <- ServeSSH(ctx, b, serverKey, clientKey.Public(), SSHServerOptions{Current: current, Dial: func(ctx context.Context, target string) (net.Conn, error) {
+		done <- ServeSSH(ctx, b, serverKey, clientKey.Public(), StreamServiceOptions{Current: current, Dial: func(ctx context.Context, target string) (net.Conn, error) {
 			calls.Add(1)
 			if target != "service.example:443" {
 				return nil, errors.New("denied target")
@@ -136,7 +136,7 @@ func TestSSHRejectsUnpinnedIdentity(t *testing.T) {
 			done := make(chan error, 1)
 			var called atomic.Bool
 			go func() {
-				done <- ServeSSH(ctx, b, sk, consumer, SSHServerOptions{Current: func() error { return nil }, Dial: func(context.Context, string) (net.Conn, error) { called.Store(true); return nil, errors.New("unused") }})
+				done <- ServeSSH(ctx, b, sk, consumer, StreamServiceOptions{Current: func() error { return nil }, Dial: func(context.Context, string) (net.Conn, error) { called.Store(true); return nil, errors.New("unused") }})
 			}()
 			c, e := NewSSHClient(ctx, a, ck, host)
 			if e == nil {
@@ -165,7 +165,7 @@ func TestSSHUnavailableAuthorizationAndInvalidKeys(t *testing.T) {
 		}
 	}
 	called := false
-	if e := ServeSSH(ctx, b, key, key.Public(), SSHServerOptions{Current: func() error { return errors.New("expired") }, Dial: func(context.Context, string) (net.Conn, error) { called = true; return nil, nil }}); e == nil || called {
+	if e := ServeSSH(ctx, b, key, key.Public(), StreamServiceOptions{Current: func() error { return errors.New("expired") }, Dial: func(context.Context, string) (net.Conn, error) { called = true; return nil, nil }}); e == nil || called {
 		t.Fatal("expired admission")
 	}
 }
