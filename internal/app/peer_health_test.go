@@ -53,3 +53,35 @@ func TestPeerProbeDataPathAndCancellation(t *testing.T) {
 		})
 	}
 }
+
+// A path that carries the tiny liveness nonce can still blackhole full packets.
+// Bulk health must reject that path instead of advertising it as ready.
+func TestPeerBulkProbeRejectsSmallOnlyPath(t *testing.T) {
+	for _, bulk := range []bool{false, true} {
+		a, b := net.Pipe()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			defer b.Close()
+			buf := make([]byte, 16)
+			if _, err := io.ReadFull(b, buf); err != nil {
+				return
+			}
+			b.Write(buf)
+			io.Copy(io.Discard, b)
+		}()
+		size := 16
+		if bulk {
+			size = peerBulkProbeSize
+		}
+		_, err := peerProbeSized(context.Background(), func(context.Context) (net.Conn, error) { return a, nil }, 100*time.Millisecond, size)
+		if (err != nil) != bulk {
+			t.Fatalf("bulk=%v err=%v", bulk, err)
+		}
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("probe leak")
+		}
+	}
+}

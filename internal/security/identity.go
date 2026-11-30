@@ -53,7 +53,7 @@ func PinnedClient(origin, pin string) (*http.Client, error) {
 	if len(pin) != 64 {
 		return nil, errors.New("入口证书指纹无效")
 	}
-	t := httpx.Transport()
+	t := httpx.ControlTransport()
 	t.ForceAttemptHTTP2 = false
 	t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true, // The explicit verifier below replaces system-root verification with the invitation's certificate pin.
 		VerifyConnection: func(state tls.ConnectionState) error {

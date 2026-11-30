@@ -258,11 +258,21 @@ func (g *Gateway) peerConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		ids[s.ID] = true
 	}
+	assignments, status, err := g.acceptPeerReport(r, node, report)
+	if err != nil {
+		httpx.Error(w, status, err)
+		return
+	}
+	httpx.Reply(w, 200, assignments)
+}
+
+// Capture the authorization and report under the enrollment lock; never hold
+// that lock while a remote caller reads an HTTP response.
+func (g *Gateway) acceptPeerReport(r *http.Request, node EnrolledNode, report peerReport) (peerAssignments, int, error) {
 	g.enrollMu.Lock()
 	defer g.enrollMu.Unlock()
 	if _, valid := g.enrolledIdentity(r); !valid {
-		httpx.Error(w, 401, errors.New("节点身份已变更"))
-		return
+		return peerAssignments{}, 401, errors.New("节点身份已变更")
 	}
 	rules := g.runtimePeerRules()
 	allowed := map[string]string{}
@@ -279,8 +289,7 @@ func (g *Gateway) peerConfig(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if len(s.Error) > 300 || len(s.State) > 40 || len(s.Name) > 100 || len(s.Listen) > 100 || len(s.Role) > 16 {
-			httpx.Error(w, 400, errors.New("互访状态无效"))
-			return
+			return peerAssignments{}, 400, errors.New("互访状态无效")
 		}
 		s.Execution = authorized[s.Rule].Execution
 		s.Negotiated = s.Negotiated && s.State == "ready" && s.Execution != nil
@@ -318,7 +327,7 @@ func (g *Gateway) peerConfig(w http.ResponseWriter, r *http.Request) {
 			assignments.Rules = append(assignments.Rules, p)
 		}
 	}
-	httpx.Reply(w, 200, assignments)
+	return assignments, 200, nil
 }
 func (g *Gateway) connectPeer(w http.ResponseWriter, r *http.Request) {
 	g.enrollMu.Lock()
@@ -335,7 +344,8 @@ func (g *Gateway) connectPeer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		g.enrollMu.Lock()
-		if _, valid := g.enrolledIdentity(r); !valid || !g.plane.cached() {
+		current, exists := g.peerRule(rule.ID)
+		if _, valid := g.enrolledIdentity(r); !valid || !g.plane.cached() || !exists || !current.Enabled || current.Revision != rule.Revision || !g.exported(current) {
 			g.enrollMu.Unlock()
 			httpx.Error(w, 403, errors.New("authorization expired"))
 			return
@@ -360,22 +370,53 @@ func (g *Gateway) connectPeer(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 409, errors.New("节点已在协商"))
 		return
 	}
+	// Reserve the participant before upgrading, but never flush a remote
+	// socket while holding the enrollment/catalog locks. A reservation is
+	// not ready until the handshake and a fresh authorization check finish.
+	pair.slots[node.ID] = nil
+	g.peering.mu.Unlock()
+	g.enrollMu.Unlock()
+	defer pair.close()
+	defer func() {
+		g.peering.mu.Lock()
+		if g.peering.pairs[rule.ID] == pair {
+			delete(g.peering.pairs, rule.ID)
+		}
+		g.peering.mu.Unlock()
+	}()
 	ws, err := websocket.Accept(w, r, nil)
 	if err != nil {
-		g.peering.mu.Unlock()
-		g.enrollMu.Unlock()
 		return
 	}
+	defer ws.CloseNow()
 	ws.SetReadLimit(128 << 10)
-	pair.slots[node.ID] = ws
-	owner := len(pair.slots) == 2
-	if owner {
-		close(pair.ready)
+	g.enrollMu.Lock()
+	current, exists := g.peerRule(rule.ID)
+	_, valid := g.enrolledIdentity(r)
+	valid = valid && exists && current.Enabled && current.Revision == rule.Revision && g.exported(current)
+	if g.plane != nil && g.plane.active {
+		valid = valid && g.plane.cached()
+	}
+	g.peering.mu.Lock()
+	select {
+	case <-pair.done:
+		valid = false
+	default:
+	}
+	valid = valid && g.peering.pairs[rule.ID] == pair
+	owner := false
+	if valid {
+		pair.slots[node.ID] = ws
+		owner = pair.slots[rule.Provider] != nil && pair.slots[rule.Consumer] != nil
+		if owner {
+			close(pair.ready)
+		}
 	}
 	g.peering.mu.Unlock()
 	g.enrollMu.Unlock()
-	defer ws.CloseNow()
-	defer pair.close()
+	if !valid {
+		return
+	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	go func() {
@@ -384,13 +425,6 @@ func (g *Gateway) connectPeer(w http.ResponseWriter, r *http.Request) {
 			cancel()
 		case <-ctx.Done():
 		}
-	}()
-	defer func() {
-		g.peering.mu.Lock()
-		if g.peering.pairs[rule.ID] == pair {
-			delete(g.peering.pairs, rule.ID)
-		}
-		g.peering.mu.Unlock()
 	}()
 	timer := time.NewTimer(30 * time.Second)
 	defer timer.Stop()

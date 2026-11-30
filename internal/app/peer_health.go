@@ -13,6 +13,12 @@ import (
 // peerProbe measures the encrypted data path, independently of coordinator
 // availability and ICE's small connectivity checks. It never reaches LAN services.
 func peerProbe(ctx context.Context, dial func(context.Context) (net.Conn, error), timeout time.Duration) (time.Duration, error) {
+	return peerProbeSized(ctx, dial, timeout, 16)
+}
+
+const peerBulkProbeSize = 16 << 10
+
+func peerProbeSized(ctx context.Context, dial func(context.Context) (net.Conn, error), timeout time.Duration, size int) (time.Duration, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	c, err := dial(ctx)
@@ -26,7 +32,7 @@ func peerProbe(ctx context.Context, dial func(context.Context) (net.Conn, error)
 	if err = c.SetDeadline(deadline); err != nil {
 		return 0, err
 	}
-	nonce := make([]byte, 16)
+	nonce := make([]byte, size)
 	if _, err = rand.Read(nonce); err != nil {
 		return 0, err
 	}
@@ -45,6 +51,10 @@ func peerProbe(ctx context.Context, dial func(context.Context) (net.Conn, error)
 }
 
 func servePeerProbes(l net.Listener) {
+	servePeerProbesSized(l, 16)
+}
+
+func servePeerProbesSized(l net.Listener, size int) {
 	slots := make(chan struct{}, 4)
 	for {
 		c, err := l.Accept()
@@ -61,7 +71,7 @@ func servePeerProbes(l net.Listener) {
 			defer func() { <-slots }()
 			defer c.Close()
 			_ = c.SetDeadline(time.Now().Add(5 * time.Second))
-			b := make([]byte, 16)
+			b := make([]byte, size)
 			if _, err := io.ReadFull(c, b); err == nil {
 				_, _ = c.Write(b)
 			}

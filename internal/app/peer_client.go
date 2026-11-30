@@ -140,6 +140,8 @@ type peerWorker struct {
 }
 
 func (m *ClientManager) maintainPeers(ctx context.Context, state clientIdentity, client *http.Client, headers http.Header) {
+	clientOrigin, clientPin := state.GatewayURL, state.Pin
+	defer func() { client.CloseIdleConnections() }()
 	m.peering.mu.Lock()
 	m.peering.leaseMode = state.ActiveActive
 	m.peering.mu.Unlock()
@@ -165,8 +167,12 @@ func (m *ClientManager) maintainPeers(ctx context.Context, state clientIdentity,
 			generation := m.generation
 			m.mu.RUnlock()
 			state = m.selectCoordinator(ctx, state, generation)
-			if next, err := security.PinnedClient(state.GatewayURL, state.Pin); err == nil {
-				client = next
+			if state.GatewayURL != clientOrigin || state.Pin != clientPin {
+				if next, err := security.PinnedClient(state.GatewayURL, state.Pin); err == nil {
+					client.CloseIdleConnections()
+					client = next
+					clientOrigin, clientPin = state.GatewayURL, state.Pin
+				}
 			}
 		}
 		report := m.peerReport()
@@ -439,6 +445,7 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 		}
 	}
 	description.PathHealth = true
+	description.BulkPathHealth = true
 	description.ExecutionPlan = executionDigest(hello.Network, rule)
 	if wsjson.Write(setup, ws, description) != nil {
 		return errors.New("发送候选失败")
@@ -584,8 +591,20 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 		defer probeListener.Close()
 		go servePeerProbes(probeListener)
 	}
+	probeSize := 16
+	if remote.BulkPathHealth {
+		probeSize = peerBulkProbeSize
+		probeAddress = netip.AddrPortFrom(probeAddress.Addr(), connectivity.TunnelPort+2)
+		localBulk := netip.AddrPortFrom(localProbeAddress.Addr(), connectivity.TunnelPort+2)
+		bulkListener, e := tunnel.Net.ListenTCPAddrPort(localBulk)
+		if e != nil {
+			return e
+		}
+		defer bulkListener.Close()
+		go servePeerProbesSized(bulkListener, peerBulkProbeSize)
+	}
 	probePath := func(probeCtx context.Context) (time.Duration, error) {
-		return peerProbe(probeCtx, func(c context.Context) (net.Conn, error) { return tunnel.Net.DialContextTCPAddrPort(c, probeAddress) }, 8*time.Second)
+		return peerProbeSized(probeCtx, func(c context.Context) (net.Conn, error) { return tunnel.Net.DialContextTCPAddrPort(c, probeAddress) }, 8*time.Second, probeSize)
 	}
 	var localAccess *access.Session
 	if !provider && rule.Access != nil && rule.Protocol != "route" {
