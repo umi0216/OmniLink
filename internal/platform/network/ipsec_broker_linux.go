@@ -18,9 +18,11 @@ import (
 // RunIPsecManager is a separately sandboxed optional Network Manager broker.
 // The existing route/firewall helper retains its original capability boundary.
 func RunIPsecManager(ctx context.Context, c IPsecManagerConfig) error {
-	if os.Geteuid() != 0 || !filepath.IsAbs(c.Socket) || !ipsec.Available() {
-		return errors.New("IPsec broker requires root, installed dependencies and an absolute socket")
+	if os.Geteuid() != 0 || !filepath.IsAbs(c.Socket) {
+		return errors.New("IPsec broker requires root and an absolute socket")
 	}
+	// An unsupported kernel is a capability state, not a daemon failure.
+	// Keep /status available; Manager.Start still rejects unsupported execution.
 	dir := filepath.Dir(c.Socket)
 	if e := os.Mkdir(dir, 0700); e != nil && !errors.Is(e, os.ErrExist) {
 		return e
