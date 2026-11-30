@@ -39,6 +39,12 @@ func NewQUICKey() (*QUICKey, error) {
 }
 func (k *QUICKey) Public() string { return hex.EncodeToString(k.public) }
 func (k *QUICKey) tlsConfig(remote string, provider bool) (*tls.Config, error) {
+	return k.tlsConfigFor(remote, provider, packetQUICALPN)
+}
+func (k *QUICKey) tlsConfigFor(remote string, provider bool, alpn string) (*tls.Config, error) {
+	if alpn != packetQUICALPN && alpn != frameQUICALPN {
+		return nil, errors.New("unsupported QUIC semantics")
+	}
 	if k == nil || len(k.public) != ed25519.PublicKeySize || len(remote) != 64 {
 		return nil, errors.New("QUIC identity and peer pin required")
 	}
@@ -46,11 +52,11 @@ func (k *QUICKey) tlsConfig(remote string, provider bool) (*tls.Config, error) {
 	if err != nil || len(pin) != ed25519.PublicKeySize {
 		return nil, errors.New("invalid QUIC peer pin")
 	}
-	cfg := &tls.Config{Certificates: []tls.Certificate{k.certificate}, MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, NextProtos: []string{packetQUICALPN}, SessionTicketsDisabled: true, ServerName: "omnilink.invalid"}
+	cfg := &tls.Config{Certificates: []tls.Certificate{k.certificate}, MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, NextProtos: []string{alpn}, SessionTicketsDisabled: true, ServerName: "omnilink.invalid"}
 	// Ephemeral certificates have no public DNS identity. Verification is an exact
 	// authenticated-signaling key pin, on BOTH endpoints, after TLS key possession.
 	cfg.VerifyConnection = func(s tls.ConnectionState) error {
-		if s.Version != tls.VersionTLS13 || s.NegotiatedProtocol != packetQUICALPN || len(s.PeerCertificates) != 1 {
+		if s.Version != tls.VersionTLS13 || s.NegotiatedProtocol != alpn || len(s.PeerCertificates) != 1 {
 			return errors.New("QUIC peer authentication incomplete")
 		}
 		certificate := s.PeerCertificates[0]

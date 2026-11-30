@@ -31,14 +31,16 @@ type resourceReceipt struct {
 	Ref  model.ResourceRef `json:"ref"`
 }
 type resourceState struct {
-	Schema     int                       `json:"schema"`
-	Pools      []model.AddressPool       `json:"pools,omitempty"`
-	Addresses  []model.AddressAllocation `json:"addresses,omitempty"`
-	Network    string                    `json:"network"`
-	Services   []publishedService        `json:"services"`
-	Grants     []model.AccessGrant       `json:"grants"`
-	Migrations []resourceMigration       `json:"migrations,omitempty"`
-	Receipts   []resourceReceipt         `json:"receipts,omitempty"`
+	BridgeDomains []model.BridgeDomain      `json:"bridge_domains,omitempty"`
+	MACs          []model.MACAllocation     `json:"macs,omitempty"`
+	Schema        int                       `json:"schema"`
+	Pools         []model.AddressPool       `json:"pools,omitempty"`
+	Addresses     []model.AddressAllocation `json:"addresses,omitempty"`
+	Network       string                    `json:"network"`
+	Services      []publishedService        `json:"services"`
+	Grants        []model.AccessGrant       `json:"grants"`
+	Migrations    []resourceMigration       `json:"migrations,omitempty"`
+	Receipts      []resourceReceipt         `json:"receipts,omitempty"`
 }
 
 func (s *resourceState) service(ref model.ResourceRef) (publishedService, bool) {
@@ -72,6 +74,9 @@ func (s *resourceState) validate() error {
 		return err
 	}
 	if err := s.validateAddresses(); err != nil {
+		return err
+	}
+	if err := s.validateFrames(); err != nil {
 		return err
 	}
 	seen := map[model.ResourceRef]bool{}
@@ -131,7 +136,9 @@ func (s *resourceState) validate() error {
 		_, grant := s.grant(r.Ref)
 		_, address := s.address(r.Ref)
 		_, pool := s.pool(r.Ref)
-		if !dnsJobPattern.MatchString(r.ID) || receipts[r.ID] || !validDigest(r.Hash) || (!service && !grant && !address && !pool) {
+		_, bridge := s.bridgeDomain(r.Ref)
+		_, mac := s.macAllocation(r.Ref)
+		if !dnsJobPattern.MatchString(r.ID) || receipts[r.ID] || !validDigest(r.Hash) || (!service && !grant && !address && !pool && !bridge && !mac) {
 			return errors.New("invalid resource receipt")
 		}
 		receipts[r.ID] = true
@@ -216,6 +223,9 @@ func resourceTransition(before, after *resourceState) error {
 	}
 	if before == nil {
 		return nil
+	}
+	if err := frameTransition(before, after); err != nil {
+		return err
 	}
 	if err := poolTransition(before, after); err != nil {
 		return err

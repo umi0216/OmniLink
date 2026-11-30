@@ -251,6 +251,21 @@ func resourceViewFor(s *resourceState, node string) *resourceState {
 			}
 		}
 	}
+	domainRefs := map[model.ResourceRef]bool{}
+	for _, a := range s.MACs {
+		if a.Owner == node {
+			out.MACs = append(out.MACs, a)
+			domainRefs[a.Domain] = true
+			for _, ref := range a.IPs.Allocations {
+				addressRefs[ref] = true
+			}
+		}
+	}
+	for _, d := range s.BridgeDomains {
+		if domainRefs[d.Ref] {
+			out.BridgeDomains = append(out.BridgeDomains, d)
+		}
+	}
 	for _, a := range s.Addresses {
 		if a.Owner == node || addressRefs[a.Ref] {
 			out.Addresses = append(out.Addresses, a)
