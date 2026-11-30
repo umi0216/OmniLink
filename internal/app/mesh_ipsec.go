@@ -54,7 +54,12 @@ func (m *ClientManager) serveNativeIPsec(ctx, setup context.Context, setupDone c
 		local, remote = remote, local
 	}
 	spec := ipsec.Spec{LocalID: key.Public(), RemoteID: remoteKey, Secret: secret, Initiator: !provider, LocalPrefixes: local, RemotePrefixes: remote}
-	w, e := connectivity.NewPacketIPsec(ctx, setup, m.config.NetworkSocket, carrier, spec, func() (time.Time, error) { return m.ipsecLease(p) })
+	managed, e := ipsec.Dial(ctx, setup, m.config.NetworkSocket, spec, carrier, func() (time.Time, error) { return m.ipsecLease(p) })
+	if e != nil {
+		return e
+	}
+	defer managed.Close()
+	w, e := connectivity.NewPacketIPsec(ctx, managed, local, remote)
 	if e != nil {
 		return e
 	}

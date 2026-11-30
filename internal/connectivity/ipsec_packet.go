@@ -6,10 +6,8 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
-	"io"
 	"net/netip"
 	"stunturn/internal/model"
-	"stunturn/internal/platform/ipsec"
 	"sync"
 	"time"
 )
@@ -17,7 +15,7 @@ import (
 // PacketIPsec delegates IKE and ESP to an isolated kernel executor. Application
 // packets retain their original addresses; this is not a TCP/UDP proxy adapter.
 type PacketIPsec struct {
-	client        *ipsec.Client
+	client        managedPacketEndpoint
 	ctx           context.Context
 	cancel        context.CancelFunc
 	local, remote model.SourceSet
@@ -29,15 +27,28 @@ type PacketIPsec struct {
 	err           error
 }
 
-func NewPacketIPsec(ctx, setup context.Context, socket string, carrier io.ReadWriteCloser, spec ipsec.Spec, lease func() (time.Time, error)) (*PacketIPsec, error) {
-	if e := spec.Validate(); e != nil {
-		return nil, &ipsec.LocalError{Err: e}
+// managedPacketEndpoint is supplied by the application. Connectivity does not
+// import the platform manager or acquire privileges to construct its executor.
+type managedPacketEndpoint interface {
+	ReadPacket(context.Context) ([]byte, error)
+	WritePacket(context.Context, []byte) error
+	Close() error
+}
+
+func NewPacketIPsec(ctx context.Context, c managedPacketEndpoint, localPrefixes, remotePrefixes []string) (*PacketIPsec, error) {
+	if c == nil {
+		return nil, errors.New("IPsec managed packet executor required")
 	}
-	local, _ := model.ParseSourceSet(spec.LocalPrefixes)
-	remote, _ := model.ParseSourceSet(spec.RemotePrefixes)
-	c, e := ipsec.Dial(ctx, setup, socket, spec, carrier, lease)
+	local, e := model.ParseSourceSet(localPrefixes)
 	if e != nil {
 		return nil, e
+	}
+	remote, e := model.ParseSourceSet(remotePrefixes)
+	if e != nil {
+		return nil, e
+	}
+	if local.Overlaps(remote) {
+		return nil, errors.New("IPsec source ownership overlaps")
 	}
 	run, cancel := context.WithCancel(ctx)
 	w := &PacketIPsec{client: c, ctx: run, cancel: cancel, local: local, remote: remote, packets: make(chan []byte, 64), done: make(chan struct{})}
@@ -120,7 +131,7 @@ func (w *PacketIPsec) control(p []byte, src, dst netip.Addr) bool {
 	}
 	// The profile reserves all protocol-253 traffic. Malformed control packets
 	// cannot escape into the host or bypass the business NativeGuard.
-	if len(p) != ipsec.MTU || !bytes.Equal(p[h:h+len(packetProbeMagic)], []byte(packetProbeMagic)) {
+	if len(p) != packetTransportMTU || !bytes.Equal(p[h:h+len(packetProbeMagic)], []byte(packetProbeMagic)) {
 		return true
 	}
 	kind := p[h+len(packetProbeMagic)]
