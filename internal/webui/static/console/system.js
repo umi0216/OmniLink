@@ -8,7 +8,7 @@ window.SystemManagement=(()=>{
  function mount(container,request){api=request;if(mounted){mesh.refresh();network.refresh();refresh();return;}mounted=true;generation++;
   container.innerHTML=`<div class="system-banner"><div><span class="node-box">⌘</span><strong>本机网络</strong><span class="pill outline">L2 / L3</span></div><span class="pill outline">本机配置</span></div><div class="section-tabs" role="tablist" aria-label="系统管理分类">${[['interfaces','接口'],['tun','TUN / TAP'],['routes','路由策略'],['firewall','防火墙'],['modules','扩展模块']].map(([id,name])=>`<button role="tab" data-system-tab="${id}">${name}</button>`).join('')}</div><p id="system-error" class="form-error" role="alert"></p><div id="system-mesh"></div><div id="network-manager"></div><div id="system-body"></div>`;
   mesh.mount(container.querySelector('#system-mesh'),request);
-  network.mount(container.querySelector('#network-manager'),(path,options)=>request(path==='/bindings'?'/local/bindings':path.replace('/network','/system/network'),options));
+  network.mount(container.querySelector('#network-manager'),(path,options)=>request(path==='/bindings/plan'?'/local/binding-plan':(path==='/bindings'||path.startsWith('/bindings/'))?'/local'+path:path.replace('/network','/system/network'),options));
   container.querySelectorAll('[data-system-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.systemTab;paint();});paint();refresh();
  }
  const table=(headers,rows)=>`<div class="table-wrap"><table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')||`<tr><td colspan="${headers.length}" class="muted">无记录</td></tr>`}</tbody></table></div>`;

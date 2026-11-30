@@ -10,8 +10,9 @@ import (
 // DNSAccess is local traffic acquisition on an existing authorized exit. The
 // server identity is TLS verification data, never authority to access that host.
 type DNSAccess struct {
-	Upstream   string `json:"upstream"`
-	ServerName string `json:"server_name,omitempty"`
+	Upstream   string           `json:"upstream"`
+	ServerName string           `json:"server_name,omitempty"`
+	Routes     []DomainSelector `json:"routes,omitempty"`
 }
 
 // AccessListenersOverlap accounts for DNS reserving both loopback families.
@@ -30,6 +31,11 @@ func AccessListenersOverlap(a, b AccessSpec) bool {
 func ValidateDNSAccess(protocol string, d *DNSAccess) error {
 	if d == nil || protocol != "tcp" && protocol != "tls" {
 		return errors.New("DNS requires explicit TCP or TLS upstream")
+	}
+	if len(d.Routes) > 0 {
+		if err := ValidateDomainSelectors(d.Routes[0].Binding.Network, d.Routes); err != nil {
+			return err
+		}
 	}
 	a, err := netip.ParseAddrPort(d.Upstream)
 	if err != nil || a.Port() == 0 || a.Addr().Is4In6() || a.Addr().Zone() != "" || a.Addr().IsUnspecified() || a.Addr().IsMulticast() || a.String() != d.Upstream {

@@ -127,13 +127,30 @@ func (m *ClientManager) planBinding(w http.ResponseWriter, r *http.Request) {
 	b.Consumer = identity.NodeID
 	b.Ref = model.ResourceRef{Network: b.Grant.Network, ID: security.RandomID(), Revision: security.RandomID()}
 	b.Enabled = true
+	editing := ""
+	if input.Expected != "" {
+		for _, old := range s.disk.Bindings {
+			if old.Ref == input.Binding.Ref && old.Ref.Revision == input.Expected && old.Consumer == identity.NodeID {
+				editing = old.Ref.ID
+				break
+			}
+		}
+		if editing == "" {
+			httpx.Error(w, 409, errors.New("接入修订已变化，请重新读取"))
+			return
+		}
+	}
 	rule, err := resourceRule(s.view, b)
 	if err != nil {
 		httpx.Error(w, 409, err)
 		return
 	}
+	if err = validateDomainBindings(s, b); err != nil {
+		httpx.Error(w, 409, err)
+		return
+	}
 	for _, other := range s.disk.Bindings {
-		if other.Enabled && model.AccessListenersOverlap(b.Access, other.Access) {
+		if other.Ref.ID != editing && other.Enabled && model.AccessListenersOverlap(b.Access, other.Access) {
 			httpx.Error(w, 409, errors.New("本机入口已占用"))
 			return
 		}

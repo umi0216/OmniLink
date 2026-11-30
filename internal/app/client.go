@@ -28,6 +28,7 @@ import (
 	"stunturn/internal/ingress"
 	"stunturn/internal/node"
 	"stunturn/internal/operations"
+	"stunturn/internal/routing"
 	"stunturn/internal/security"
 	"stunturn/internal/storage"
 	"stunturn/internal/transport/mux"
@@ -57,8 +58,10 @@ type clientIdentity struct {
 	Token        string                `json:"token,omitempty"`
 }
 type ClientManager struct {
-	native   *nativeMesh
-	bindings *bindingStore
+	domainCache      *routing.Cache
+	domainCacheError error
+	native           *nativeMesh
+	bindings         *bindingStore
 	// Process-local dial dependency; never configurable over the node API.
 	exitDial      func(context.Context, string, string) (net.Conn, error)
 	onlineLease   authorization.Lease
@@ -132,6 +135,9 @@ func NewClientManager(c ClientConfig) (*ClientManager, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A damaged runtime alias cache disables routed DNS admission, not Mesh or
+	// unrelated services. It never permits a silent physical resolver fallback.
+	m.domainCache, m.domainCacheError = routing.OpenCache(c.StatePath + ".dns-routes.json")
 	m.native, err = openNativeMesh(c.StatePath + ".mesh.json")
 	if err != nil {
 		return nil, err

@@ -29,7 +29,7 @@ type DNSClient struct {
 	Roots    *x509.CertPool
 	// Observe must finish any required routing updates before an answer becomes
 	// visible. It receives parsed, correlated answers, never unrelated replies.
-	Observe func(context.Context, dnsmessage.Question, dnsmessage.Message) error
+	Observe func(context.Context, dnsmessage.Question, *dnsmessage.Message) error
 }
 
 func dnsQuestion(b []byte) (dnsmessage.Message, error) {
@@ -52,6 +52,9 @@ func (d *DNSClient) Exchange(parent context.Context, query []byte) ([]byte, erro
 	}
 	if d.Dial == nil {
 		return nil, errors.New("authorized DNS upstream unavailable")
+	}
+	if len(d.Config.Routes) > 0 && d.Observe == nil {
+		return nil, errors.New("required DNS routing observer unavailable")
 	}
 	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 	defer cancel()
@@ -104,7 +107,7 @@ func (d *DNSClient) Exchange(parent context.Context, query []byte) ([]byte, erro
 		return nil, err
 	}
 	if d.Observe != nil {
-		if err = d.Observe(ctx, q.Questions[0], reply); err != nil {
+		if err = d.Observe(ctx, q.Questions[0], &reply); err != nil {
 			return nil, err
 		}
 	}

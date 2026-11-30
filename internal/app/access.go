@@ -40,6 +40,9 @@ func (m *ClientManager) newAccessSession(rule PeerRule, tunnel *connectivity.Wir
 		return tunnel.Net.DialContextTCPAddrPort(ctx, netip.AddrPortFrom(connectivity.GatewayIP, connectivity.TunnelPort))
 	}
 	session := &access.Session{Spec: *rule.Access, Check: check, CheckSource: m.sourceCheck(rule)}
+	if rule.Access.DNS != nil && len(rule.Access.DNS.Routes) > 0 {
+		session.ObserveDNS = m.domainObserver(rule)
+	}
 	session.DialFlow = func(ctx context.Context, network, address string) (net.Conn, error) {
 		if network != "tcp" {
 			return nil, errors.New("target stream supports TCP only")

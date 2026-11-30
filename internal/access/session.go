@@ -9,12 +9,15 @@ import (
 	"net/netip"
 	"strconv"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"stunturn/internal/model"
 	"stunturn/internal/transport/ipstack"
 	"stunturn/internal/transport/packet"
 )
 
 type Session struct {
+	ObserveDNS  func(context.Context, dnsmessage.Question, *dnsmessage.Message) error
 	Spec        model.AccessSpec
 	DialFlow    func(context.Context, string, string) (net.Conn, error)
 	DialPackets func(context.Context) (packet.Endpoint, error)
@@ -56,7 +59,7 @@ func (s *Session) ListenDNSPacket() (*DNSPackets, error) {
 	return listenDNSPackets(s.Spec.Listen)
 }
 func (s *Session) dnsClient() *DNSClient {
-	return &DNSClient{Protocol: s.Spec.Protocol, Config: *s.Spec.DNS, Dial: s.DialFlow}
+	return &DNSClient{Protocol: s.Spec.Protocol, Config: *s.Spec.DNS, Dial: s.DialFlow, Observe: s.ObserveDNS}
 }
 func (s *Session) ServeDNSUDP(ctx context.Context, c *DNSPackets) error {
 	if s.Spec.Mode != "dns" || s.Spec.DNS == nil {

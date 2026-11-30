@@ -4,8 +4,8 @@ import {readFile,mkdir} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 const root=new URL('../../',import.meta.url),files=new Map();
-for(const path of ['shared/dns.js','shared/route-policy.js','shared/network.js','shared/style.css','console/workspace.css'])files.set('/'+path,await readFile(new URL('internal/webui/static/'+path,root)));
-const server=createServer((req,res)=>{if(files.has(req.url)){res.setHeader('Content-Type',req.url.endsWith('.js')?'application/javascript':'text/css');res.end(files.get(req.url));return;}res.setHeader('Content-Type','text/html');res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/shared/style.css"><link rel="stylesheet" href="/console/workspace.css"><div id="panel"></div><script src="/shared/route-policy.js"></script><script src="/shared/dns.js"></script><script src="/shared/network.js"></script></html>');});
+for(const path of ['shared/routing.js','shared/dns.js','shared/route-policy.js','shared/network.js','shared/style.css','console/workspace.css'])files.set('/'+path,await readFile(new URL('internal/webui/static/'+path,root)));
+const server=createServer((req,res)=>{if(files.has(req.url)){res.setHeader('Content-Type',req.url.endsWith('.js')?'application/javascript':'text/css');res.end(files.get(req.url));return;}res.setHeader('Content-Type','text/html');res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/shared/style.css"><link rel="stylesheet" href="/console/workspace.css"><div id="panel"></div><script src="/shared/route-policy.js"></script><script src="/shared/dns.js"></script><script src="/shared/routing.js"></script><script src="/shared/network.js"></script></html>');});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const browser=await chromium.launch({headless:true});const page=await browser.newPage({viewport:{width:1100,height:850}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
 try{
@@ -15,8 +15,10 @@ try{
   window.api=async(path,options={})=>{const body=options.body?JSON.parse(options.body):null;calls.push({path,body});
    if(path==='/network')return structuredClone(netStatus);
    if(path==='/bindings')return{bindings:[{name:'出口 A',enabled:true,consumer:'B',ref:{network:'n',id:'b',revision:'r'},access:{mode:'packet-listener',protocol:'ip',families:['ipv4','ipv6']}},...(window.dnsBindings||[])]};
+   if(path==='/bindings/plan')return{preview_only:true,access:body.binding.access};
+   if(path==='/bindings/dns-b'){dnsBindings[0]={...body.binding,ref:{...body.binding.ref,revision:'dns-next'}};return dnsBindings[0];}
    if(path==='/network/plan')return{id:'plan',request:body};
-   if(path==='/network/apply'){netStatus.transactions=[{owner:body.request.owner,applied_revision:'r',transaction:'token',phase:'pending',confirm_before:new Date(Date.now()+60000).toISOString(),owned:body.request.resources}];return netStatus.transactions[0];}
+   if(path==='/network/apply'){netStatus.transactions=[{owner:body.request.owner,applied_revision:'r',transaction:'token',selection:body.request.selection,phase:'pending',confirm_before:new Date(Date.now()+60000).toISOString(),owned:body.request.resources}];return netStatus.transactions[0];}
    if(path==='/network/confirm'){netStatus.transactions[0].phase='confirmed';delete netStatus.transactions[0].confirm_before;return netStatus.transactions[0];}
    if(path==='/network/recover'){netStatus.transactions=[];return{phase:'idle'};}
    throw Error('unexpected request '+path);
@@ -60,7 +62,7 @@ try{
  assert(await page.getByRole('checkbox',{name:/内核守卫/}).isChecked());assert(await page.getByRole('checkbox',{name:/内核守卫/}).isDisabled());
  await page.getByRole('button',{name:'预览',exact:true}).click();await page.getByRole('button',{name:'应用',exact:true}).waitFor({state:'visible'});
  const capture=await page.evaluate(()=>calls.filter(c=>c.path==='/network/plan').at(-1).body);
- assert.deepEqual(capture.capture,{bypass:['192.0.2.8/32']});assert.equal(capture.kernel_guard,true);
+ assert.deepEqual(capture.capture,{bypass:['192.0.2.8/32'],peers:[]});assert.equal(capture.kernel_guard,true);
  assert.deepEqual(capture.resources.find(r=>r.kind==='route').spec.routes.filter(r=>!r.blackhole).map(r=>r.source),['198.18.99.2','fd42:40::2']);
  assert(capture.resources.filter(r=>r.kind==='rule'&&!r.spec.bypass_service).every(r=>r.spec.local_only&&r.spec.priority>=29000));
  assert(capture.resources.some(r=>r.spec.bypass_destination&&r.spec.destination==='192.0.2.8/32'));
@@ -77,6 +79,21 @@ try{
  await page.getByRole('button',{name:'配置接管',exact:true}).click();await page.getByLabel('DNS 接入',{exact:true}).selectOption('0');await page.getByLabel('DNS 账号 UID',{exact:true}).fill('1001');await page.getByRole('button',{name:'预览',exact:true}).click();await page.getByRole('button',{name:'应用',exact:true}).waitFor({state:'visible'});
  const dns=await page.evaluate(()=>calls.findLast(c=>c.path==='/network/plan').body);assert.equal(dns.owner.binding,'dns-b');assert.deepEqual(dns.resources,[{kind:'dns',id:'dns',spec:{port:11053,uid:1001}}]);assert(dns.kernel_guard);
  await page.getByLabel('DNS 账号 UID',{exact:true}).fill('1002');assert(await page.getByRole('button',{name:'应用',exact:true}).isDisabled());await page.getByRole('button',{name:'预览',exact:true}).click();await page.locator('[data-dns-apply]:enabled').click();await page.getByRole('button',{name:'确认保留',exact:true}).waitFor();await page.getByRole('button',{name:'确认保留',exact:true}).click();await page.getByRole('button',{name:'撤回',exact:true}).click();
+ // A source-protected domain interface and the DNS binding policy are distinct
+ // configuration steps; neither browser action can submit a live lease/selector.
+ await page.evaluate(async()=>{netStatus.capabilities.push({kind:'selection',available:true});await panel.refresh();});
+ await page.getByRole('button',{name:'＋ 路由策略',exact:true}).click();await page.getByLabel('接入',{exact:true}).selectOption('0');await page.getByLabel('范围',{exact:true}).selectOption('domains');await page.getByLabel('接口 IP · 可多填').fill('198.18.99.2/32 fd42:40::2/128');
+ await page.getByRole('button',{name:'预览',exact:true}).click();await page.locator('[data-net-apply]:enabled').waitFor();
+ const domainInterface=await page.evaluate(()=>calls.findLast(c=>c.path==='/network/plan').body);
+ assert.deepEqual(domainInterface.capture,{scope:'sources',sources:['198.18.99.2/32','fd42:40::2/128']});assert.equal(domainInterface.selection.capacity,64);assert(domainInterface.resources.filter(r=>r.spec.source).every(r=>r.spec.local_only));
+ await page.locator('[data-net-apply]').click();await page.getByRole('button',{name:'确认保留',exact:true}).click();
+ await page.getByRole('button',{name:'配置',exact:true}).click();await page.getByLabel('解析入口',{exact:true}).selectOption('0');await page.getByRole('button',{name:'＋ 规则',exact:true}).click();await page.getByLabel('域名规则',{exact:true}).fill('*.example.com');await page.getByLabel('域名出口',{exact:true}).selectOption('0');
+ await page.getByRole('button',{name:'预览',exact:true}).click();await page.locator('[data-domain-save]:enabled').waitFor();await page.getByLabel('域名规则',{exact:true}).fill('app.example.com');assert(await page.locator('[data-domain-save]').isDisabled());await page.getByRole('button',{name:'预览',exact:true}).click();await page.locator('[data-domain-save]:enabled').waitFor();
+ await page.screenshot({path:fileURLToPath(new URL('.local/screenshots/domain-routing-mobile.png',root)),fullPage:true,animations:'disabled'});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ await page.locator('[data-domain-save]').click();await page.getByText('app.example.com → 出口 A',{exact:true}).waitFor();
+ const domainSave=await page.evaluate(()=>calls.findLast(c=>c.path==='/bindings/dns-b').body);assert.equal(domainSave.expected_revision,'dns-r');assert.deepEqual(domainSave.binding.access.dns.routes,[{pattern:'app.example.com',binding:{network:'n',id:'b',revision:'r'}}]);assert.equal(await page.evaluate(()=>calls.some(c=>['/network/lease','/network/select'].includes(c.path))),false);
+ await page.getByRole('button',{name:'撤回',exact:true}).click();
+ await page.getByRole('button',{name:'＋ 路由策略',exact:true}).click();await page.getByLabel('目标 IP / 网段 1',{exact:true}).fill('8.8.8.8');assert.equal(await page.locator('[data-route-family]').innerText(),'IPv4');await page.getByRole('button',{name:'关闭网络配置'}).click();
  await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'＋ 配置',exact:true}).click();await page.getByRole('checkbox',{name:/内核守卫/}).scrollIntoViewIfNeeded();await page.screenshot({path:fileURLToPath(new URL('.local/screenshots/network-manager-mobile.png',root)),fullPage:true,animations:'disabled'});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'mobile page overflow');
  await page.getByRole('button',{name:'关闭网络配置'}).click();await page.evaluate(async()=>{netStatus={available:false,transactions:[]};await panel.refresh();});assert.equal(await page.getByRole('button',{name:'＋ 配置',exact:true}).isDisabled(),true);

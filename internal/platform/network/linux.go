@@ -48,7 +48,7 @@ func NewLinux(uid int) (*Linux, error) {
 }
 func (l *Linux) Capabilities(context.Context) []Capability {
 	_, err := os.Stat("/dev/net/tun")
-	return []Capability{{Kind: TUN, Available: err == nil}, {Kind: TAP, Available: err == nil}, {Kind: Route, Available: true}, {Kind: Rule, Available: true}, {Kind: Firewall, Available: l.nft != "", Reason: guardReason(l.nft)}, {Kind: Forwarding, Available: l.siteRouting, Reason: "scoped physical interface forwarding"}, {Kind: NAT, Available: l.siteNAT, Reason: "scoped LAN masquerade; exact owned conntrack cleanup"}, {Kind: Kind("capture"), Available: l.capture, Reason: "dual-stack local default capture with explicit management bypass"}, {Kind: DNS, Available: l.dnsCapture, Reason: "dual-stack local DNS capture; expiring authorization"}}
+	return []Capability{{Kind: TUN, Available: err == nil}, {Kind: TAP, Available: err == nil}, {Kind: Route, Available: true}, {Kind: Rule, Available: true}, {Kind: Firewall, Available: l.nft != "", Reason: guardReason(l.nft)}, {Kind: Forwarding, Available: l.siteRouting, Reason: "scoped physical interface forwarding"}, {Kind: NAT, Available: l.siteNAT, Reason: "scoped LAN masquerade; exact owned conntrack cleanup"}, {Kind: Kind("selection"), Available: l.nft != "", Reason: "bounded destination selection with source preservation"}, {Kind: Kind("capture"), Available: l.capture, Reason: "dual-stack local default capture with explicit management bypass"}, {Kind: DNS, Available: l.dnsCapture, Reason: "dual-stack local DNS capture; expiring authorization"}}
 }
 func spec[T any](r Resource) (T, error) {
 	var s T

@@ -238,6 +238,10 @@ func (m *ClientManager) bindingAPI(w http.ResponseWriter, r *http.Request) {
 				httpx.Error(w, 409, err)
 				return
 			}
+			if err := validateDomainBindings(s, check); err != nil {
+				httpx.Error(w, 409, err)
+				return
+			}
 		}
 		for _, other := range next.Bindings {
 			if other.Ref.ID != b.Ref.ID && b.Enabled && other.Enabled && model.AccessListenersOverlap(b.Access, other.Access) {
@@ -366,6 +370,11 @@ func validBindingShape(b model.AccessBinding) error {
 	case "dns":
 		if err := model.ValidateDNSAccess(a.Protocol, a.DNS); err != nil {
 			return err
+		}
+		if len(a.DNS.Routes) > 0 {
+			if err := model.ValidateDomainSelectors(b.Ref.Network, a.DNS.Routes); err != nil {
+				return err
+			}
 		}
 		if len(a.Adapters) != 0 {
 			return errors.New("DNS access requires native authorized streams")

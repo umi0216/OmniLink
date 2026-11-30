@@ -65,11 +65,24 @@ func dnsMockClient(t *testing.T, change func(*dnsmessage.Message)) *DNSClient {
 		return a, nil
 	}}
 }
+
+func TestDNSConfiguredRoutingRequiresObserverBeforeDial(t *testing.T) {
+	d := dnsMockClient(t, nil)
+	d.Config.Routes = []model.DomainSelector{{Pattern: "example.test", Binding: model.ResourceRef{Network: "network", ID: "exit", Revision: "revision"}}}
+	d.Dial = func(context.Context, string, string) (net.Conn, error) {
+		t.Fatal("missing routing observer reached upstream")
+		return nil, errors.New("unexpected dial")
+	}
+	if _, err := d.Exchange(context.Background(), dnsQuery(t)); err == nil {
+		t.Fatal("configured routing silently bypassed")
+	}
+}
+
 func TestDNSAuthorizedStreamAndCorrelation(t *testing.T) {
 	q := dnsQuery(t)
 	observed := false
 	d := dnsMockClient(t, nil)
-	d.Observe = func(_ context.Context, q dnsmessage.Question, r dnsmessage.Message) error {
+	d.Observe = func(_ context.Context, q dnsmessage.Question, r *dnsmessage.Message) error {
 		observed = true
 		if q.Name.String() != "example.test." || len(r.Answers) != 1 {
 			t.Fatal("wrong observation")
@@ -87,7 +100,7 @@ func TestDNSAuthorizedStreamAndCorrelation(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := dnsMockClient(t, change)
-			d.Observe = func(context.Context, dnsmessage.Question, dnsmessage.Message) error {
+			d.Observe = func(context.Context, dnsmessage.Question, *dnsmessage.Message) error {
 				t.Error("uncorrelated answer observed")
 				return nil
 			}
@@ -97,7 +110,7 @@ func TestDNSAuthorizedStreamAndCorrelation(t *testing.T) {
 		})
 	}
 	d = dnsMockClient(t, nil)
-	d.Observe = func(context.Context, dnsmessage.Question, dnsmessage.Message) error {
+	d.Observe = func(context.Context, dnsmessage.Question, *dnsmessage.Message) error {
 		return errors.New("route admission failed")
 	}
 	if _, err = d.Exchange(context.Background(), q); err == nil {
