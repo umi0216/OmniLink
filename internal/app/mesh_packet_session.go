@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"stunturn/internal/connectivity"
+	"stunturn/internal/mesh"
 	"stunturn/internal/transport/packet"
 	"sync"
 	"time"
@@ -72,6 +74,10 @@ func (m *ClientManager) serveNativePacketSession(ctx, setup context.Context, set
 			joined = true
 			if err == nil {
 				return nil
+			}
+			var endpoint *mesh.EndpointError
+			if errors.As(err, &endpoint) {
+				return err
 			}
 			return &peerLocalFailure{err}
 		case <-tick.C:

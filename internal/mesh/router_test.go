@@ -121,3 +121,43 @@ func TestRouterConcurrentPeersAndIsolation(t *testing.T) {
 		t.Fatal("revoked reply injected")
 	}
 }
+
+func TestRouterDistinguishesPeerFailureFromLocalShutdown(t *testing.T) {
+	for _, local := range []bool{false, true} {
+		t.Run(map[bool]string{false: "peer-carrier", true: "local-interface"}[local], func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			host, device := net.Pipe()
+			defer host.Close()
+			r := New(packet.NewStream(device))
+			defer r.Close()
+			a, b := net.Pipe()
+			defer b.Close()
+			finished := make(chan error, 1)
+			go func() {
+				finished <- r.Attach(ctx, Link{ID: "peer", Endpoint: packet.NewStream(a), Guard: packet.NewNativeGuard(func(packet.NativeFlow) error { return nil })})
+			}()
+			deadline := time.Now().Add(time.Second)
+			for r.Links() != 1 {
+				if time.Now().After(deadline) {
+					t.Fatal("attachment missing")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if local {
+				r.Close()
+			} else {
+				b.Close()
+			}
+			select {
+			case e := <-finished:
+				var peer *EndpointError
+				if errors.As(e, &peer) == local {
+					t.Fatalf("wrong fault classification local=%v: %T %v", local, e, e)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("failed link not retired")
+			}
+		})
+	}
+}

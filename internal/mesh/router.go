@@ -12,6 +12,14 @@ import (
 	"time"
 )
 
+// EndpointError identifies a failed peer carrier independently of a local
+// interface, authorization or attachment failure. Callers can retry another
+// network path without treating local policy changes as network outages.
+type EndpointError struct{ Err error }
+
+func (e *EndpointError) Error() string { return e.Err.Error() }
+func (e *EndpointError) Unwrap() error { return e.Err }
+
 type Link struct {
 	ID       string
 	Provider bool
@@ -135,7 +143,13 @@ func (r *Router) Attach(ctx context.Context, l Link) error {
 	for {
 		b, err := l.Endpoint.ReadPacket()
 		if err != nil {
-			return err
+			r.mu.RLock()
+			stopped := r.stopped
+			r.mu.RUnlock()
+			if stopped || ctx.Err() != nil {
+				return err
+			}
+			return &EndpointError{Err: err}
 		}
 		if !l.Guard.Allow(b, l.Provider) {
 			l.counters.rejected.Add(1)
