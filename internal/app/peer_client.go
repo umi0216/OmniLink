@@ -237,6 +237,9 @@ func (m *ClientManager) maintainPeers(ctx context.Context, state clientIdentity,
 							if s.Kind == "exit" || s.Kind == "network-exit" || s.Kind == "network" {
 								target = "exit:" + s.ID
 							}
+							if s.Kind == "frame" {
+								target = "frame:" + s.ID
+							}
 						}
 					}
 					if target == "" {

@@ -150,7 +150,8 @@ func TestFrameSignalingBusinessAndRevocation(t *testing.T) {
 		go func() {
 			state := m.snapshot()
 			state.GatewayURL = server.URL
-			done <- m.servePeer(ctx, state, server.Client(), http.Header{"X-Node-Id": []string{state.NodeID}, "Authorization": []string{"Bearer " + state.NodeID + "-token"}}, p, "", false)
+			m.maintainPeers(ctx, state, server.Client(), http.Header{"X-Node-Id": []string{state.NodeID}, "Authorization": []string{"Bearer " + state.NodeID + "-token"}})
+			done <- nil
 		}()
 	}
 	joined := 0
@@ -192,25 +193,28 @@ func TestFrameSignalingBusinessAndRevocation(t *testing.T) {
 	for _, m := range ms {
 		m.peering.mu.Lock()
 		status := m.peering.statuses[p.ID]
-		r := m.peering.rules[p.ID]
-		r.Enabled = false
-		m.peering.rules[p.ID] = r
 		m.peering.mu.Unlock()
 		if status.Path == nil || status.Path.Security != "QUIC/TLS1.3" || status.Path.Carrier != "HTTPS" {
 			t.Fatal("wrong frame path")
 		}
 	}
+	cookie, csrf := login(t, g)
+	if r := call(g.ConsoleHandler(), "DELETE", "/api/resources/grants/"+s.Grants[0].Ref.ID, nil, map[string]string{"Cookie": cookie, "X-CSRF-Token": csrf}); r.Code != 200 {
+		t.Fatal(r.Body.String())
+	}
+	faultEventually(t, 8*time.Second, func() bool { return switches[0].Links() == 0 && switches[1].Links() == 0 })
+	for _, sw := range switches {
+		if sw.Links() != 0 || sw.Err() != nil {
+			t.Fatal("revocation retained port or killed shared TAP")
+		}
+	}
+	cancel()
 	for joined < 2 {
 		select {
 		case <-done:
 			joined++
 		case <-time.After(3 * time.Second):
 			t.Fatal("revoked frame stayed alive")
-		}
-	}
-	for _, sw := range switches {
-		if sw.Links() != 0 || sw.Err() != nil {
-			t.Fatal("revocation retained port or killed shared TAP")
 		}
 	}
 }
