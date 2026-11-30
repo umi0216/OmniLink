@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"time"
@@ -23,7 +24,7 @@ func peerProbeSized(ctx context.Context, dial func(context.Context) (net.Conn, e
 	defer cancel()
 	c, err := dial(ctx)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("path probe connect: %w", err)
 	}
 	defer c.Close()
 	stop := context.AfterFunc(ctx, func() { c.Close() })
@@ -38,11 +39,11 @@ func peerProbeSized(ctx context.Context, dial func(context.Context) (net.Conn, e
 	}
 	start := time.Now()
 	if _, err = c.Write(nonce); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("path probe write: %w", err)
 	}
 	reply := make([]byte, len(nonce))
 	if _, err = io.ReadFull(c, reply); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("path probe read: %w", err)
 	}
 	if !bytes.Equal(nonce, reply) {
 		return 0, errors.New("invalid encrypted path response")

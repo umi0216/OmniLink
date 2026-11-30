@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -616,7 +618,8 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 	} else {
 		duration, e := probePath(setup)
 		if e != nil {
-			return errors.New("对端加密握手失败")
+			slog.Warn("peer encrypted path check failed", "rule", rule.ID, "provider", provider, "ice", decision.ICE, "bytes", probeSize, "path", observe(), "error", e)
+			return fmt.Errorf("加密路径验证失败: %w", e)
 		}
 		rtt.Store(duration.Nanoseconds())
 		if rule.Protocol == "route" {
@@ -650,6 +653,7 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 					duration, e := probePath(ctx)
 					if e != nil {
 						if ctx.Err() == nil {
+							slog.Warn("peer encrypted path check failed", "rule", rule.ID, "provider", provider, "ice", decision.ICE, "bytes", probeSize, "path", observe(), "error", e)
 							errorMu.Lock()
 							dialError = "加密数据路径无响应，正在重新协商"
 							errorMu.Unlock()
