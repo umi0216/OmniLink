@@ -133,6 +133,20 @@ func TestKernelGuardRenewalSurvivesControlFaultOnlyWithinLease(t *testing.T) {
 	if !first.Until.After(time.Now()) || time.Until(first.Until) > network.MaxGuardLease {
 		t.Fatal("unbounded renewal")
 	}
+	// Status lists include all executors. The ordinary Binding worker must not
+	// send zero leases for independently managed native Mesh or Frame domains.
+	for _, owner := range []string{"mesh-native", "frame-one", "frame-two"} {
+		other := status
+		other.Owner.Binding = owner
+		if e = m.renewNetworkGuard(context.Background(), other); e != nil {
+			t.Fatal("unrelated executor affected Binding reconciliation", e)
+		}
+	}
+	select {
+	case lease := <-calls:
+		t.Fatal("Binding executor mutated another executor's lease", lease)
+	default:
+	}
 	state.Addresses[0].Enabled = false
 	if e = m.renewNetworkGuard(context.Background(), status); e == nil {
 		t.Fatal("revocation did not stop worker")

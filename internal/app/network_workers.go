@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net"
-	"strings"
 	"time"
 
 	"stunturn/internal/model"
@@ -96,9 +95,6 @@ func (m *ClientManager) maintainNetwork(ctx context.Context) {
 				m.bindings.mu.Unlock()
 				guarded := make([]network.Status, 0, len(view.Transactions))
 				for _, s := range view.Transactions {
-					if strings.HasPrefix(s.Owner.Binding, "mesh-") {
-						continue
-					}
 					if err := m.renewNetworkGuard(ctx, s); err != nil {
 						continue
 					}

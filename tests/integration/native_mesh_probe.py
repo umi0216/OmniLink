@@ -34,11 +34,16 @@ def serve(address, port, protocol):
                 client, peer = sock.accept()
                 with client:
                     client.settimeout(3)
-                    while True:
-                        data = client.recv(1024)
-                        if not data:
-                            break
-                        client.sendall(json.dumps({"peer": peer[0], "payload": data.decode()}).encode())
+                    try:
+                        while True:
+                            data = client.recv(1024)
+                            if not data:
+                                break
+                            client.sendall(json.dumps({"peer": peer[0], "payload": data.decode()}).encode())
+                    except (TimeoutError, ConnectionError):
+                        # Fault injection may abandon a client. Keep listening
+                        # so the next probe measures recovery, not a dead fixture.
+                        pass
 
 
 def client(target, port, expected):

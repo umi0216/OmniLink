@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"stunturn/internal/egress"
@@ -142,6 +143,13 @@ func (m *ClientManager) prepareKernelGuard(r network.Request, fill bool) (networ
 	return r, until, nil
 }
 func (m *ClientManager) renewNetworkGuard(ctx context.Context, s network.Status) error {
+	// These reserved transaction namespaces belong to independent executors.
+	// Their aggregate policy is not a packet-listener Binding. In particular,
+	// failure to find such a Binding must never revoke another executor's lease.
+	// Keep this boundary here so every caller uses the same ownership rule.
+	if strings.HasPrefix(s.Owner.Binding, "mesh-") || strings.HasPrefix(s.Owner.Binding, "frame-") {
+		return nil
+	}
 	if !network.GuardResources(s.Owned) {
 		return nil
 	}
