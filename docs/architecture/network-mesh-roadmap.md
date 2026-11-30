@@ -46,3 +46,5 @@ IPv6 数据执行阶段见[双栈包接入](../guides/dual-stack.md)与[专项�
 见[原生 Mesh 操作](../guides/native-mesh.md)和[专项验收](../validation/native-mesh.md)。格式 5、双向授权、自动 Binding、IPv4/IPv6 原生包与内部 DNS 共用既有控制/数据边界。`native-ip-over-stream-v1` 是显式承载适配，不是强迫未来原生 WireGuard 或 Frame 执行器经过流转换。
 
 后续稳定性、子网运维、出口分流、拓扑和协议阶段详见[执行清单](network-completion.md)，复用本账本，不另设授权或系统资源管理实现。
+
+原生 WireGuard 增加独立 Packet 配置，复用同一网络服务、Grant、Binding 和 Mesh 路由守卫，不经过流适配器。包承载与连接路径分别选择，缺少双端能力时明确拒绝。实现与现场状态见[使用说明](../guides/native-wireguard.md)和[验收记录](../validation/native-wireguard.md)。

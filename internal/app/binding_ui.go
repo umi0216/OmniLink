@@ -12,6 +12,7 @@ import (
 )
 
 type bindingChoice struct {
+	Profile      string           `json:"profile,omitempty"`
 	ID           string           `json:"id"`
 	Label        string           `json:"label"`
 	Access       model.AccessSpec `json:"access"`
@@ -33,7 +34,8 @@ func bindingChoices(state *resourceState, g model.AccessGrant, consumer string) 
 	choices := []bindingChoice{}
 	if service.Definition.Network != nil {
 		if g.Scope != nil {
-			choices = append(choices, bindingChoice{ID: "mesh", Label: "原生 Mesh", Access: model.AccessSpec{Mode: "mesh", Protocol: "ip-native", Networks: g.Scope.Networks, Families: g.Scope.Families, Adapters: []string{connectivity.NativePacketAdapter}}})
+			choices = append(choices, bindingChoice{ID: "mesh", Label: "Mesh · 流承载", Access: model.AccessSpec{Mode: "mesh", Protocol: "ip-native", Networks: g.Scope.Networks, Families: g.Scope.Families, Adapters: []string{connectivity.NativePacketAdapter}}})
+			choices = append(choices, bindingChoice{ID: "mesh-wireguard", Label: "Mesh · 原生 WireGuard", Profile: connectivity.NativeWireGuardProfile, Access: model.AccessSpec{Mode: "mesh", Protocol: "ip-native", Networks: g.Scope.Networks, Families: g.Scope.Families}})
 		}
 	} else if service.Definition.Kind == "port" {
 		choices = append(choices, bindingChoice{ID: "tcp", Label: "TCP 端口", Access: model.AccessSpec{Mode: "port", Protocol: "tcp", Listen: "127.0.0.1:18080"}})
@@ -64,7 +66,10 @@ func bindingChoices(state *resourceState, g model.AccessGrant, consumer string) 
 		}
 	}
 	for i := range choices {
-		b := model.AccessBinding{Schema: 1, Ref: model.ResourceRef{Network: state.Network, ID: security.RandomID(), Revision: security.RandomID()}, Grant: g.Ref, Consumer: consumer, Access: choices[i].Access, Profile: "omnilink-wireguard-v1", PathPolicy: "auto", Enabled: true}
+		if choices[i].Profile == "" {
+			choices[i].Profile = connectivity.StreamWireGuardProfile
+		}
+		b := model.AccessBinding{Schema: 1, Ref: model.ResourceRef{Network: state.Network, ID: security.RandomID(), Revision: security.RandomID()}, Grant: g.Ref, Consumer: consumer, Access: choices[i].Access, Profile: choices[i].Profile, PathPolicy: "auto", Enabled: true}
 		_, err := resourceRule(state, b)
 		choices[i].Supported = err == nil
 		if err != nil {

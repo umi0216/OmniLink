@@ -45,7 +45,7 @@ func resourceRule(state *resourceState, b model.AccessBinding) (PeerRule, error)
 		plan := connectivity.PlanLegacy("tcp")
 		p.Execution = &plan
 	} else {
-		wire, plan, err := connectivity.PlanAccess(service.Definition, b.Access)
+		wire, plan, err := connectivity.PlanAccessForProfile(service.Definition, b.Access, b.Profile)
 		if err != nil {
 			return p, err
 		}

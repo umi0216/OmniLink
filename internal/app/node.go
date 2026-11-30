@@ -70,7 +70,7 @@ func (m *ClientManager) peerReport() peerReport {
 	_, dual := connectivity.DualStackPacketCapability()
 	r.ExecutionCapabilities = append(r.ExecutionCapabilities, dual, connectivity.DualStackTCPCapability())
 	if m.config.NetworkSocket != "" {
-		r.ExecutionCapabilities = append(r.ExecutionCapabilities, connectivity.NativePacketCapability())
+		r.ExecutionCapabilities = append(r.ExecutionCapabilities, connectivity.NativePacketCapability(), connectivity.NativeWireGuardCapability())
 	}
 	filtered := []TCPService{}
 	for _, s := range r.Services {

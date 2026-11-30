@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"net/netip"
 	"stunturn/internal/authorization"
+	"stunturn/internal/connectivity"
 	"stunturn/internal/model"
 	"stunturn/internal/platform/network"
 	"stunturn/internal/transport/packet"
@@ -14,8 +15,18 @@ import (
 // Actual Raft faults exercise the native policy/route-lease boundary. Kernel
 // sockets and encrypted paths are separately covered by three-device acceptance.
 func TestNativeMeshControlFaultPolicyAndKernelLease(t *testing.T) {
+	testNativeControlFault(t, connectivity.StreamWireGuardProfile)
+}
+func TestNativeWireGuardControlFaultPolicyAndKernelLease(t *testing.T) {
+	testNativeControlFault(t, connectivity.NativeWireGuardProfile)
+}
+func testNativeControlFault(t *testing.T, profile string) {
 	ctx, gs, _, stop := replicatedCoordinators(t)
 	s, b := nativeFixture(t, "authority-fault-network")
+	b.Profile = profile
+	if profile == connectivity.NativeWireGuardProfile {
+		b.Access.Adapters = nil
+	}
 	gs[0].config.ResourceContracts = true
 	if e := gs[0].store.update(func(d *DiskState) error {
 		d.Resources = s
@@ -44,7 +55,7 @@ func TestNativeMeshControlFaultPolicyAndKernelLease(t *testing.T) {
 		}
 		m.acceptResourceView(s, until)
 		a := s.Addresses[i]
-		m.native.Config = meshConfig{Enabled: true, Network: s.Network, Ownership: model.SourceAuthorization{RoutingDomain: a.RoutingDomain, Allocations: []model.ResourceRef{a.Ref}, Prefixes: a.Prefixes}, Addresses: a.Prefixes, Interface: "ol-mesh", Table: 24500, Path: "https", Networks: []string{"tcp", "udp", "icmp"}, Ports: model.PortSet{All: true}}
+		m.native.Config = meshConfig{Enabled: true, Network: s.Network, Ownership: model.SourceAuthorization{RoutingDomain: a.RoutingDomain, Allocations: []model.ResourceRef{a.Ref}, Prefixes: a.Prefixes}, Addresses: a.Prefixes, Interface: "ol-mesh", Table: 24500, Profile: profile, Path: "https", Networks: []string{"tcp", "udp", "icmp"}, Ports: model.PortSet{All: true}}
 		lease := &authorization.Lease{}
 		now := time.Now()
 		if e := lease.Confirm(1, now, until, now, time.Minute); e != nil {

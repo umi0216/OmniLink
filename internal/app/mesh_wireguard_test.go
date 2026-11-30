@@ -1,0 +1,233 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"net"
+	"testing"
+	"time"
+
+	"stunturn/internal/connectivity"
+	"stunturn/internal/mesh"
+	"stunturn/internal/model"
+	"stunturn/internal/transport/packet"
+)
+
+type nativeTestDatagrams struct {
+	net.PacketConn
+	peer net.Addr
+}
+
+func (c *nativeTestDatagrams) Read(b []byte) (int, error)  { n, _, e := c.ReadFrom(b); return n, e }
+func (c *nativeTestDatagrams) Write(b []byte) (int, error) { return c.WriteTo(b, c.peer) }
+
+func TestNativeWireGuardProfileUsesSameAuthorityWithoutStreamAdapter(t *testing.T) {
+	s, b := nativeFixture(t)
+	b.Profile = connectivity.NativeWireGuardProfile
+	b.Access.Adapters = nil
+	p, err := resourceRule(s, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Execution.Support != connectivity.Native || p.Execution.Pipeline.Carrier != model.Packet || len(p.Execution.Pipeline.Adapters) != 0 || validateExecution(p) != nil {
+		t.Fatal("native profile not isolated", p.Execution)
+	}
+	for name, change := range map[string]func(*model.AccessBinding){"stream adapter": func(v *model.AccessBinding) { v.Access.Adapters = []string{connectivity.NativePacketAdapter} }, "unknown profile": func(v *model.AccessBinding) { v.Profile = "unknown" }, "packet listener": func(v *model.AccessBinding) { v.Access.Mode = "packet-listener" }} {
+		t.Run(name, func(t *testing.T) {
+			v := b
+			change(&v)
+			if _, err := resourceRule(s, v); err == nil {
+				t.Fatal("silent profile adaptation")
+			}
+		})
+	}
+	s.Grants[0].Enabled = false
+	if _, err := resourceRule(s, b); err == nil {
+		t.Fatal("profile bypassed grant revocation")
+	}
+}
+func TestNativeWireGuardBusinessPacketsRevocationAndSharedRouter(t *testing.T) {
+	s, b := nativeFixture(t)
+	b.Profile = connectivity.NativeWireGuardProfile
+	b.Access.Adapters = nil
+	p, err := resourceRule(s, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	ms := []*ClientManager{}
+	hosts := []net.Conn{}
+	routers := []*mesh.Router{}
+	routerDone := make(chan error, 2)
+	for i, who := range []string{"provider", "consumer"} {
+		m := managerFixture(t)
+		m.identity.NodeID = who
+		m.bindings.disk.Network = s.Network
+		m.bindings.disk.Consumer = who
+		m.acceptResourceView(s, time.Now().Add(time.Minute))
+		if who == "consumer" {
+			m.bindings.disk.Bindings = []model.AccessBinding{b}
+		} else {
+			m.peering.services = []model.Service{s.Services[0].Local}
+		}
+		a := s.Addresses[i]
+		m.native.Config = meshConfig{Enabled: true, Network: s.Network, Ownership: model.SourceAuthorization{RoutingDomain: a.RoutingDomain, Allocations: []model.ResourceRef{a.Ref}, Prefixes: a.Prefixes}, Addresses: a.Prefixes, Interface: "ol-mesh", Table: 24500, Profile: connectivity.NativeWireGuardProfile, Path: "direct", Networks: []string{"tcp", "udp", "icmp"}, Ports: model.PortSet{All: true}}
+		m.peering.rules[p.ID] = p
+		host, device := net.Pipe()
+		router := mesh.New(packet.NewStream(device))
+		m.native.router = router
+		ms = append(ms, m)
+		hosts = append(hosts, host)
+		routers = append(routers, router)
+		go func() { routerDone <- router.Run(ctx) }()
+	}
+	defer func() {
+		cancel()
+		for _, h := range hosts {
+			h.Close()
+		}
+		for _, r := range routers {
+			r.Close()
+		}
+		for range 2 {
+			<-routerDone
+		}
+	}()
+	a, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	bb, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bb.Close()
+	ka, _ := connectivity.NewKey()
+	kb, _ := connectivity.NewKey()
+	done := make(chan error, 2)
+	observe := func() *connectivity.Path {
+		return &connectivity.Path{Kind: "direct", Carrier: "UDP", Security: "WireGuard", ConnectedAt: time.Now()}
+	}
+	for i, c := range []*nativeTestDatagrams{{a, bb.LocalAddr()}, {bb, a.LocalAddr()}} {
+		setup, stop := context.WithTimeout(ctx, 20*time.Second)
+		key, remote := ka, kb.Public()
+		if i == 1 {
+			key, remote = kb, ka.Public()
+		}
+		go func() {
+			defer stop()
+			done <- ms[i].serveNativeWireGuard(ctx, setup, stop, p, i == 0, c, key, remote, observe)
+		}()
+	}
+	joined := 0
+	defer func() {
+		cancel()
+		for joined < 2 {
+			<-done
+			joined++
+		}
+	}()
+	for end := time.Now().Add(20 * time.Second); routers[0].Links() != 1 || routers[1].Links() != 1; {
+		select {
+		case err := <-done:
+			joined++
+			t.Fatal("native session failed", err)
+		default:
+		}
+		if time.Now().After(end) {
+			t.Fatal("native packet endpoints did not attach")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	request := nativeFaultUDP("10.247.0.2", "10.247.0.1", 42000, 8080)
+	reply := nativeFaultUDP("10.247.0.1", "10.247.0.2", 8080, 42000)
+	for _, direction := range []struct {
+		from, to int
+		payload  []byte
+	}{{1, 0, request}, {0, 1, reply}} {
+		hosts[direction.from].SetWriteDeadline(time.Now().Add(2 * time.Second))
+		hosts[direction.to].SetReadDeadline(time.Now().Add(2 * time.Second))
+		if err := packet.Write(hosts[direction.from], direction.payload); err != nil {
+			t.Fatal(err)
+		}
+		got, err := packet.Read(hosts[direction.to])
+		if err != nil || !bytes.Equal(got, direction.payload) {
+			t.Fatal("native business packet changed", err)
+		}
+	}
+	// Revoke the active assignment; queued/new packets and idle sessions must stop.
+	for _, m := range ms {
+		m.peering.mu.Lock()
+		r := m.peering.rules[p.ID]
+		r.Enabled = false
+		m.peering.rules[p.ID] = r
+		m.peering.mu.Unlock()
+	}
+	for joined < 2 {
+		select {
+		case <-done:
+			joined++
+		case <-time.After(2 * time.Second):
+			t.Fatal("revoked native session remained alive")
+		}
+	}
+	for i, r := range routers {
+		if r.Links() != 0 || ms[i].native.router != r {
+			t.Fatal("revocation damaged shared router or retained link")
+		}
+	}
+	before := routers[1].Metrics().Unrouted
+	if err := packet.Write(hosts[1], request); err != nil {
+		t.Fatal("shared local interface closed", err)
+	}
+	for end := time.Now().Add(time.Second); routers[1].Metrics().Unrouted == before; {
+		if time.Now().After(end) {
+			t.Fatal("ungranted packet not rejected")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestNativeWireGuardAutomaticBindingAndLocalCapability(t *testing.T) {
+	s, _ := nativeFixture(t)
+	m := managerFixture(t)
+	m.identity.NodeID = "consumer"
+	m.acceptResourceView(s, time.Now().Add(time.Minute))
+	c := meshConfig{Enabled: true, AutoConnect: true, Network: s.Network, Ownership: *s.Grants[0].Sources, Addresses: s.Addresses[1].Prefixes, Interface: "ol-mesh", Table: 24000, Profile: connectivity.NativeWireGuardProfile, Path: "auto", Networks: []string{"tcp", "udp", "icmp"}, Ports: model.PortSet{All: true}}
+	if err := validateMeshConfig(c, s, "consumer", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	m.native.Config = c
+	if err := m.meshBindings(c); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.bindings.disk.Bindings) != 1 {
+		t.Fatal("automatic binding missing")
+	}
+	b := m.bindings.disk.Bindings[0]
+	if b.Profile != c.Profile || len(b.Access.Adapters) != 0 || b.Access.Protocol != "ip-native" {
+		t.Fatal("acquisition or adapter conflated", b)
+	}
+	m.config.NetworkSocket = "/unused/test-network.sock"
+	found := false
+	for _, v := range m.peerReport().ExecutionCapabilities {
+		found = found || v.Profile == connectivity.NativeWireGuardProfile
+	}
+	if !found {
+		t.Fatal("implemented local profile not declared")
+	}
+	c.Profile = "unknown"
+	if validateMeshConfig(c, s, "consumer", time.Now()) == nil {
+		t.Fatal("unknown automatic profile")
+	}
+	s.Grants[0].Enabled = false
+	c.Profile = connectivity.NativeWireGuardProfile
+	if err := m.meshBindings(c); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.bindings.disk.Bindings) != 0 {
+		t.Fatal("auto mode recreated revoked permission")
+	}
+}

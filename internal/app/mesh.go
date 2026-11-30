@@ -25,6 +25,7 @@ import (
 )
 
 type meshConfig struct {
+	Profile     string                    `json:"profile,omitempty"`
 	Attachments []meshAttachment          `json:"attachments,omitempty"`
 	Enabled     bool                      `json:"enabled"`
 	Network     string                    `json:"network"`
@@ -90,7 +91,7 @@ func (m *ClientManager) meshService(c meshConfig) model.Service {
 	return model.Service{ID: resourceRefID(c.Network, "mesh-local", m.snapshot().NodeID+"\x00"+c.Ownership.RoutingDomain), Name: "Mesh " + c.Ownership.RoutingDomain, Kind: "network", Enabled: true, Network: &model.NetworkPolicy{Targets: c.Ownership, Networks: c.Networks, Ports: c.Ports}}
 }
 func validateMeshConfig(c meshConfig, state *resourceState, node string, now time.Time) error {
-	if state == nil || state.Schema < 5 || state.Network != c.Network || !namePattern.MatchString(c.Ownership.RoutingDomain) || !connectivity.ValidMode(c.Path) {
+	if (c.Profile != "" && c.Profile != connectivity.StreamWireGuardProfile && c.Profile != connectivity.NativeWireGuardProfile) || state == nil || state.Schema < 5 || state.Network != c.Network || !namePattern.MatchString(c.Ownership.RoutingDomain) || !connectivity.ValidMode(c.Path) {
 		return errors.New("Mesh 需要有效网络、路由域和路径策略")
 	}
 	policy, err := model.ResolveSources(c.Network, node, &c.Ownership, state.Addresses)
@@ -251,7 +252,14 @@ func (m *ClientManager) meshBindings(c meshConfig) error {
 			}
 			id := meshBindingID(c.Network, node, g.Ref)
 			b := model.AccessBinding{Schema: 1, Name: service.Definition.Name, Ref: model.ResourceRef{Network: c.Network, ID: id}, Grant: g.Ref, Consumer: node, Access: model.AccessSpec{Mode: "mesh", Protocol: "ip-native", Networks: g.Scope.Networks, Families: g.Scope.Families, Adapters: []string{connectivity.NativePacketAdapter}}, Profile: "omnilink-wireguard-v1", PathPolicy: c.Path, Enabled: true}
+			if c.Profile == connectivity.NativeWireGuardProfile {
+				b.Profile = c.Profile
+				b.Access.Adapters = nil
+			}
 			b.Ref.Revision = model.Digest([]any{b.Grant, b.Access, b.PathPolicy})
+			if b.Profile != connectivity.StreamWireGuardProfile {
+				b.Ref.Revision = model.Digest([]any{b.Grant, b.Access, b.PathPolicy, b.Profile})
+			}
 			if p, err := resourceRule(s.view, b); err == nil && nativeLocalScope(c, p, node) == nil {
 				wanted[id] = b
 			}

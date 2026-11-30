@@ -53,6 +53,10 @@ func (m *ClientManager) nativeBudget(p PeerRule) (func(), error) {
 	return budget.Group{pc.budgets[service], pc.budgets[grant]}.Acquire(model.Packet)
 }
 func (m *ClientManager) serveNative(ctx context.Context, c net.Conn, p PeerRule, provider bool) error {
+	return m.serveNativeEndpoint(ctx, packet.NewStream(stream.Guard(ctx, c, func() error { return m.nativeCurrent(p) }, nil)), p, provider)
+}
+func (m *ClientManager) serveNativeEndpoint(ctx context.Context, endpoint packet.Endpoint, p PeerRule, provider bool) error {
+	defer endpoint.Close()
 	if err := m.nativeCurrent(p); err != nil {
 		return err
 	}
@@ -75,7 +79,7 @@ func (m *ClientManager) serveNative(ctx context.Context, c net.Conn, p PeerRule,
 		router := n.router
 		n.mu.Unlock()
 		if router != nil {
-			return router.Attach(ctx, mesh.Link{ID: p.ID, Provider: provider, Endpoint: packet.NewStream(stream.Guard(ctx, c, func() error { return m.nativeCurrent(p) }, nil)), Guard: m.nativeGuard(p)})
+			return router.Attach(ctx, mesh.Link{ID: p.ID, Provider: provider, Endpoint: endpoint, Guard: m.nativeGuard(p)})
 		}
 		select {
 		case <-ctx.Done():

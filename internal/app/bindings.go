@@ -348,7 +348,7 @@ func (m *ClientManager) publishLocalService(w http.ResponseWriter, r *http.Reque
 }
 
 func validBindingShape(b model.AccessBinding) error {
-	if b.Schema != 1 || !validResourceRef(b.Ref) || !validResourceRef(b.Grant) || b.Ref.Network != b.Grant.Network || b.Consumer == "" || len(b.Consumer) > 100 || len(b.Name) > 100 || b.Profile != "omnilink-wireguard-v1" || !connectivity.ValidMode(b.PathPolicy) {
+	if b.Schema != 1 || !validResourceRef(b.Ref) || !validResourceRef(b.Grant) || b.Ref.Network != b.Grant.Network || b.Consumer == "" || len(b.Consumer) > 100 || len(b.Name) > 100 || !connectivity.ValidAccessProfile(b.Profile, b.Access) || !connectivity.ValidMode(b.PathPolicy) {
 		return errors.New("invalid binding identity or profile")
 	}
 	a := b.Access
@@ -356,7 +356,7 @@ func validBindingShape(b model.AccessBinding) error {
 		return errors.New("DNS settings require DNS access")
 	}
 	if a.Mode == "mesh" {
-		if a.Protocol != "ip-native" || a.Listen != "" || a.NetworkPlan != "" || len(a.Networks) > 3 || len(a.Families) > 2 || len(a.Adapters) != 1 {
+		if a.Protocol != "ip-native" || a.Listen != "" || a.NetworkPlan != "" || len(a.Networks) > 3 || len(a.Families) > 2 || (b.Profile == connectivity.StreamWireGuardProfile && len(a.Adapters) != 1) {
 			return errors.New("invalid Mesh access")
 		}
 		return nil

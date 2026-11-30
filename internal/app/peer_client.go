@@ -479,7 +479,8 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 	}
 	defer func() {
 		// Expired/revoked grants and deliberate shutdown are not path failures.
-		if decision.ICE && result != nil && parent.Err() == nil {
+		var localFailure *peerLocalFailure
+		if decision.ICE && result != nil && parent.Err() == nil && !errors.As(result, &localFailure) {
 			result = &peerPathFailure{result}
 		}
 	}()
@@ -532,13 +533,6 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 			_ = agent.Close()
 		}
 	}
-	tunnel, err := connectivity.NewWireGuard(datagrams, key, remote.PublicKey, provider)
-	if err != nil {
-		return errors.New("对端 WireGuard 密钥验证失败")
-	}
-	defer tunnel.Close()
-	stopTunnel := context.AfterFunc(ctx, func() { _ = tunnel.Close() })
-	defer stopTunnel()
 	observe := func() *connectivity.Path {
 		if decision.ICE {
 			p := connectivity.Observe(agent, ic, key.Public()[:16], since)
@@ -546,6 +540,16 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 		}
 		return &connectivity.Path{ID: key.Public()[:16], Carrier: "HTTPS", Security: "WireGuard", Kind: "gateway-relay", ConnectedAt: since, BytesSent: relay.sent.Load(), BytesReceived: relay.received.Load()}
 	}
+	if peerProfile(rule) == connectivity.NativeWireGuardProfile {
+		return m.serveNativeWireGuard(ctx, setup, stop, rule, provider, datagrams, key, remote.PublicKey, observe)
+	}
+	tunnel, err := connectivity.NewWireGuard(datagrams, key, remote.PublicKey, provider)
+	if err != nil {
+		return errors.New("对端 WireGuard 密钥验证失败")
+	}
+	defer tunnel.Close()
+	stopTunnel := context.AfterFunc(ctx, func() { _ = tunnel.Close() })
+	defer stopTunnel()
 	var active atomic.Int64
 	var rtt atomic.Int64
 	var errorMu sync.Mutex

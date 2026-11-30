@@ -40,7 +40,7 @@ func serviceExecution(s model.Service, p PeerRule) (connectivity.CapabilityPlan,
 	if err != nil {
 		return connectivity.CapabilityPlan{}, err
 	}
-	_, plan, err := connectivity.PlanAccess(d, *p.Access)
+	_, plan, err := connectivity.PlanAccessForProfile(d, *p.Access, peerProfile(p))
 	return plan, err
 }
 
@@ -213,7 +213,7 @@ func validateExecution(p PeerRule) error {
 		if err != nil {
 			return err
 		}
-		protocol, plan, err := connectivity.PlanAccess(d, *p.Access)
+		protocol, plan, err := connectivity.PlanAccessForProfile(d, *p.Access, peerProfile(p))
 		if err != nil {
 			return err
 		}
@@ -275,4 +275,11 @@ func projectPeer(network string, p PeerRule, s model.Service) (resourceProjectio
 	}
 	plan, err := serviceExecution(s, p)
 	return resourceProjection{Service: d, Grant: grant, Binding: binding, Plan: plan, PlanRequired: p.Execution != nil}, err
+}
+
+func peerProfile(p PeerRule) string {
+	if p.Execution != nil && p.Execution.Pipeline != nil {
+		return p.Execution.Pipeline.Profile
+	}
+	return connectivity.StreamWireGuardProfile
 }
