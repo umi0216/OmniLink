@@ -694,6 +694,9 @@ func (l *Linux) Create(ctx context.Context, _ Owner, token string, r Resource) e
 		if e = unix.IoctlSetInt(fd, unix.TUNSETOWNER, l.uid); e != nil {
 			return e
 		}
+		if e = initializeInterface(ctx, s.Name); e != nil {
+			return e
+		}
 		if s.MAC != "" {
 			if e = run("link", "set", "dev", s.Name, "address", s.MAC); e != nil {
 				return e
