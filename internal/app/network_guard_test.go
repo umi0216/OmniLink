@@ -65,6 +65,37 @@ func TestKernelGuardDerivedFromAuthorityAndBoundedLease(t *testing.T) {
 		t.Fatal("revoked grant renewed")
 	}
 }
+
+func TestDefaultCaptureUsesCurrentExitAuthority(t *testing.T) {
+	m, state, r := guardFixture(t)
+	r.Capture = &network.CaptureSpec{Bypass: []string{"192.0.2.8/32"}}
+	r.Resources[1].Spec, _ = json.Marshal(network.RouteSpec{Table: 20300, Routes: []network.RouteEntry{{Destination: "0.0.0.0/0", Interface: "ol-one", Source: "10.40.0.2", Metric: 10}, {Destination: "0.0.0.0/0", Blackhole: true, Metric: 32760}}})
+	prepared, _, err := m.prepareKernelGuard(r, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := network.DecodeGuard(prepared.Resources[1])
+	if err != nil || !g.PublicOnly || g.Capture == nil || len(g.Ports) != 1 || g.Ports[0] != 443 {
+		t.Fatal("default expanded policy", g, err)
+	}
+	if _, _, err = m.prepareKernelGuard(prepared, false); err != nil {
+		t.Fatal(err)
+	}
+	g.PublicOnly = false
+	prepared.Resources[1].Spec, _ = json.Marshal(g)
+	if _, _, err = m.prepareKernelGuard(prepared, false); err == nil {
+		t.Fatal("default target policy widened")
+	}
+	r.KernelGuard = false
+	if _, _, err = m.prepareKernelGuard(r, true); err == nil {
+		t.Fatal("unguarded default")
+	}
+	r.KernelGuard = true
+	state.Grants[0].Enabled = false
+	if _, _, err = m.prepareKernelGuard(r, true); err == nil {
+		t.Fatal("revoked default capture")
+	}
+}
 func TestKernelGuardRenewalSurvivesControlFaultOnlyWithinLease(t *testing.T) {
 	m, state, r := guardFixture(t)
 	prepared, _, e := m.prepareKernelGuard(r, true)

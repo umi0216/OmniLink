@@ -30,6 +30,7 @@ type Linux struct {
 	nft         string
 	siteRouting bool
 	siteNAT     bool
+	capture     bool
 }
 
 var interfaceName = regexp.MustCompile(`^ol-[a-z0-9-]{1,12}$`)
@@ -46,7 +47,7 @@ func NewLinux(uid int) (*Linux, error) {
 }
 func (l *Linux) Capabilities(context.Context) []Capability {
 	_, err := os.Stat("/dev/net/tun")
-	return []Capability{{Kind: TUN, Available: err == nil}, {Kind: TAP, Available: err == nil}, {Kind: Route, Available: true}, {Kind: Rule, Available: true}, {Kind: Firewall, Available: l.nft != "", Reason: guardReason(l.nft)}, {Kind: Forwarding, Available: l.siteRouting, Reason: "scoped physical interface forwarding"}, {Kind: NAT, Available: l.siteNAT, Reason: "scoped LAN masquerade; exact owned conntrack cleanup"}, {Kind: DNS, Reason: "not implemented"}}
+	return []Capability{{Kind: TUN, Available: err == nil}, {Kind: TAP, Available: err == nil}, {Kind: Route, Available: true}, {Kind: Rule, Available: true}, {Kind: Firewall, Available: l.nft != "", Reason: guardReason(l.nft)}, {Kind: Forwarding, Available: l.siteRouting, Reason: "scoped physical interface forwarding"}, {Kind: NAT, Available: l.siteNAT, Reason: "scoped LAN masquerade; exact owned conntrack cleanup"}, {Kind: Kind("capture"), Available: l.capture, Reason: "dual-stack local default capture with explicit management bypass"}, {Kind: DNS, Reason: "not implemented"}}
 }
 func spec[T any](r Resource) (T, error) {
 	var s T
@@ -70,6 +71,9 @@ func prefix(s string) (netip.Prefix, error) {
 func privateTable(n int) bool { return n >= 20000 && n <= 29999 }
 func (l *Linux) Validate(r Request) error {
 	if err := ValidateRequest(r); err != nil {
+		return err
+	}
+	if err := l.validateCapture(r); err != nil {
 		return err
 	}
 	interfaces := map[string]bool{}
@@ -140,7 +144,7 @@ func (l *Linux) Validate(r Request) error {
 			seen := map[string]bool{}
 			for _, route := range s.Routes {
 				p, e := prefix(route.Destination)
-				if e != nil || p.Bits() == 0 {
+				if e != nil || p.Bits() == 0 && r.Capture == nil {
 					return errors.New("default routing requires a separate management-bypass plan")
 				}
 				if route.Metric < 1 || route.Metric > 65535 || (route.Blackhole && route.Interface != "") || (!route.Blackhole && !interfaces[route.Interface]) {
@@ -221,6 +225,9 @@ func (l *Linux) Validate(r Request) error {
 				return errors.New("invalid rule family")
 			}
 			if s.BypassService {
+				if s.BypassDestination || s.LocalOnly {
+					return errors.New("ambiguous service bypass selector")
+				}
 				if bypassPriority[family] != 0 || s.Table != 254 || s.Destination != "" || !privateTable(s.Priority) || rules[s.Priority] {
 					return errors.New("invalid service traffic bypass")
 				}
@@ -232,8 +239,12 @@ func (l *Linux) Validate(r Request) error {
 			if !s.Mesh && (bypassPriority[family] == 0 || s.Priority <= bypassPriority[family]) {
 				return errors.New("PBR requires a preceding service-UID bypass")
 			}
-			if e != nil || p.Bits() == 0 || !privateTable(s.Priority) || rules[s.Priority] {
+			if e != nil || p.Bits() == 0 && r.Capture == nil || !privateTable(s.Priority) || rules[s.Priority] {
 				return errors.New("invalid, default or repeated PBR selector")
+			}
+			if s.BypassDestination {
+				rules[s.Priority] = true
+				continue
 			}
 			table, ok := tables[s.Table]
 			if !ok {
@@ -302,6 +313,9 @@ func (l *Linux) Validate(r Request) error {
 }
 func (l *Linux) Keys(r Request) []string {
 	keys := []string{}
+	if r.Capture != nil {
+		keys = append(keys, "capture:local-default")
+	}
 	for _, v := range r.Resources {
 		switch v.Kind {
 		case TUN, TAP:
@@ -472,6 +486,9 @@ func (l *Linux) Check(ctx context.Context, r Request) error {
 	if e := l.Validate(r); e != nil {
 		return e
 	}
+	if err := l.checkCaptureManagement(ctx, r); err != nil {
+		return err
+	}
 	if r.Mesh {
 		if err := l.checkMeshPhysical(ctx, r); err != nil {
 			return err
@@ -579,6 +596,9 @@ func (l *Linux) ruleArgs(action string, s RuleSpec) []string {
 		return []string{familyFlag(ruleFamily(s)), "rule", action, "priority", strconv.Itoa(s.Priority), "uidrange", fmt.Sprintf("%d-%d", l.uid, l.uid), "lookup", "main", "protocol", "242"}
 	}
 	a := []string{familyFlag(ruleFamily(s)), "rule", action, "priority", strconv.Itoa(s.Priority), "to", s.Destination}
+	if s.LocalOnly {
+		a = append(a, "iif", "lo")
+	}
 	if s.Source != "" {
 		a = append(a, "from", s.Source)
 	}
@@ -731,7 +751,16 @@ func (l *Linux) ruleMatches(x ruleRecord, s RuleSpec) bool {
 			x.Dst, s.Destination = "::/0", "::/0"
 		}
 	}
+	if s.LocalOnly {
+		if x.IIF != "lo" {
+			return false
+		}
+		x.IIF = ""
+	}
 	dst := x.Dst
+	if dst == "" && (s.Destination == "0.0.0.0/0" || s.Destination == "::/0") {
+		dst = s.Destination
+	}
 	if x.DstLen != nil && !strings.Contains(dst, "/") {
 		dst += "/" + strconv.Itoa(*x.DstLen)
 	}
@@ -986,7 +1015,7 @@ func (v *ruleRecord) UnmarshalJSON(b []byte) error {
 	}
 	for key := range fields {
 		switch key {
-		case "priority", "src", "srclen", "dst", "dstlen", "table", "protocol", "flags", "uid_start", "uid_end":
+		case "priority", "src", "srclen", "dst", "dstlen", "table", "protocol", "flags", "uid_start", "uid_end", "iif":
 		default:
 			v.Unknown = true
 		}

@@ -41,11 +41,12 @@ type Resource struct {
 	Spec json.RawMessage `json:"spec"`
 }
 type Request struct {
-	Mesh        bool       `json:"mesh,omitempty"`
-	KernelGuard bool       `json:"kernel_guard,omitempty"`
-	Owner       Owner      `json:"owner"`
-	Revision    string     `json:"revision"`
-	Resources   []Resource `json:"resources"`
+	Capture     *CaptureSpec `json:"capture,omitempty"`
+	Mesh        bool         `json:"mesh,omitempty"`
+	KernelGuard bool         `json:"kernel_guard,omitempty"`
+	Owner       Owner        `json:"owner"`
+	Revision    string       `json:"revision"`
+	Resources   []Resource   `json:"resources"`
 }
 type Plan struct {
 	Request      Request   `json:"request"`

@@ -13,15 +13,17 @@ import (
 // editor. The application derives it from a current Grant and explicit routes.
 // Return traffic additionally requires a matching conntrack reply.
 type GuardSpec struct {
-	PostDNAT     bool        `json:"post_dnat,omitempty"`
-	Forwarding   *bool       `json:"forwarding,omitempty"`
-	Policies     []GuardSpec `json:"policies,omitempty"`
-	Direction    string      `json:"direction,omitempty"`
-	Interface    string      `json:"interface"`
-	Sources      []string    `json:"sources"`
-	Destinations []string    `json:"destinations"`
-	Networks     []string    `json:"networks"`
-	Ports        []uint16    `json:"ports,omitempty"`
+	Capture      *CaptureSpec `json:"capture,omitempty"`
+	PublicOnly   bool         `json:"public_only,omitempty"`
+	PostDNAT     bool         `json:"post_dnat,omitempty"`
+	Forwarding   *bool        `json:"forwarding,omitempty"`
+	Policies     []GuardSpec  `json:"policies,omitempty"`
+	Direction    string       `json:"direction,omitempty"`
+	Interface    string       `json:"interface"`
+	Sources      []string     `json:"sources"`
+	Destinations []string     `json:"destinations"`
+	Networks     []string     `json:"networks"`
+	Ports        []uint16     `json:"ports,omitempty"`
 }
 
 const MaxGuardLease = 15 * time.Second
@@ -46,11 +48,11 @@ func GuardPolicies(s GuardSpec) []GuardSpec {
 }
 func ValidateGuard(s GuardSpec) error {
 	if len(s.Policies) > 0 {
-		if s.Interface == "" || len(s.Policies) > 64 || s.Direction != "" || len(s.Sources)+len(s.Destinations)+len(s.Networks)+len(s.Ports) != 0 {
+		if s.Capture != nil || s.PublicOnly || s.Interface == "" || len(s.Policies) > 64 || s.Direction != "" || len(s.Sources)+len(s.Destinations)+len(s.Networks)+len(s.Ports) != 0 {
 			return errors.New("invalid aggregate guard")
 		}
 		for _, p := range s.Policies {
-			if p.Interface != "" || p.Forwarding != nil || p.PostDNAT || len(p.Policies) > 0 {
+			if p.Capture != nil || p.Interface != "" || p.Forwarding != nil || p.PostDNAT || len(p.Policies) > 0 {
 				return errors.New("nested kernel policy denied")
 			}
 			p.Interface = s.Interface
@@ -67,11 +69,24 @@ func ValidateGuard(s GuardSpec) error {
 	if s.Interface == "" || len(s.Sources) == 0 || len(s.Sources) > 64 || len(s.Destinations) == 0 || len(s.Destinations) > 64 || len(s.Networks) == 0 || len(s.Networks) > 3 || len(s.Ports) > 256 {
 		return errors.New("invalid kernel guard scope")
 	}
-	for _, list := range [][]string{s.Sources, s.Destinations} {
+	if s.Capture != nil {
+		if s.Direction != "" && s.Direction != "consumer" || s.Forwarding != nil && *s.Forwarding || len(s.Capture.Bypass) > 32 {
+			return errors.New("invalid local capture guard")
+		}
+		seen := map[string]bool{}
+		for _, text := range s.Capture.Bypass {
+			p, err := netip.ParsePrefix(text)
+			if err != nil || p != p.Masked() || p.String() != text || p.Bits() == 0 || p.Addr().Is4In6() || seen[text] {
+				return errors.New("invalid capture bypass")
+			}
+			seen[text] = true
+		}
+	}
+	for i, list := range [][]string{s.Sources, s.Destinations} {
 		seen := map[string]bool{}
 		for _, text := range list {
 			p, e := netip.ParsePrefix(text)
-			if e != nil || p != p.Masked() || p.String() != text || p.Addr().Is4In6() || p.Bits() == 0 || seen[text] {
+			if e != nil || p != p.Masked() || p.String() != text || p.Addr().Is4In6() || p.Bits() == 0 && (i == 0 || s.Capture == nil) || seen[text] {
 				return errors.New("kernel guard requires unique canonical non-default prefixes")
 			}
 			seen[text] = true

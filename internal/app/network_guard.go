@@ -19,6 +19,9 @@ import (
 // from browser-supplied source ranges, ports or timeout values. Apply and every
 // renewal re-derive it, so stale previews cannot silently broaden access.
 func (m *ClientManager) prepareKernelGuard(r network.Request, fill bool) (network.Request, time.Time, error) {
+	if r.Capture != nil && !r.KernelGuard {
+		return r, time.Time{}, errors.New("默认出口必须启用内核守卫")
+	}
 	if !r.KernelGuard {
 		if network.GuardResources(r.Resources) {
 			return r, time.Time{}, errors.New("内核守卫需要显式启用")
@@ -98,7 +101,7 @@ func (m *ClientManager) prepareKernelGuard(r network.Request, fill bool) (networ
 					continue
 				}
 				p, err := netip.ParsePrefix(route.Destination)
-				if err != nil || policy.PublicOnly && !egress.PublicPrefix(p) {
+				if err != nil || policy.PublicOnly && !egress.PublicPrefix(p) && !(r.Capture != nil && p.Bits() == 0) {
 					return r, time.Time{}, errors.New("内核守卫目标网段超出出口公网范围")
 				}
 				destinations = append(destinations, route.Destination)
@@ -113,7 +116,7 @@ func (m *ClientManager) prepareKernelGuard(r network.Request, fill bool) (networ
 		ports := slices.Clone(policy.Ports.Values)
 		slices.Sort(ports)
 		ports = slices.Compact(ports)
-		guard := network.GuardSpec{Interface: iface.Name, Sources: sources, Destinations: destinations, Networks: networks, Ports: ports}
+		guard := network.GuardSpec{Capture: r.Capture, PublicOnly: r.Capture != nil && policy.PublicOnly, Interface: iface.Name, Sources: sources, Destinations: destinations, Networks: networks, Ports: ports}
 		if err := network.ValidateGuard(guard); err != nil {
 			return r, time.Time{}, err
 		}
@@ -137,6 +140,14 @@ func (m *ClientManager) renewNetworkGuard(ctx context.Context, s network.Status)
 		return nil
 	}
 	r := network.Request{KernelGuard: true, Owner: s.Owner, Revision: s.AppliedRevision, Resources: s.Owned}
+	for _, res := range s.Owned {
+		if res.Kind == network.Firewall {
+			g, _ := network.DecodeGuard(res)
+			if g.Capture != nil {
+				r.Capture = g.Capture
+			}
+		}
+	}
 	_, until, err := m.prepareKernelGuard(r, false)
 	if err != nil {
 		until = time.Time{}

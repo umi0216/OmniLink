@@ -18,14 +18,15 @@ import (
 )
 
 type HelperConfig struct {
-	AllowSiteNAT     bool   `json:"allow_site_nat,omitempty"`
-	AllowSiteRouting bool   `json:"allow_site_routing,omitempty"`
-	AllowKernelGuard bool   `json:"allow_kernel_guard,omitempty"`
-	ServiceUID       int    `json:"service_uid"`
-	ServiceGID       int    `json:"service_gid"`
-	Socket           string `json:"socket"`
-	StateDirectory   string `json:"state_directory"`
-	ConfirmSeconds   int    `json:"confirm_seconds"`
+	AllowDefaultCapture bool   `json:"allow_default_capture,omitempty"`
+	AllowSiteNAT        bool   `json:"allow_site_nat,omitempty"`
+	AllowSiteRouting    bool   `json:"allow_site_routing,omitempty"`
+	AllowKernelGuard    bool   `json:"allow_kernel_guard,omitempty"`
+	ServiceUID          int    `json:"service_uid"`
+	ServiceGID          int    `json:"service_gid"`
+	Socket              string `json:"socket"`
+	StateDirectory      string `json:"state_directory"`
+	ConfirmSeconds      int    `json:"confirm_seconds"`
 }
 type credentialListener struct {
 	*net.UnixListener
@@ -65,6 +66,12 @@ func RunHelper(ctx context.Context, c HelperConfig) error {
 			return err
 		}
 	}
+	if c.AllowDefaultCapture {
+		if !c.AllowKernelGuard {
+			return errors.New("default capture requires kernel guard")
+		}
+		driver.capture = true
+	}
 	if c.AllowSiteRouting {
 		if err = driver.EnableSiteRouting(); err != nil {
 			return err
@@ -81,6 +88,9 @@ func RunHelper(ctx context.Context, c HelperConfig) error {
 		return err
 	}
 	defer manager.Close()
+	if err = manager.RestoreSafety(ctx); err != nil {
+		return fmt.Errorf("restore network safety: %w", err)
+	}
 	dir := filepath.Dir(c.Socket)
 	if err = os.Mkdir(dir, 0750); err == nil {
 		if err = os.Chown(dir, 0, c.ServiceGID); err != nil {
@@ -137,6 +147,9 @@ func RunHelper(ctx context.Context, c HelperConfig) error {
 		}
 	}
 	reconcile(true)
+	if err = notifyNetworkReady(); err != nil {
+		return err
+	}
 	server := httpx.Server("", Handler(manager))
 	server.ReadTimeout = 30 * time.Second
 	server.WriteTimeout = 40 * time.Second

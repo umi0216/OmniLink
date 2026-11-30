@@ -65,30 +65,7 @@ func exitTarget(s model.Service, address string) (string, string, error) {
 	return h, strconv.Itoa(port), nil
 }
 
-var exitBlockedPrefixes = func() []netip.Prefix {
-	raw := []string{"0.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "2001:db8::/32", "2001::/32", "2002::/16", "3fff::/20"}
-	out := []netip.Prefix{}
-	for _, p := range raw {
-		out = append(out, netip.MustParsePrefix(p))
-	}
-	return out
-}()
-
-func publicExitIP(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	if !ip.IsValid() || ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
-		return false
-	}
-	if ip.Is6() && !netip.MustParsePrefix("2000::/3").Contains(ip) {
-		return false
-	}
-	for _, p := range exitBlockedPrefixes {
-		if p.Contains(ip) {
-			return false
-		}
-	}
-	return true
-}
+func publicExitIP(ip netip.Addr) bool { return model.PublicAddress(ip) }
 
 type exitResolver interface {
 	LookupNetIP(context.Context, string, string) ([]netip.Addr, error)
@@ -175,22 +152,4 @@ func Request(ctx context.Context, c net.Conn, address string) (net.Conn, error) 
 
 // PublicPrefix is the conservative CIDR compiler for kernel policies. It uses
 // the same exclusions as individual target access and rejects mixed ranges.
-func PublicPrefix(p netip.Prefix) bool {
-	if !p.IsValid() || p != p.Masked() || p.Addr().Is4In6() || !publicExitIP(p.Addr()) {
-		return false
-	}
-	if p.Addr().Is6() && p.Bits() < 3 {
-		return false
-	}
-	for _, blocked := range exitBlockedPrefixes {
-		if p.Overlaps(blocked) {
-			return false
-		}
-	}
-	for _, text := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "224.0.0.0/4"} {
-		if p.Overlaps(netip.MustParsePrefix(text)) {
-			return false
-		}
-	}
-	return true
-}
+func PublicPrefix(p netip.Prefix) bool { return model.PublicPrefix(p) }

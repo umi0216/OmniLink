@@ -38,7 +38,7 @@ func prefixesCover(have, want []string) bool {
 	return true
 }
 func guardScopeCovers(have, want GuardSpec) bool {
-	if have.Direction != want.Direction || !prefixesCover(have.Sources, want.Sources) || !prefixesCover(have.Destinations, want.Destinations) {
+	if have.PublicOnly && !want.PublicOnly || have.Direction != want.Direction || !prefixesCover(have.Sources, want.Sources) || !prefixesCover(have.Destinations, want.Destinations) {
 		return false
 	}
 	for _, n := range want.Networks {
@@ -82,7 +82,7 @@ func validateNAT(r Request, s NATSpec) error {
 		return errors.New("NAT requires an explicit physical attachment and post-DNAT guarded forwarding")
 	}
 	for _, p := range s.Policies {
-		if p.Direction != "provider" || p.Interface != "" || p.Forwarding != nil || p.PostDNAT || len(p.Policies) > 0 {
+		if p.PublicOnly || p.Capture != nil || p.Direction != "provider" || p.Interface != "" || p.Forwarding != nil || p.PostDNAT || len(p.Policies) > 0 {
 			return errors.New("NAT only treats inbound provider traffic")
 		}
 		q := p

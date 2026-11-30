@@ -45,6 +45,35 @@ type QuiescingDriver interface {
 	Quiesce(context.Context, Owner, string, []Resource) error
 }
 
+// SafetyRestoringDriver may restore only a restrictive traffic gate for a
+// confirmed intent after reboot. It must not recreate routes, interfaces or
+// authorization leases. Missing forwarding state still requires recovery.
+type SafetyRestoringDriver interface {
+	RestoreSafety(context.Context, Owner, string, Request) error
+}
+
+// RestoreSafety runs before the helper announces startup readiness. Incomplete
+// forwarding resources do not prevent management, but a failed restrictive
+// gate must never be reported as safely initialized.
+func (m *Transactions) RestoreSafety(ctx context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.available(); err != nil {
+		return err
+	}
+	d, ok := m.driver.(SafetyRestoringDriver)
+	if !ok {
+		return nil
+	}
+	var result error
+	for _, t := range m.state.Entries {
+		if t.Phase == "confirmed" {
+			result = errors.Join(result, d.RestoreSafety(ctx, t.Request.Owner, t.Token, t.Request))
+		}
+	}
+	return result
+}
+
 type transaction struct {
 	Request   Request   `json:"request"`
 	Token     string    `json:"token"`
@@ -401,7 +430,16 @@ func (m *Transactions) Reconcile(ctx context.Context, startup bool) error {
 	for key, t := range m.state.Entries {
 		if t.Phase == "confirmed" {
 			issue := ""
+			if d, ok := m.driver.(SafetyRestoringDriver); ok {
+				if err := d.RestoreSafety(ctx, t.Request.Owner, t.Token, t.Request); err != nil {
+					issue = err.Error()
+					result = errors.Join(result, err)
+				}
+			}
 			for _, r := range t.Request.Resources {
+				if issue != "" {
+					break
+				}
 				if err := m.driver.Verify(ctx, t.Request.Owner, t.Token, r); err != nil {
 					issue = err.Error()
 					result = errors.Join(result, err)

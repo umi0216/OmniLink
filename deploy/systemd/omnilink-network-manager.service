@@ -1,9 +1,14 @@
 [Unit]
 Description=OmniLink owned network transaction helper
-After=network.target
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
 
 [Service]
-Type=simple
+Type=notify
+NotifyAccess=main
 User=root
 Group=stunturn
 ExecStart=/usr/local/lib/omnilink/omnilink -role network-manager -config /etc/omnilink/network-manager.json

@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"stunturn/internal/model"
 	"time"
 )
 
@@ -82,7 +83,7 @@ func nftPrefixes(prefixes []string, ipv6 bool) []any {
 // Generate both input and expected kernel structure. No raw expressions, device
 // names or commands arrive from protocol modules. Unknown kernel objects fail
 // verification; comments alone never constitute proof of ownership.
-func guardObjects(s GuardSpec, token string) []nftObject {
+func guardObjects(s GuardSpec, token string, serviceUID ...int) []nftObject {
 	table := guardTable(s)
 	objects := []nftObject{{"table": nftObject{"family": "inet", "name": table, "comment": tag(token)}}}
 	for _, c := range []struct {
@@ -112,6 +113,13 @@ func guardObjects(s GuardSpec, token string) []nftObject {
 	rule := func(chain string, expr []any) {
 		objects = append(objects, nftObject{"rule": nftObject{"family": "inet", "table": table, "chain": chain, "expr": expr}})
 	}
+	if s.Capture != nil {
+		uid := 0
+		if len(serviceUID) > 0 {
+			uid = serviceUID[0]
+		}
+		objects = append(objects, captureObjects(s, table, uid)...)
+	}
 	for _, direction := range directions {
 		iface := "oifname"
 		if direction != "outbound" {
@@ -139,6 +147,24 @@ func guardObjects(s GuardSpec, token string) []nftObject {
 					expr := []any{nftMatch(nftMeta(iface), "@live", "==")}
 					if reply {
 						expr = append(expr, nftMatch(nftObject{"ct": nftObject{"key": "state"}}, "established", "in"), nftMatch(nftObject{"ct": nftObject{"key": "direction"}}, "reply", "=="))
+					}
+					if scope.PublicOnly {
+						field := "daddr"
+						if reply {
+							field = "saddr"
+						}
+						if ipv6 {
+							expr = append(expr, nftMatch(nftPayload(ip, field), nftObject{"prefix": nftObject{"addr": "2000::", "len": 3}}, "=="))
+						}
+						var blocked []string
+						for _, p := range model.PublicAddressExclusions() {
+							if p.Addr().Is6() == ipv6 {
+								blocked = append(blocked, p.String())
+							}
+						}
+						if len(blocked) > 0 {
+							expr = append(expr, nftMatch(nftPayload(ip, field), nftSet(nftPrefixes(blocked, ipv6)), "!="))
+						}
 					}
 					expr = append(expr, nftMatch(nftPayload(ip, "saddr"), nftSet(src), "=="), nftMatch(nftPayload(ip, "daddr"), nftSet(dst), "=="))
 					if protocol == "icmp" {
@@ -180,7 +206,7 @@ func (l *Linux) createGuard(ctx context.Context, token string, r Resource) error
 	if e != nil {
 		return e
 	}
-	return l.createNFTObjects(ctx, guardObjects(s, token))
+	return l.createNFTObjects(ctx, guardObjects(s, token, l.uid))
 }
 func (l *Linux) createNFTObjects(ctx context.Context, objects []nftObject) error {
 	commands := []nftObject{}
@@ -332,7 +358,7 @@ func (l *Linux) inspectGuard(ctx context.Context, token string, r Resource, comp
 	if e != nil {
 		return e
 	}
-	return l.inspectNFTObjects(ctx, guardTable(s), s.Interface, guardObjects(s, token), complete)
+	return l.inspectNFTObjects(ctx, guardTable(s), s.Interface, guardObjects(s, token, l.uid), complete)
 }
 func (l *Linux) inspectNFTObjects(ctx context.Context, table, iface string, objects []nftObject, complete bool) error {
 	exists, e := l.nftTableExists(ctx, table)

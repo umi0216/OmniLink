@@ -44,7 +44,7 @@ try{
  // Destination policy editor reuses the signed network transaction flow.
  await page.getByRole('button',{name:'＋ 路由策略',exact:true}).click();
  await page.getByLabel('接入',{exact:true}).selectOption('0');await page.getByLabel('接口 IP · 可多填').fill('198.18.99.2/32 fd42:40::2/128');
- await page.getByLabel('目标 IP / 网段 1',{exact:true}).fill('0.0.0.0/0');await page.getByRole('button',{name:'预览',exact:true}).click();await page.getByText('默认路由尚未接入',{exact:true}).waitFor();
+ await page.getByLabel('目标 IP / 网段 1',{exact:true}).fill('0.0.0.0/0');await page.getByRole('button',{name:'预览',exact:true}).click();await page.getByText('默认路由请使用默认出口模式',{exact:true}).waitFor();
  await page.getByLabel('目标 IP / 网段 1',{exact:true}).fill('8.8.8.8');await page.getByRole('button',{name:'＋ 添加网段',exact:true}).click();await page.getByLabel('目标 IP / 网段 2',{exact:true}).fill('8.8.8.0/24');await page.getByRole('button',{name:'预览',exact:true}).click();await page.getByText('目标网段重复或重叠',{exact:true}).waitFor();
  await page.getByLabel('目标 IP / 网段 2',{exact:true}).fill('2606:4700::/32');await page.getByRole('button',{name:'预览',exact:true}).click();await page.getByText('6 项变更 · 应用后需确认').waitFor();
  const visual=await page.evaluate(()=>calls.filter(c=>c.path==='/network/plan').at(-1).body);assert.equal(visual.resources[1].spec.routes[0].destination,'8.8.8.8/32');assert.equal(visual.resources[1].spec.routes[2].destination,'2606:4700::/32');assert.equal(visual.resources[0].spec.kind,undefined);assert.equal(visual.resources[0].kind,'tun');
@@ -52,6 +52,22 @@ try{
  assert.match(await page.locator('[data-route-path]').innerText(),/出口 A/);await page.screenshot({path:fileURLToPath(new URL('.local/screenshots/visual-routes-desktop.png',root)),fullPage:true,animations:'disabled'});
  await page.setViewportSize({width:390,height:844});await page.locator('[data-route-path]').scrollIntoViewIfNeeded();await page.screenshot({path:fileURLToPath(new URL('.local/screenshots/visual-routes-mobile.png',root)),fullPage:true,animations:'disabled'});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  await page.getByRole('button',{name:'应用',exact:true}).click();await page.getByRole('button',{name:'确认保留',exact:true}).click();await page.getByRole('button',{name:'＋ 路由策略',exact:true}).click();assert.equal(await page.locator('select[name="binding"] option[value="0"]').isDisabled(),true,'owned binding must not be offered as a second transaction');await page.getByRole('button',{name:'关闭网络配置'}).click();await page.getByRole('button',{name:'撤回',exact:true}).click();
+ // Global capture is a distinct intent: dual-stack, mandatory guard, explicit
+ // bypass, preferred authorized sources, and local-only policy selection.
+ await page.evaluate(async()=>{netStatus.capabilities.push({kind:'capture',available:true});await panel.refresh();});
+ await page.getByRole('button',{name:'＋ 路由策略',exact:true}).click();await page.getByLabel('接入',{exact:true}).selectOption('0');await page.getByLabel('接口 IP · 可多填').fill('198.18.99.2/32 fd42:40::2/128');await page.getByLabel('范围',{exact:true}).selectOption('default');
+ await page.getByLabel('直连例外',{exact:true}).fill('192.0.2.8');
+ assert(await page.getByRole('checkbox',{name:/内核守卫/}).isChecked());assert(await page.getByRole('checkbox',{name:/内核守卫/}).isDisabled());
+ await page.getByRole('button',{name:'预览',exact:true}).click();await page.getByRole('button',{name:'应用',exact:true}).waitFor({state:'visible'});
+ const capture=await page.evaluate(()=>calls.filter(c=>c.path==='/network/plan').at(-1).body);
+ assert.deepEqual(capture.capture,{bypass:['192.0.2.8/32']});assert.equal(capture.kernel_guard,true);
+ assert.deepEqual(capture.resources.find(r=>r.kind==='route').spec.routes.filter(r=>!r.blackhole).map(r=>r.source),['198.18.99.2','fd42:40::2']);
+ assert(capture.resources.filter(r=>r.kind==='rule'&&!r.spec.bypass_service).every(r=>r.spec.local_only&&r.spec.priority>=29000));
+ assert(capture.resources.some(r=>r.spec.bypass_destination&&r.spec.destination==='192.0.2.8/32'));
+ await page.getByLabel('直连例外',{exact:true}).fill('192.0.2.9');assert(await page.getByRole('button',{name:'应用',exact:true}).isDisabled());
+ await page.screenshot({path:fileURLToPath(new URL('.local/screenshots/default-capture-mobile.png',root)),fullPage:true,animations:'disabled'});
+ await page.getByLabel('范围',{exact:true}).selectOption('');assert(await page.locator('[data-capture-bypass]').isHidden());assert.equal(await page.getByRole('checkbox',{name:/内核守卫/}).isDisabled(),false);
+ await page.getByRole('button',{name:'关闭网络配置'}).click();
  const checks=await page.evaluate(()=>{
   const good=['192.0.2.1','2001:0db8:0000:0000:0000:0000:0000:0001/128','::/128','2001:db8::/32'].map(x=>RoutePolicy.parse(x).text);
   const bad=['1.2.3.999','1.2.3.01','2001:db8::1/64','2001:::1','::ffff:c000:201','::/0','8.8.8.8/no','10.0.0.0/8/2'].map(x=>{try{RoutePolicy.parse(x);return false;}catch{return true;}});

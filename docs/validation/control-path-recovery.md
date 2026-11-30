@@ -20,3 +20,13 @@
 部署后的现场故障矩阵仍须独立记录：全方向 IPv4/IPv6 TCP/UDP/ICMP、Leader 切换、单方向撤销及其他方向恢复、直连与强制中继、业务大包、失去多数派及恢复。源码测试与单次 MSS 对照不能替代这些验收。
 
 依据：[Linux TCP_MAXSEG 语义](https://man7.org/linux/man-pages/man7/tcp.7.html)、[RFC 9293 TCP MSS](https://www.rfc-editor.org/rfc/rfc9293.html)。
+
+## 后续候选验证
+
+`6b78af2916a7cecc` 的 TURN TCP/TLS underlay 使用连接前设置的小 TCP 分段策略；没有取消 TLS 身份校验，也没有改变用户接口 MTU。
+
+- 强制 TURN TLS 后，公网使用方到另外两个节点的双栈 TCP/UDP 原生包业务通过，受管接口事务保持不变。
+- 强制 TURN UDP 后停止实验中继服务：业务访问失败，没有静默切到 HTTPS；Raft 提交继续推进。恢复中继后实际 TCP/UDP 业务恢复，最后还原自动路径策略。
+- 公网与内网之间三个方向的 IPv4/IPv6 TCP 传输各校验 256 KiB 内容哈希和接收端原始源地址。
+
+这些结果不替代长时负载、容量或真实换网测试；也不代表已有 TCP 会话能够跨路径无损迁移。

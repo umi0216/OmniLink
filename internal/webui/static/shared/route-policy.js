@@ -7,7 +7,7 @@ window.RoutePolicy={
   const ip=parts[0],v6=ip.includes(':'),width=v6?128:32;
   if(parts.length===2&&!/^\d+$/.test(parts[1]))throw Error('掩码格式无效');
   const bits=parts.length===2?Number(parts[1]):width;
-  if(bits===0)throw Error('默认路由尚未接入');if(bits<1||bits>width)throw Error('掩码超出范围');
+  if(bits===0)throw Error('默认路由请使用默认出口模式');if(bits<1||bits>width)throw Error('掩码超出范围');
   let words;
   if(!v6){
    words=ip.split('.');if(words.length!==4||words.some(w=>! /^(0|[1-9]\d{0,2})$/.test(w)||Number(w)>255))throw Error('IPv4 格式无效');

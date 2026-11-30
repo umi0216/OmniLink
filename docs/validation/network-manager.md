@@ -36,3 +36,13 @@
 - 浏览器验证 UID 条件生成、双栈条件边界、编辑后预览失效及手机布局。
 
 该范围提供目标 CIDR、来源 CIDR 与 Linux 账号选择，不声称已完成默认接管、域名识别或跨平台进程识别。
+
+## 默认出口候选
+
+新增 `CaptureSpec` 表达本机默认流量接管；不新建出口服务或 Grant。`TestDefaultCaptureValidation` 拒绝缺少助手授权、缺少地址族、转发流量扩大、服务账号捕获及未声明例外。
+
+`TestDefaultCaptureNamespace` 已在实验服务器的独立 network namespace 中通过真实双栈 UDP 验证：公网策略、管理例外、服务 UID、撤权、默认 PBR 丢失阻断、精确撤回，以及保留磁盘日志/丢失内核资源后的关闭状态恢复。测试没有改动服务器主机默认路由。`TestCaptureProtectsInboundManagement` 检查 socket 元数据、已有及新出现的入站来源、出站连接区分；`TestDefaultCaptureUsesCurrentExitAuthority` 检查沿用当前 Grant 与目标/端口约束。
+
+本节是候选实现证据。主机实际重启、完整业务接入、受管 DNS、同版本控制面故障矩阵和部署验收仍需完成，不能用隔离测试替代。
+
+本机流量选择遵循 Linux 的 [`iif lo` 规则语义](https://man7.org/linux/man-pages/man8/ip-rule.8.html)。所有系统写入仍由 Network Manager 执行，普通节点进程没有任意命令或 nft 表编辑接口。
