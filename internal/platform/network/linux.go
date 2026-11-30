@@ -204,6 +204,18 @@ func (l *Linux) Validate(r Request) error {
 			if s.Mesh != r.Mesh || s.Mesh && s.BypassService {
 				return errors.New("invalid Mesh routing intent")
 			}
+			if s.Source != "" {
+				p, err := prefix(s.Source)
+				if err != nil || p.Bits() == 0 || familyOf(s.Source) != ruleFamily(s) {
+					return errors.New("invalid source PBR selector")
+				}
+			}
+			if (s.Mesh || s.BypassService) && (s.Source != "" || s.UID != nil) {
+				return errors.New("Mesh and underlay bypass rules cannot carry traffic selectors")
+			}
+			if s.UID != nil && (*s.UID == ^uint32(0) || uint64(*s.UID) == uint64(l.uid)) {
+				return errors.New("invalid or reserved service UID selector")
+			}
 			family := ruleFamily(s)
 			if family == "" {
 				return errors.New("invalid rule family")
@@ -566,7 +578,14 @@ func (l *Linux) ruleArgs(action string, s RuleSpec) []string {
 	if s.BypassService {
 		return []string{familyFlag(ruleFamily(s)), "rule", action, "priority", strconv.Itoa(s.Priority), "uidrange", fmt.Sprintf("%d-%d", l.uid, l.uid), "lookup", "main", "protocol", "242"}
 	}
-	return []string{familyFlag(ruleFamily(s)), "rule", action, "priority", strconv.Itoa(s.Priority), "to", s.Destination, "lookup", strconv.Itoa(s.Table), "protocol", "242"}
+	a := []string{familyFlag(ruleFamily(s)), "rule", action, "priority", strconv.Itoa(s.Priority), "to", s.Destination}
+	if s.Source != "" {
+		a = append(a, "from", s.Source)
+	}
+	if s.UID != nil {
+		a = append(a, "uidrange", fmt.Sprintf("%d-%d", *s.UID, *s.UID))
+	}
+	return append(a, "lookup", strconv.Itoa(s.Table), "protocol", "242")
 }
 func (l *Linux) Create(ctx context.Context, _ Owner, token string, r Resource) error {
 	run := func(args ...string) error { _, e := l.run(ctx, args...); return e }
@@ -676,8 +695,29 @@ func routeMatches(x routeRecord, s RouteEntry) bool {
 	return x.Source == s.Source && dst == s.Destination && x.Dev == s.Interface && (x.Type == "blackhole" || x.Type == "6") == s.Blackhole && (x.Type == "" || x.Type == "unicast" || x.Type == "blackhole" || x.Type == "1" || x.Type == "6") && x.Metric == s.Metric && number(x.Protocol, 242) && x.Gateway == "" && len(x.Nexthops) == 0
 }
 func (l *Linux) ruleMatches(x ruleRecord, s RuleSpec) bool {
-	if x.Family != "" && x.Family != ruleFamily(s) || x.Unknown || x.SrcLen != nil && *x.SrcLen != 0 {
+	if x.Family != "" && x.Family != ruleFamily(s) || x.Unknown {
 		return false
+	}
+	if s.UID != nil {
+		if x.UIDStart == nil || x.UIDEnd == nil || uint64(*x.UIDStart) != uint64(*s.UID) || uint64(*x.UIDEnd) != uint64(*s.UID) {
+			return false
+		}
+		x.UIDStart, x.UIDEnd = nil, nil
+	}
+	sourceMatches := (x.Src == "all" || x.Src == "0.0.0.0/0" && ruleFamily(s) == "ipv4" || x.Src == "::/0" && ruleFamily(s) == "ipv6") && (x.SrcLen == nil || *x.SrcLen == 0)
+	if s.Source != "" {
+		source := x.Src
+		if !strings.Contains(source, "/") {
+			bits := 32
+			if ruleFamily(s) == "ipv6" {
+				bits = 128
+			}
+			if x.SrcLen != nil {
+				bits = *x.SrcLen
+			}
+			source += "/" + strconv.Itoa(bits)
+		}
+		sourceMatches = source == s.Source
 	}
 	if s.BypassService {
 		if x.UIDStart == nil || x.UIDEnd == nil || *x.UIDStart != l.uid || *x.UIDEnd != l.uid || x.Dst != "" {
@@ -702,7 +742,7 @@ func (l *Linux) ruleMatches(x ruleRecord, s RuleSpec) bool {
 			dst += "/32"
 		}
 	}
-	return x.Priority == s.Priority && number(x.Table, s.Table) && number(x.Protocol, 242) && (x.Src == "all" || x.Src == "0.0.0.0/0" && ruleFamily(s) == "ipv4" || x.Src == "::/0" && ruleFamily(s) == "ipv6") && dst == s.Destination && x.Fwmark == nil && x.IIF == "" && x.OIF == "" && x.IPProto == nil && len(x.UID) == 0 && x.UIDStart == nil && x.UIDEnd == nil && x.Sport == nil && x.Dport == nil && x.Suppress == nil && len(x.Flags) == 0 && (x.Action == "" || x.Action == "to_tbl")
+	return x.Priority == s.Priority && number(x.Table, s.Table) && number(x.Protocol, 242) && sourceMatches && dst == s.Destination && x.Fwmark == nil && x.IIF == "" && x.OIF == "" && x.IPProto == nil && len(x.UID) == 0 && x.UIDStart == nil && x.UIDEnd == nil && x.Sport == nil && x.Dport == nil && x.Suppress == nil && len(x.Flags) == 0 && (x.Action == "" || x.Action == "to_tbl")
 }
 func (l *Linux) inspect(ctx context.Context, token string, r Resource, complete bool) error {
 	switch r.Kind {

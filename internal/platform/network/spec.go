@@ -18,10 +18,12 @@ type RouteSpec struct {
 	Routes []RouteEntry `json:"routes"`
 }
 type RuleSpec struct {
-	Mesh          bool   `json:"mesh,omitempty"`
-	Family        string `json:"family,omitempty"`
-	BypassService bool   `json:"bypass_service,omitempty"`
-	Table         int    `json:"table"`
-	Priority      int    `json:"priority"`
-	Destination   string `json:"destination"`
+	Source        string  `json:"source,omitempty"`
+	UID           *uint32 `json:"uid,omitempty"`
+	Mesh          bool    `json:"mesh,omitempty"`
+	Family        string  `json:"family,omitempty"`
+	BypassService bool    `json:"bypass_service,omitempty"`
+	Table         int     `json:"table"`
+	Priority      int     `json:"priority"`
+	Destination   string  `json:"destination"`
 }

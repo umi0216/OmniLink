@@ -97,6 +97,16 @@ func TestNetworkPlanUsesSourceAuthorityNotInterfaceAddress(t *testing.T) {
 	if err := m.validateNetworkBinding(request); err != nil {
 		t.Fatal("multiple owned addresses", err)
 	}
+	selector, _ := json.Marshal(network.RuleSpec{Source: "10.40.0.128/25"})
+	request.Resources = append(request.Resources, network.Resource{Kind: network.Rule, ID: "source", Spec: selector})
+	if err := m.validateNetworkBinding(request); err != nil {
+		t.Fatal("authorized source selector", err)
+	}
+	request.Resources[1].Spec, _ = json.Marshal(network.RuleSpec{Source: "10.40.0.0/16"})
+	if m.validateNetworkBinding(request) == nil {
+		t.Fatal("source selector widened grant")
+	}
+	request.Resources = request.Resources[:1]
 	for _, addresses := range [][]string{nil, {"10.40.0.7/32"}} {
 		request.Resources[0].Spec, _ = json.Marshal(network.InterfaceSpec{Name: "ol-one", MTU: 1200, Addresses: addresses})
 		if err := m.validateNetworkBinding(request); err != nil {

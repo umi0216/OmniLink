@@ -28,3 +28,11 @@
 完整 `make check` 包括既有单机/真实 Raft、资源迁移、控制面故障、代理与包出口回归。UI 检查和 namespace 验证不替代完整 Mesh、默认路由、DNS/IPv6、域名/应用分流或跨 NAT 验收；后续仍需独立验证。实验服务器测试在隔离网络空间内完成，没有改动已有主机路由或用户防火墙。
 
 本阶段使用系统已有 `ip` 和 TUN 设备；特权助手仅接受声明的服务 UID 和 root 的 Unix peer。数据进程以普通服务账号运行，不能因 UI 登录获得通用 root 命令执行接口。真实设备、版本、SSH 与发布记录留在 `.local/`。
+
+## 源地址与本机账号 PBR
+
+- `TestTrafficSelectorsNamespace` 在实验服务器的独立 network namespace 中验证真实双栈 UDP 发包进入 TUN、内核按源地址/UID 选路、其他 UID 及服务 UID 绕行，以及外部改动 UID 后拒绝误删并支持恢复重试。本地无特权 user namespace 不能映射多个 UID，该测试在此环境明确跳过，不以跳过作为通过证据。
+- `TestTrafficSelectorsRejectUnsafeIntent` 拒绝跨地址族、默认来源和服务 UID；`TestNetworkPlanUsesSourceAuthorityNotInterfaceAddress` 进一步检查来源范围不得扩大 Grant。
+- 浏览器验证 UID 条件生成、双栈条件边界、编辑后预览失效及手机布局。
+
+该范围提供目标 CIDR、来源 CIDR 与 Linux 账号选择，不声称已完成默认接管、域名识别或跨平台进程识别。

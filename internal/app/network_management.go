@@ -139,6 +139,18 @@ func (m *ClientManager) validateNetworkBinding(r network.Request) error {
 		}
 		count := 0
 		for _, v := range r.Resources {
+			if v.Kind == network.Rule {
+				var selector network.RuleSpec
+				if json.Unmarshal(v.Spec, &selector) != nil {
+					return errors.New("路由选择条件无效")
+				}
+				if selector.Source != "" {
+					selected, err := model.ParseSourceSet([]string{selector.Source})
+					if err != nil || !allowed.Contains(selected) {
+						return errors.New("路由源地址超出接入授权")
+					}
+				}
+			}
 			if v.Kind == network.TAP {
 				return errors.New("当前执行器不支持二层帧")
 			}
