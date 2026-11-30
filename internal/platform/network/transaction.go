@@ -38,6 +38,13 @@ type PreparingDriver interface {
 	Prepare(context.Context, Request) (Request, error)
 }
 
+// QuiescingDriver closes owned traffic gates before removing any forwarding,
+// NAT or routing state. It must tolerate incomplete creates and retries. A
+// failed gate check retains all dependencies for explicit recovery.
+type QuiescingDriver interface {
+	Quiesce(context.Context, Owner, string, []Resource) error
+}
+
 type transaction struct {
 	Request   Request   `json:"request"`
 	Token     string    `json:"token"`
@@ -350,6 +357,13 @@ func (m *Transactions) rollbackLocked(ctx context.Context, key string) error {
 	t.Phase = "recovering"
 	if err := m.persist(); err != nil {
 		return err
+	}
+	if d, ok := m.driver.(QuiescingDriver); ok {
+		if err := d.Quiesce(ctx, t.Request.Owner, t.Token, t.Request.Resources[:t.Attempted]); err != nil {
+			t.Phase = "recovery_failed"
+			t.Error = err.Error()
+			return errors.Join(err, m.persist())
+		}
 	}
 	// Stop at the first ambiguous object; removing its dependencies could damage
 	// the foreign configuration. Keep both the ledger and remaining resources.

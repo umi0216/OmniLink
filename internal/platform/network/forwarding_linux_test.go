@@ -22,7 +22,10 @@ func siteRequest(t *testing.T) Request {
 	g, _ := DecodeGuard(r.Resources[1])
 	g.Sources = append(g.Sources, "198.18.50.0/24", "fd42:50::/64")
 	g.Networks = []string{"tcp", "udp", "icmp"}
-	r.Resources[1] = resourceSpec(t, Firewall, "guard", g)
+	consumer := g
+	consumer.Interface = ""
+	provider := GuardSpec{Direction: "provider", Sources: g.Destinations, Destinations: []string{"198.18.50.0/24", "fd42:50::/64"}, Networks: g.Networks, Ports: g.Ports}
+	r.Resources[1] = resourceSpec(t, Firewall, "guard", GuardSpec{Interface: g.Interface, Policies: []GuardSpec{consumer, provider}})
 	var resources []Resource
 	for _, v := range r.Resources {
 		if v.Kind == Rule {

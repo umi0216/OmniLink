@@ -286,3 +286,63 @@ func TestNetworkTransactionsConfirmedRestartNeverReplaysOSWrites(t *testing.T) {
 		t.Fatal("blindly recreated system config")
 	}
 }
+
+type quiescingMemory struct {
+	*memoryDriver
+	blocked bool
+	fail    bool
+	calls   int
+}
+
+func (d *quiescingMemory) Quiesce(_ context.Context, o Owner, token string, attempted []Resource) error {
+	d.calls++
+	b, err := os.ReadFile(d.journal)
+	if err != nil {
+		return err
+	}
+	var disk ledger
+	if err = json.Unmarshal(b, &disk); err != nil {
+		return err
+	}
+	record := disk.Entries[ownerKey(o)]
+	if record == nil || record.Token != token || record.Phase != "recovering" || record.Attempted != len(attempted) {
+		d.t.Fatal("gate closed before recovery journal")
+	}
+	if d.fail {
+		return errors.New("traffic gate changed externally")
+	}
+	d.blocked = true
+	return nil
+}
+func (d *quiescingMemory) Remove(ctx context.Context, o Owner, token string, r Resource) error {
+	if !d.blocked {
+		d.t.Fatal("resource removed before blocking new flows")
+	}
+	return d.memoryDriver.Remove(ctx, o, token, r)
+}
+func TestRecoveryQuiescesBeforeRemovingDependenciesAndSurvivesRestart(t *testing.T) {
+	m, base, r := txnFixture(t)
+	d := &quiescingMemory{memoryDriver: base}
+	m.driver = d
+	s := txnApply(t, m, txnPlan(t, m, r))
+	d.fail = true
+	if _, err := m.Recover(context.Background(), r.Owner, s.Transaction); err == nil {
+		t.Fatal("ambiguous gate accepted")
+	}
+	if len(base.objects) != 2 || len(base.removed) != 0 {
+		t.Fatal("dependencies removed after gate failure")
+	}
+	m.Close()
+	resumed, err := Open(filepath.Dir(base.journal), d, 30*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resumed.Close()
+	d.fail = false
+	if err = resumed.Reconcile(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if len(base.objects) != 0 || len(base.removed) != 2 || base.removed[0] != "route" || base.removed[1] != "interface" || d.calls != 2 {
+		t.Fatal("incomplete or unordered resumed recovery", base.removed, d.calls)
+	}
+}

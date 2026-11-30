@@ -130,6 +130,7 @@ func (l *Linux) Prepare(ctx context.Context, r Request) (Request, error) {
 					}
 					forward := v.Forward
 					g.Forwarding = &forward
+					g.PostDNAT = true
 					r.Resources[i].Spec, _ = json.Marshal(g)
 				}
 			}

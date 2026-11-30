@@ -156,6 +156,20 @@ func siteForwardingTraffic(t *testing.T, l *Linux, m *Transactions, r Request, s
 	if siteReceived(wanFD, "198.18.50.2", "198.51.100.2", 250*time.Millisecond) {
 		t.Fatal("unrelated physical forwarding enabled")
 	}
+	// An unrelated DNAT rule must not turn an allowed destination into access
+	// to a different LAN/WAN. These rules exist only in this isolated namespace.
+	if _, err := l.nftRun(ctx, []byte("add table ip user_dnat\nadd chain ip user_dnat pre { type nat hook prerouting priority -100; }\nadd rule ip user_dnat pre iifname \"ol-check\" ip daddr 198.18.50.200 dnat to 198.51.100.2\n"), "-f", "-"); err != nil {
+		t.Fatal(err)
+	}
+	if err := dev.WritePacket(nativeEcho("198.19.0.2", "198.18.50.200")); err != nil {
+		t.Fatal(err)
+	}
+	if siteReceived(wanFD, "198.19.0.2", "198.51.100.2", 300*time.Millisecond) {
+		t.Fatal("post-DNAT destination escaped authorization")
+	}
+	if _, err := l.nftRun(ctx, []byte("delete table ip user_dnat\n"), "-f", "-"); err != nil {
+		t.Fatal(err)
+	}
 	// Source spoofing still meets the guard on the actual packet path.
 	siteInject(t, lanFD, "host0", "lan0", nativeEcho("198.18.50.250", "198.19.0.1"))
 	// This address is within the granted /24 and must remain valid: a session is

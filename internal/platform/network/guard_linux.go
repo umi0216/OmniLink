@@ -91,6 +91,17 @@ func guardObjects(s GuardSpec, token string) []nftObject {
 	}{{"outbound", "postrouting", -10}, {"inbound", "prerouting", -150}} {
 		objects = append(objects, nftObject{"chain": nftObject{"family": "inet", "table": table, "name": c.name, "type": "filter", "hook": c.hook, "prio": c.prio, "policy": "accept"}})
 	}
+	// New Mesh policies also check the actual destination after prerouting
+	// DNAT. The pre-DNAT check alone cannot constrain a redirected LAN target.
+	// An explicit flag preserves the exact object shape of older journals.
+	directions := []string{"outbound", "inbound"}
+	if s.PostDNAT {
+		for _, hook := range []string{"input", "forward"} {
+			name := "final_" + hook
+			objects = append(objects, nftObject{"chain": nftObject{"family": "inet", "table": table, "name": name, "type": "filter", "hook": hook, "prio": -5, "policy": "accept"}})
+			directions = append(directions, name)
+		}
+	}
 	if s.Forwarding != nil && !*s.Forwarding {
 		objects = append(objects, nftObject{"chain": nftObject{"family": "inet", "table": table, "name": "local_only", "type": "filter", "hook": "forward", "prio": -5, "policy": "accept"}})
 		for _, side := range []string{"iifname", "oifname"} {
@@ -101,14 +112,14 @@ func guardObjects(s GuardSpec, token string) []nftObject {
 	rule := func(chain string, expr []any) {
 		objects = append(objects, nftObject{"rule": nftObject{"family": "inet", "table": table, "chain": chain, "expr": expr}})
 	}
-	for _, direction := range []string{"outbound", "inbound"} {
+	for _, direction := range directions {
 		iface := "oifname"
-		if direction == "inbound" {
+		if direction != "outbound" {
 			iface = "iifname"
 		}
 		rule(direction, []any{nftMatch(nftMeta(iface), s.Interface, "!="), nftObject{"return": nil}})
 		for _, scope := range GuardPolicies(s) {
-			reply := direction == "inbound"
+			reply := direction != "outbound"
 			if scope.Direction == "provider" {
 				reply = !reply
 			}
@@ -358,6 +369,32 @@ func (l *Linux) RenewGuard(ctx context.Context, _ Owner, token string, r Resourc
 	}
 	_, e := l.nftRun(ctx, []byte(command), "-f", "-")
 	return e
+}
+
+func (l *Linux) Quiesce(ctx context.Context, _ Owner, token string, attempted []Resource) error {
+	for _, r := range attempted {
+		if r.Kind != Firewall {
+			continue
+		}
+		if err := l.inspectGuard(ctx, token, r, false); err != nil {
+			return err
+		}
+		s, err := spec[GuardSpec](r)
+		if err != nil {
+			return err
+		}
+		exists, err := l.guardExists(ctx, s)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		if _, err := l.nftRun(ctx, []byte("flush set inet "+guardTable(s)+" live\n"), "-f", "-"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 func (l *Linux) removeGuard(ctx context.Context, token string, r Resource) error {
 	if e := l.inspectGuard(ctx, token, r, false); e != nil {

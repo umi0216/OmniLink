@@ -304,7 +304,7 @@ func (m *ClientManager) meshRequest(c meshConfig) (network.Request, time.Time, e
 		return network.Resource{Kind: k, ID: id, Spec: b}
 	}
 	r.Resources = append(r.Resources, encode(network.TUN, "interface", network.InterfaceSpec{Name: c.Interface, MTU: 1280, Addresses: c.Addresses, Forward: c.Forward}))
-	guard := network.GuardSpec{Interface: c.Interface, Forwarding: &c.Forward}
+	guard := network.GuardSpec{Interface: c.Interface, Forwarding: &c.Forward, PostDNAT: true}
 	remote := map[string]bool{}
 	for _, p := range rules {
 		if p.Protocol != "route" || p.Sources == nil || p.Targets == nil || p.Sources.RoutingDomain != c.Ownership.RoutingDomain {
