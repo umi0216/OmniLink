@@ -7,7 +7,7 @@ import (
 
 	"github.com/pion/transport/v5"
 	"github.com/pion/transport/v5/stdnet"
-	"stunturn/internal/platform/socketx"
+	"stunturn/internal/transport/socketx"
 )
 
 // TURN TCP and TLS carry full encrypted packets, not only STUN's small checks.

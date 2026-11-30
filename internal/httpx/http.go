@@ -6,7 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"stunturn/internal/platform/socketx"
+	"stunturn/internal/transport/socketx"
 	"time"
 )
 

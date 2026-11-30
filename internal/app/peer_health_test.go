@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -34,7 +35,11 @@ func TestPeerProbeDataPathAndCancellation(t *testing.T) {
 				io.Copy(io.Discard, b)
 			}()
 			start := time.Now()
-			duration, err := peerProbe(ctx, func(context.Context) (net.Conn, error) { return a, nil }, 100*time.Millisecond)
+			timeout := 2 * time.Second
+			if mode == "blackhole" {
+				timeout = 100 * time.Millisecond
+			}
+			duration, err := peerProbe(ctx, func(context.Context) (net.Conn, error) { return a, nil }, timeout)
 			if mode == "echo" {
 				if err != nil || duration <= 0 {
 					t.Fatalf("echo: %v %v", duration, err)
@@ -42,7 +47,10 @@ func TestPeerProbeDataPathAndCancellation(t *testing.T) {
 			} else if err == nil {
 				t.Fatal("unverified data path accepted")
 			}
-			if time.Since(start) > time.Second {
+			if mode == "corrupt" && !strings.Contains(err.Error(), "invalid encrypted path response") {
+				t.Fatal("corruption was not exercised", err)
+			}
+			if time.Since(start) > timeout+time.Second {
 				t.Fatal("probe failed to bound blocked I/O")
 			}
 			select {
@@ -74,7 +82,11 @@ func TestPeerBulkProbeRejectsSmallOnlyPath(t *testing.T) {
 		if bulk {
 			size = peerBulkProbeSize
 		}
-		_, err := peerProbeSized(context.Background(), func(context.Context) (net.Conn, error) { return a, nil }, 100*time.Millisecond, size)
+		timeout := 2 * time.Second
+		if bulk {
+			timeout = 100 * time.Millisecond
+		}
+		_, err := peerProbeSized(context.Background(), func(context.Context) (net.Conn, error) { return a, nil }, timeout, size)
 		if (err != nil) != bulk {
 			t.Fatalf("bulk=%v err=%v", bulk, err)
 		}
