@@ -130,6 +130,7 @@ func (m *ClientManager) meshAPI(w http.ResponseWriter, r *http.Request) {
 			view["traffic"] = n.router.Metrics()
 		}
 		n.mu.Unlock()
+		m.meshSessionState(view)
 		view["node_id"] = m.snapshot().NodeID
 		view["names"] = m.meshNames()
 		httpx.Reply(w, 200, view)

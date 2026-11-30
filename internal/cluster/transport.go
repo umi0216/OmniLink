@@ -69,6 +69,7 @@ type clusterStreams struct {
 	trustMu         sync.RWMutex
 	trusted         map[string]Peer
 	dialing         map[string]bool
+	diagnostics     map[string]TransportDiagnostic
 }
 
 func newClusterStreams(ctx context.Context, c Config, key ed25519.PrivateKey) (*clusterStreams, error) {
@@ -135,7 +136,7 @@ func newClusterStreams(ctx context.Context, c Config, key ed25519.PrivateKey) (*
 	for _, p := range c.Peers {
 		trusted[p.ID] = p
 	}
-	return &clusterStreams{ctx: ctx, cancel: cancel, config: cloneConfig(c), key: append(ed25519.PrivateKey(nil), key...), sessions: map[string]*yamux.Session{}, outbound: map[string]bool{}, nonces: map[string]time.Time{}, incoming: make(chan net.Conn, 64), controlIncoming: make(chan net.Conn, 64), handshakes: make(chan struct{}, 128), trusted: trusted, dialing: map[string]bool{}}, nil
+	return &clusterStreams{ctx: ctx, cancel: cancel, config: cloneConfig(c), key: append(ed25519.PrivateKey(nil), key...), sessions: map[string]*yamux.Session{}, outbound: map[string]bool{}, nonces: map[string]time.Time{}, incoming: make(chan net.Conn, 64), controlIncoming: make(chan net.Conn, 64), handshakes: make(chan struct{}, 128), trusted: trusted, dialing: map[string]bool{}, diagnostics: map[string]TransportDiagnostic{}}, nil
 }
 
 func validEndpoint(e Endpoint) bool {
@@ -237,6 +238,7 @@ func (s *clusterStreams) attach(id string, ws *websocket.Conn, client bool) {
 			return
 		}
 	}
+	s.diagnostics[id] = TransportDiagnostic{State: "connected", Updated: time.Now().UTC()}
 	s.sessions[id] = sess
 	s.outbound[id] = client
 	s.mu.Unlock()
@@ -274,7 +276,7 @@ func (s *clusterStreams) start() {
 			}
 			s.trustMu.RUnlock()
 			for _, p := range peers {
-				if p.ID == s.config.ID || p.URL == "" {
+				if p.ID == s.config.ID || len(transportEndpoints(p)) == 0 {
 					continue
 				}
 				s.mu.Lock()
@@ -299,7 +301,7 @@ func (s *clusterStreams) dialPeer(id string) {
 	defer func() { s.mu.Lock(); delete(s.dialing, id); s.mu.Unlock() }()
 	for s.ctx.Err() == nil {
 		p, ok := s.peer(id)
-		if !ok || p.URL == "" {
+		if !ok || len(transportEndpoints(p)) == 0 {
 			return
 		}
 		s.mu.Lock()
@@ -307,23 +309,33 @@ func (s *clusterStreams) dialPeer(id string) {
 		connected := session != nil && !session.IsClosed()
 		s.mu.Unlock()
 		if !connected {
-			client, err := security.PinnedClient(p.URL, p.Pin)
-			if err == nil {
-				timestamp := strconv.FormatInt(time.Now().Unix(), 10)
-				nonce := security.RandomID()
-				signature := ed25519.Sign(s.key, s.proof(s.config.ID, id, timestamp, nonce))
-				headers := http.Header{"X-Cluster-Member": {s.config.ID}, "X-Cluster-Time": {timestamp}, "X-Cluster-Nonce": {nonce}, "X-Cluster-Signature": {base64.RawURLEncoding.EncodeToString(signature)}}
-				dial, stop := context.WithTimeout(s.ctx, 8*time.Second)
-				ws, _, err := websocket.Dial(dial, "wss"+strings.TrimPrefix(p.URL, "https")+"/cluster/transport", &websocket.DialOptions{HTTPClient: client, HTTPHeader: headers})
-				stop()
+			for _, endpoint := range transportEndpoints(p) {
+				client, err := security.PinnedClient(endpoint.URL, endpoint.Pin)
 				if err == nil {
-					current, trusted := s.peer(id)
-					if trusted && current == p {
-						s.attach(id, ws, true)
+					timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+					nonce := security.RandomID()
+					signature := ed25519.Sign(s.key, s.proof(s.config.ID, id, timestamp, nonce))
+					headers := http.Header{"X-Cluster-Member": {s.config.ID}, "X-Cluster-Time": {timestamp}, "X-Cluster-Nonce": {nonce}, "X-Cluster-Signature": {base64.RawURLEncoding.EncodeToString(signature)}}
+					dial, stop := context.WithTimeout(s.ctx, 8*time.Second)
+					ws, response, err := websocket.Dial(dial, "wss"+strings.TrimPrefix(endpoint.URL, "https")+"/cluster/transport", &websocket.DialOptions{HTTPClient: client, HTTPHeader: headers})
+					stop()
+					s.recordDial(id, response, err)
+					if err == nil {
+						current, trusted := s.peer(id)
+						if trusted && current == p {
+							s.attach(id, ws, true)
+						}
+						ws.CloseNow()
 					}
-					ws.CloseNow()
+					client.CloseIdleConnections()
+					s.mu.Lock()
+					active := s.sessions[id]
+					connected = active != nil && !active.IsClosed()
+					s.mu.Unlock()
+					if connected || s.ctx.Err() != nil {
+						break
+					}
 				}
-				client.CloseIdleConnections()
 			}
 		}
 		select {

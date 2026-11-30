@@ -14,6 +14,9 @@ import (
 
 func (g *Gateway) ConsoleHandler() http.Handler {
 	mux := http.NewServeMux()
+	if g.cluster != nil {
+		mux.Handle("GET /cluster/transport", g.cluster)
+	}
 	web := webui.Files()
 	mux.Handle("GET /", http.FileServer(http.FS(web)))
 	mux.HandleFunc("POST /api/login", func(w http.ResponseWriter, r *http.Request) {

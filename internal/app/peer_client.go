@@ -432,6 +432,7 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 			done()
 		}
 	}
+	description.PathHealth = true
 	description.ExecutionPlan = executionDigest(hello.Network, rule)
 	if wsjson.Write(setup, ws, description) != nil {
 		return errors.New("发送候选失败")
@@ -554,60 +555,36 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 		m.peering.status(PeerStatus{Execution: rule.Execution, Negotiated: rule.Execution != nil, Name: rule.Name, Listen: rule.Listen, Role: peerRole(rule, state.NodeID), Rule: rule.ID, Revision: rule.Revision, State: phase, Error: lastError, Path: observe(), RTT: float64(rtt.Load()) / 1e6, Active: active.Load()})
 	}
 	probeAddress := netip.AddrPortFrom(connectivity.GatewayIP, connectivity.TunnelPort+1)
+	localProbeAddress := probeAddress
+	if provider {
+		probeAddress = netip.AddrPortFrom(connectivity.NodeIP, connectivity.TunnelPort+1)
+	} else {
+		localProbeAddress = netip.AddrPortFrom(connectivity.NodeIP, connectivity.TunnelPort+1)
+	}
+	if provider || remote.PathHealth {
+		probeListener, e := tunnel.Net.ListenTCPAddrPort(localProbeAddress)
+		if e != nil {
+			return e
+		}
+		defer probeListener.Close()
+		go servePeerProbes(probeListener)
+	}
+	probePath := func(probeCtx context.Context) (time.Duration, error) {
+		return peerProbe(probeCtx, func(c context.Context) (net.Conn, error) { return tunnel.Net.DialContextTCPAddrPort(c, probeAddress) }, 8*time.Second)
+	}
 	var localAccess *access.Session
 	if !provider && rule.Access != nil && rule.Protocol != "route" {
 		localAccess = m.newAccessSession(rule, tunnel)
 	}
 	var listener net.Listener
 	if provider {
-		probe, err := tunnel.Net.ListenTCPAddrPort(probeAddress)
-		if err != nil {
-			return err
-		}
-		defer probe.Close()
-		probeSlots := make(chan struct{}, 4)
-		go func() {
-			for {
-				c, err := probe.Accept()
-				if err != nil {
-					return
-				}
-				select {
-				case probeSlots <- struct{}{}:
-				default:
-					c.Close()
-					continue
-				}
-				go func() {
-					defer func() { <-probeSlots }()
-					defer c.Close()
-					_ = c.SetDeadline(time.Now().Add(5 * time.Second))
-					b := make([]byte, 16)
-					if _, err := io.ReadFull(c, b); err == nil {
-						_, _ = c.Write(b)
-					}
-				}()
-			}
-		}()
 		listener, err = tunnel.Net.ListenTCPAddrPort(netip.AddrPortFrom(connectivity.GatewayIP, connectivity.TunnelPort))
 	} else {
-		probe, err := tunnel.Net.DialContextTCPAddrPort(setup, probeAddress)
-		if err != nil {
-			return errors.New("对端加密握手超时")
-		}
-		_ = probe.SetDeadline(time.Now().Add(8 * time.Second))
-		start := time.Now()
-		nonce := []byte(security.RandomID())[:16]
-		_, err = probe.Write(nonce)
-		got := make([]byte, 16)
-		if err == nil {
-			_, err = io.ReadFull(probe, got)
-		}
-		_ = probe.Close()
-		if err != nil || string(got) != string(nonce) {
+		duration, e := probePath(setup)
+		if e != nil {
 			return errors.New("对端加密握手失败")
 		}
-		rtt.Store(time.Since(start).Nanoseconds())
+		rtt.Store(duration.Nanoseconds())
 		if rule.Protocol == "route" {
 			listener = &nativeListener{ctx: ctx, stop: make(chan struct{}), dial: func(c context.Context) (net.Conn, error) {
 				return tunnel.Net.DialContextTCPAddrPort(c, netip.AddrPortFrom(connectivity.GatewayIP, connectivity.TunnelPort))
@@ -625,6 +602,32 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 	closeListener := context.AfterFunc(ctx, func() { _ = listener.Close() })
 	defer closeListener()
 	stop()
+	// Capability negotiated by both authenticated descriptions. Old providers
+	// already expose the echo endpoint; old consumers do not.
+	if !provider || remote.PathHealth {
+		go func() {
+			ticker := time.NewTicker(15 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					duration, e := probePath(ctx)
+					if e != nil {
+						if ctx.Err() == nil {
+							errorMu.Lock()
+							dialError = "加密数据路径无响应，正在重新协商"
+							errorMu.Unlock()
+						}
+						cancel()
+						return
+					}
+					rtt.Store(duration.Nanoseconds())
+				}
+			}
+		}()
+	}
 	publish()
 	// Periodic observations contain counters only; never ICE/TURN secrets.
 	go func() {

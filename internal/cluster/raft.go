@@ -223,6 +223,7 @@ func (n *Node) Status() map[string]any {
 	} else if appliedErr != nil {
 		status["configuration_error"] = appliedErr.Error()
 	}
+	status["transport"] = n.transport.diagnosticSnapshot()
 	status["state_applied_index"] = n.AppliedIndex()
 	return status
 }
