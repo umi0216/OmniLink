@@ -224,6 +224,7 @@ func (s *Switch) readLocal() {
 			return ports[i].ID < ports[j].ID
 		})
 		sent := map[string]bool{}
+		queueDropped := false
 		for _, p := range ports {
 			if sent[p.Owner] || p.ctx.Err() != nil || p.Current() != nil || !p.Allow(f, true) {
 				continue
@@ -233,10 +234,14 @@ func (s *Switch) readLocal() {
 				sent[p.Owner] = true
 			default:
 				s.dropped.Add(1)
+				queueDropped = true
 			}
 			if !multicast {
 				break
 			}
+		}
+		if len(sent) == 0 && !queueDropped {
+			s.dropped.Add(1)
 		}
 	}
 }

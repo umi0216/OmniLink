@@ -151,3 +151,35 @@ func TestSwitchBoundedFloodAndShutdown(t *testing.T) {
 		t.Fatal("closed switch accepted port")
 	}
 }
+
+func TestSwitchCountsDeniedLocalFramesWithoutCountingSuccessfulFallback(t *testing.T) {
+	local, reply, request := newTestEndpoint(), newTestEndpoint(), newTestEndpoint()
+	s, e := NewSwitch(context.Background(), local, []MAC{leftMAC})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	current := func() error { return nil }
+	var allowed atomic.Bool
+	if e = s.Attach(Port{ID: "return", Owner: "peer", MACs: []MAC{rightMAC}, Endpoint: reply, Return: true, Current: current, Allow: func([]byte, bool) bool { return false }}); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.Attach(Port{ID: "request", Owner: "peer", MACs: []MAC{rightMAC}, Endpoint: request, Current: current, Allow: func([]byte, bool) bool { return allowed.Load() }}); e != nil {
+		t.Fatal(e)
+	}
+	f := ethernet(leftMAC, rightMAC, 0x0800, make([]byte, 20))
+	local.in <- f
+	for deadline := time.Now().Add(time.Second); s.Dropped() == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("denied local frame not counted")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	allowed.Store(true)
+	before := s.Dropped()
+	local.in <- f
+	readTestFrame(t, request.out, f)
+	if s.Dropped() != before {
+		t.Fatal("successful fallback counted as dropped")
+	}
+}
