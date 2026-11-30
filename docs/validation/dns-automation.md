@@ -16,6 +16,8 @@
 
 ## 现场边界
 
+指定证书节点已安装统一驱动运行环境；`certbot.timer` 与 `omnilink-dns-recovery.timer` 均为 enabled/active。驱动目录仅由配置证书组件的节点提供，未配置该组件的节点明确返回不可用；节点角色与组件安装不强绑定。
+
 DNS 驱动安装、二进制/源码版本及最终现场结果记录在私有发布清单。未使用用户未提供的 DNS 凭据申请公共 CA 证书；真实域名首次签发和续期需正确的区域权限。HTTPS 合约测试使用临时本地 CA，仅证明 TLS、协议及清理行为，不冒充公网 CA 验证。
 
 本阶段曾发现状态就绪但业务不可用的问题；后续已分别修复 WireGuard 并发握手启动顺序及 TURN TCP 清理阻塞，见[启动回归](wireguard-startup.md)及[原生 WireGuard 验收](native-wireguard.md)。驱动目录仍不作为业务链路验收证据。

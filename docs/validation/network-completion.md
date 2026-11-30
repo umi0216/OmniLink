@@ -5,13 +5,13 @@
 | 范围 | 已有证据 | 专项记录 |
 | --- | --- | --- |
 | DNS 自动化 | 90 个 API 驱动与通用 HTTPS 契约；共享任务、凭据和续期；32 项 Python 回归 | [DNS](dns-automation.md) |
-| 子网与站点 | 双栈原地址互访、缺失回程失败、显式 NAT 恢复；内核源校验及精确连接清理 | [站点互联](site-routing.md) |
+| 子网与站点 | 双栈原地址互访、缺失回程与显式 NAT；切主长连接、助手恢复、撤权及清理 | [站点互联](site-routing.md) |
 | 出口与分流 | 默认/CIDR/UID/DNS 目标选择，已有连接保持源路径，TTL、助手重启、撤权和清理 | [流量选择](traffic-selection.md) |
 | 拓扑与诊断 | 按本机授权展示声明与实际链路；无扫描、无观测不猜测、撤权撤回 | [拓扑](topology.md) |
 | WireGuard | 三设备双栈真实业务、完整 MTU、Leader 切换、撤权、TURN 中断恢复 | [WireGuard](native-wireguard.md) |
 | SSH / Shadowsocks | 独立 Stream、显式 TCP 包适配与实际出口；缺少的协议能力明确拒绝 | [SSH](ssh-transport.md)、[Shadowsocks](shadowsocks-transport.md) |
 | QUIC / IPsec | 独立 Packet、HTTPS 与 TURN 各路径业务；IPsec 在具备 XFRM 的设备运行 | [QUIC](quic-transport.md)、[IPsec](ipsec-transport.md) |
-| Frame | 三设备双域双栈 TCP/UDP 与完整 MTU 通过；故障及持续运行验收进行中 | [二层网络](frame-networks.md) |
+| Frame | 三设备双域双栈、完整 MTU、切主、助手恢复、三种 TURN、伪造/撤权；10 分钟 2,346 次往返零业务错误 | [二层网络](frame-networks.md) |
 
 ## 故障验收边界
 
@@ -22,3 +22,11 @@
 - 平台：当前系统网络管理以 Linux 为执行目标。WSL2 测试内核缺少 XFRM 时，IPsec 明确不可用；不会静默换协议。
 
 现场原始日志、设备清单、配置备份和发布摘要仅保存于开发机忽略目录。最终发布记录须包含配套源码与二进制摘要、逐台结果及故障后的清理确认。
+
+## 发布复验
+
+三个实验节点均运行 `4efc0b3e9b2f837b`，对应代码提交 `7e0d95b`。逐台检查主进程实际可执行文件 SHA-256、磁盘二进制和配套源码版本一致；资源格式为 6，三成员 Raft 保持多数派，原 Packet Mesh 每节点四条会话。
+
+撤回所有本轮站点和二层测试资源后，六个方向、两种地址族的 TCP/UDP 共 24 次业务往返全部通过，接收端核对原始源地址。站点测试接口、namespace 和 nft 规则无残留，助手配置恢复原值。证书节点提供 91 个自动驱动条目，续期与失败任务恢复定时器均启用；其他节点可不配置证书组件。
+
+历史协议专项保留其各自受测版本，最后的部署复验单独对应上述运行版本。验收文档的后续提交不会改变已经核对的二进制和配套源码快照；完整版本及证据摘要保存在私有发布清单。
