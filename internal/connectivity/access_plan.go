@@ -53,6 +53,9 @@ func validSet(values, allowed []string) bool {
 // AccessCapability plans against service semantics, independently of its legacy
 // source kind. The caller must still negotiate both authenticated manifests.
 func AccessCapability(s model.ServiceDefinition, a model.AccessSpec) (string, Requirement, ExecutionCapability, error) {
+	if a.Mode != "dns" && a.DNS != nil {
+		return "", Requirement{}, ExecutionCapability{}, errors.New("DNS settings require DNS access")
+	}
 	if s.Kind == "network" {
 		return nativeAccessCapability(s, a)
 	}
@@ -70,6 +73,32 @@ func AccessCapability(s model.ServiceDefinition, a model.AccessSpec) (string, Re
 	slices.Sort(req.Networks)
 	slices.Sort(req.Families)
 	switch a.Mode {
+	case "dns":
+		if model.ValidateDNSAccess(a.Protocol, a.DNS) != nil || !slices.Equal(req.Networks, []string{"tcp"}) || len(a.Adapters) != 0 {
+			return fail()
+		}
+		upstream := netip.MustParseAddrPort(a.DNS.Upstream)
+		family := "ipv4"
+		if upstream.Addr().Is6() {
+			family = "ipv6"
+		}
+		if !slices.Equal(req.Families, []string{family}) || !s.Exit.Ports.Allows(upstream.Port()) || s.Exit.PublicOnly && !model.PublicAddress(upstream.Addr()) {
+			return fail()
+		}
+		allowed := false
+		for _, host := range s.Exit.Hosts {
+			if host == "*" || host == upstream.Addr().String() {
+				allowed = true
+			}
+		}
+		if !allowed {
+			return fail()
+		}
+		_, cap, _ = LegacyCapability("http")
+		req.Input = Stream
+		// The fixed resolver IP is the authorized target. Its DNS questions and
+		// TLS SNI do not become permission to connect to arbitrary domain targets.
+		return "http", req, cap, nil
 	case "proxy":
 		if (a.Protocol != "http" && a.Protocol != "socks5") || !slices.Equal(req.Networks, []string{"tcp"}) || len(a.Adapters) != 0 {
 			return fail()

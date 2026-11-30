@@ -12,11 +12,12 @@ import (
 )
 
 type bindingChoice struct {
-	ID        string           `json:"id"`
-	Label     string           `json:"label"`
-	Access    model.AccessSpec `json:"access"`
-	Supported bool             `json:"supported"`
-	Reason    string           `json:"reason,omitempty"`
+	ID           string           `json:"id"`
+	Label        string           `json:"label"`
+	Access       model.AccessSpec `json:"access"`
+	Supported    bool             `json:"supported"`
+	Configurable bool             `json:"configurable,omitempty"`
+	Reason       string           `json:"reason,omitempty"`
 }
 type bindingOffer struct {
 	Service model.ServiceDefinition `json:"service"`
@@ -69,6 +70,11 @@ func bindingChoices(state *resourceState, g model.AccessGrant, consumer string) 
 		if err != nil {
 			choices[i].Reason = err.Error()
 		}
+	}
+	if service.Definition.Kind == "egress" && service.Definition.Enabled && g.Enabled && g.Scope != nil && includesStrings(g.Scope.Networks, []string{"tcp"}) && g.Limits.ByPayload[model.Stream] > 0 {
+		// This is a form template, not a successful capability plan. The actual
+		// resolver IP, port and family are checked by the normal preview/save path.
+		choices = append(choices, bindingChoice{ID: "dns", Label: "DNS", Configurable: true, Reason: "需要配置解析上游并预览", Access: model.AccessSpec{Mode: "dns", Protocol: "tls", Listen: "127.0.0.1:11053", Networks: []string{"tcp"}}})
 	}
 	return choices
 }
@@ -127,7 +133,7 @@ func (m *ClientManager) planBinding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, other := range s.disk.Bindings {
-		if other.Enabled && b.Access.Listen != "" && other.Access.Listen == b.Access.Listen {
+		if other.Enabled && model.AccessListenersOverlap(b.Access, other.Access) {
 			httpx.Error(w, 409, errors.New("本机入口已占用"))
 			return
 		}

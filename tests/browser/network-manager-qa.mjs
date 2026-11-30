@@ -4,8 +4,8 @@ import {readFile,mkdir} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 const root=new URL('../../',import.meta.url),files=new Map();
-for(const path of ['shared/route-policy.js','shared/network.js','shared/style.css','console/workspace.css'])files.set('/'+path,await readFile(new URL('internal/webui/static/'+path,root)));
-const server=createServer((req,res)=>{if(files.has(req.url)){res.setHeader('Content-Type',req.url.endsWith('.js')?'application/javascript':'text/css');res.end(files.get(req.url));return;}res.setHeader('Content-Type','text/html');res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/shared/style.css"><link rel="stylesheet" href="/console/workspace.css"><div id="panel"></div><script src="/shared/route-policy.js"></script><script src="/shared/network.js"></script></html>');});
+for(const path of ['shared/dns.js','shared/route-policy.js','shared/network.js','shared/style.css','console/workspace.css'])files.set('/'+path,await readFile(new URL('internal/webui/static/'+path,root)));
+const server=createServer((req,res)=>{if(files.has(req.url)){res.setHeader('Content-Type',req.url.endsWith('.js')?'application/javascript':'text/css');res.end(files.get(req.url));return;}res.setHeader('Content-Type','text/html');res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/shared/style.css"><link rel="stylesheet" href="/console/workspace.css"><div id="panel"></div><script src="/shared/route-policy.js"></script><script src="/shared/dns.js"></script><script src="/shared/network.js"></script></html>');});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const browser=await chromium.launch({headless:true});const page=await browser.newPage({viewport:{width:1100,height:850}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
 try{
@@ -14,7 +14,7 @@ try{
   window.calls=[];window.netStatus={available:true,transactions:[]};window.panel=NetworkManagement.create();
   window.api=async(path,options={})=>{const body=options.body?JSON.parse(options.body):null;calls.push({path,body});
    if(path==='/network')return structuredClone(netStatus);
-   if(path==='/bindings')return{bindings:[{name:'出口 A',enabled:true,consumer:'B',ref:{network:'n',id:'b',revision:'r'},access:{mode:'packet-listener',protocol:'ip',families:['ipv4','ipv6']}}]};
+   if(path==='/bindings')return{bindings:[{name:'出口 A',enabled:true,consumer:'B',ref:{network:'n',id:'b',revision:'r'},access:{mode:'packet-listener',protocol:'ip',families:['ipv4','ipv6']}},...(window.dnsBindings||[])]};
    if(path==='/network/plan')return{id:'plan',request:body};
    if(path==='/network/apply'){netStatus.transactions=[{owner:body.request.owner,applied_revision:'r',transaction:'token',phase:'pending',confirm_before:new Date(Date.now()+60000).toISOString(),owned:body.request.resources}];return netStatus.transactions[0];}
    if(path==='/network/confirm'){netStatus.transactions[0].phase='confirmed';delete netStatus.transactions[0].confirm_before;return netStatus.transactions[0];}
@@ -73,6 +73,10 @@ try{
   const bad=['1.2.3.999','1.2.3.01','2001:db8::1/64','2001:::1','::ffff:c000:201','::/0','8.8.8.8/no','10.0.0.0/8/2'].map(x=>{try{RoutePolicy.parse(x);return false;}catch{return true;}});
   return {good,bad};
  });assert.deepEqual(checks.good,['192.0.2.1/32','2001:db8::1/128','::/128','2001:db8::/32']);assert.ok(checks.bad.every(Boolean));
+ await page.evaluate(async()=>{dnsBindings=[{name:'受管 DNS',enabled:true,consumer:'B',ref:{network:'n',id:'dns-b',revision:'dns-r'},access:{mode:'dns',protocol:'tls',listen:'127.0.0.1:11053',dns:{upstream:'8.8.8.8:853'}}}];netStatus.capabilities.push({kind:'dns',available:true});await panel.refresh();});
+ await page.getByRole('button',{name:'配置接管',exact:true}).click();await page.getByLabel('DNS 接入',{exact:true}).selectOption('0');await page.getByLabel('DNS 账号 UID',{exact:true}).fill('1001');await page.getByRole('button',{name:'预览',exact:true}).click();await page.getByRole('button',{name:'应用',exact:true}).waitFor({state:'visible'});
+ const dns=await page.evaluate(()=>calls.findLast(c=>c.path==='/network/plan').body);assert.equal(dns.owner.binding,'dns-b');assert.deepEqual(dns.resources,[{kind:'dns',id:'dns',spec:{port:11053,uid:1001}}]);assert(dns.kernel_guard);
+ await page.getByLabel('DNS 账号 UID',{exact:true}).fill('1002');assert(await page.getByRole('button',{name:'应用',exact:true}).isDisabled());await page.getByRole('button',{name:'预览',exact:true}).click();await page.locator('[data-dns-apply]:enabled').click();await page.getByRole('button',{name:'确认保留',exact:true}).waitFor();await page.getByRole('button',{name:'确认保留',exact:true}).click();await page.getByRole('button',{name:'撤回',exact:true}).click();
  await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'＋ 配置',exact:true}).click();await page.getByRole('checkbox',{name:/内核守卫/}).scrollIntoViewIfNeeded();await page.screenshot({path:fileURLToPath(new URL('.local/screenshots/network-manager-mobile.png',root)),fullPage:true,animations:'disabled'});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'mobile page overflow');
  await page.getByRole('button',{name:'关闭网络配置'}).click();await page.evaluate(async()=>{netStatus={available:false,transactions:[]};await panel.refresh();});assert.equal(await page.getByRole('button',{name:'＋ 配置',exact:true}).isDisabled(),true);

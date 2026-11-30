@@ -47,7 +47,13 @@ func labelExpression(label []byte) any {
 	if len(indices) == 1 {
 		return indices[0]
 	}
-	return nftObject{"|": indices}
+	// The JSON binary-expression contract takes exactly two operands. Newer
+	// nft versions accept a variadic extension, but deployed 1.0.x rejects it.
+	var expression any = indices[0]
+	for _, index := range indices[1:] {
+		expression = nftObject{"|": []any{expression, index}}
+	}
+	return expression
 }
 func natObjects(s NATSpec, token string) []nftObject {
 	table := natTable(s)

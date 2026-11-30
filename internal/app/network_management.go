@@ -130,6 +130,9 @@ func (m *ClientManager) validateNetworkBinding(r network.Request) error {
 		if err != nil {
 			return err
 		}
+		if b.Access.Mode == "dns" {
+			return validateDNSBindingRequest(r, b)
+		}
 		if b.Access.Mode != "packet-listener" || rule.Sources == nil {
 			return errors.New("需要具有源地址授权的包接入")
 		}

@@ -240,7 +240,7 @@ func (m *ClientManager) bindingAPI(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		for _, other := range next.Bindings {
-			if other.Ref.ID != b.Ref.ID && b.Enabled && other.Enabled && b.Access.Listen != "" && b.Access.Listen == other.Access.Listen {
+			if other.Ref.ID != b.Ref.ID && b.Enabled && other.Enabled && model.AccessListenersOverlap(b.Access, other.Access) {
 				httpx.Error(w, 409, errors.New("listener already bound"))
 				return
 			}
@@ -348,6 +348,9 @@ func validBindingShape(b model.AccessBinding) error {
 		return errors.New("invalid binding identity or profile")
 	}
 	a := b.Access
+	if a.Mode != "dns" && a.DNS != nil {
+		return errors.New("DNS settings require DNS access")
+	}
 	if a.Mode == "mesh" {
 		if a.Protocol != "ip-native" || a.Listen != "" || a.NetworkPlan != "" || len(a.Networks) > 3 || len(a.Families) > 2 || len(a.Adapters) != 1 {
 			return errors.New("invalid Mesh access")
@@ -360,6 +363,13 @@ func validBindingShape(b model.AccessBinding) error {
 		return errors.New("invalid binding listener or network request")
 	}
 	switch a.Mode {
+	case "dns":
+		if err := model.ValidateDNSAccess(a.Protocol, a.DNS); err != nil {
+			return err
+		}
+		if len(a.Adapters) != 0 {
+			return errors.New("DNS access requires native authorized streams")
+		}
 	case "port":
 		if a.Protocol != "tcp" || len(a.Networks)+len(a.Families)+len(a.Adapters) != 0 {
 			return errors.New("invalid port access")

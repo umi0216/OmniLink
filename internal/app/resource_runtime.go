@@ -178,7 +178,7 @@ func (g *Gateway) runtimePeerRules() []PeerRule {
 			}
 			collision := false
 			for _, existing := range out {
-				if existing.Enabled && existing.Consumer == p.Consumer && p.Listen != "" && existing.Listen == p.Listen {
+				if existing.Enabled && existing.Consumer == p.Consumer && peerListenersOverlap(existing, p) {
 					collision = true
 				}
 			}
@@ -260,4 +260,15 @@ func resourceViewFor(s *resourceState, node string) *resourceState {
 		}
 	}
 	return out
+}
+
+func peerListenersOverlap(a, b PeerRule) bool {
+	x, y := model.AccessSpec{Listen: a.Listen}, model.AccessSpec{Listen: b.Listen}
+	if a.Access != nil {
+		x = *a.Access
+	}
+	if b.Access != nil {
+		y = *b.Access
+	}
+	return model.AccessListenersOverlap(x, y)
 }

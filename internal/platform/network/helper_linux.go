@@ -18,6 +18,7 @@ import (
 )
 
 type HelperConfig struct {
+	AllowDNSCapture     bool   `json:"allow_dns_capture,omitempty"`
 	AllowDefaultCapture bool   `json:"allow_default_capture,omitempty"`
 	AllowSiteNAT        bool   `json:"allow_site_nat,omitempty"`
 	AllowSiteRouting    bool   `json:"allow_site_routing,omitempty"`
@@ -71,6 +72,12 @@ func RunHelper(ctx context.Context, c HelperConfig) error {
 			return errors.New("default capture requires kernel guard")
 		}
 		driver.capture = true
+	}
+	if c.AllowDNSCapture {
+		if !c.AllowKernelGuard {
+			return errors.New("DNS capture requires kernel guard")
+		}
+		driver.dnsCapture = true
 	}
 	if c.AllowSiteRouting {
 		if err = driver.EnableSiteRouting(); err != nil {

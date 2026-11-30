@@ -251,6 +251,9 @@ func checkCapturePeers(capture *CaptureSpec, sockets []captureSocket, serviceUID
 }
 
 func (l *Linux) RestoreSafety(ctx context.Context, _ Owner, token string, r Request) error {
+	if _, ok := DNSResource(r.Resources); ok {
+		return l.restoreDNSSafety(ctx, token, r)
+	}
 	if r.Capture == nil {
 		return nil
 	}

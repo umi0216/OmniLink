@@ -224,7 +224,7 @@ func (l *Linux) createNFTObjects(ctx context.Context, objects []nftObject) error
 
 // Canonicalize only known volatile fields and unordered sets. All additional
 // rules, flags, expressions and objects are compared, including rule order.
-func canonicalNFT(data []byte, iface string) (map[string][]string, error) {
+func canonicalNFT(data []byte, iface any) (map[string][]string, error) {
 	var doc struct {
 		Objects []map[string]json.RawMessage `json:"nftables"`
 	}
@@ -293,6 +293,39 @@ func canonicalNFT(data []byte, iface string) (map[string][]string, error) {
 func normalizeNFT(v any) any {
 	switch x := v.(type) {
 	case map[string]any:
+		// nft versions serialize associative label unions either as a binary
+		// tree or a flat list. Normalize only numeric OR operands, preserving
+		// every bit and rejecting all other structural differences as before.
+		if len(x) == 1 {
+			if _, ok := x["|"]; ok {
+				var values []float64
+				var flatten func(any) bool
+				flatten = func(v any) bool {
+					if n, ok := v.(float64); ok {
+						values = append(values, n)
+						return true
+					}
+					m, ok := v.(map[string]any)
+					if !ok || len(m) != 1 {
+						return false
+					}
+					items, ok := m["|"].([]any)
+					if !ok || len(items) < 2 {
+						return false
+					}
+					for _, item := range items {
+						if !flatten(item) {
+							return false
+						}
+					}
+					return true
+				}
+				if flatten(x) {
+					sort.Float64s(values)
+					return map[string]any{"|": values}
+				}
+			}
+		}
 		// nft 1.0.x prints code 0 symbolically even for Echo. Normalize only
 		// these exact protocol/field/value equivalents, never unknown expressions.
 		if match, ok := x["match"].(map[string]any); ok {
@@ -360,7 +393,7 @@ func (l *Linux) inspectGuard(ctx context.Context, token string, r Resource, comp
 	}
 	return l.inspectNFTObjects(ctx, guardTable(s), s.Interface, guardObjects(s, token, l.uid), complete)
 }
-func (l *Linux) inspectNFTObjects(ctx context.Context, table, iface string, objects []nftObject, complete bool) error {
+func (l *Linux) inspectNFTObjects(ctx context.Context, table string, iface any, objects []nftObject, complete bool) error {
 	exists, e := l.nftTableExists(ctx, table)
 	if e != nil {
 		return e
@@ -391,6 +424,9 @@ func (l *Linux) inspectNFTObjects(ctx context.Context, table, iface string, obje
 }
 
 func (l *Linux) RenewGuard(ctx context.Context, _ Owner, token string, r Resource, until time.Time) error {
+	if r.Kind == DNS {
+		return l.renewDNS(ctx, token, r, until)
+	}
 	if e := l.inspectGuard(ctx, token, r, true); e != nil {
 		return e
 	}
@@ -408,6 +444,21 @@ func (l *Linux) RenewGuard(ctx context.Context, _ Owner, token string, r Resourc
 
 func (l *Linux) Quiesce(ctx context.Context, _ Owner, token string, attempted []Resource) error {
 	for _, r := range attempted {
+		if r.Kind == DNS {
+			if err := l.inspectDNS(ctx, token, r, false); err != nil {
+				return err
+			}
+			exists, err := l.nftTableExists(ctx, dnsTable)
+			if err != nil {
+				return err
+			}
+			if exists {
+				if err = l.renewDNS(ctx, token, r, time.Time{}); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if r.Kind != Firewall {
 			continue
 		}

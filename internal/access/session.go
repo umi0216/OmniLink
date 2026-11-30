@@ -23,20 +23,55 @@ type Session struct {
 }
 
 func (s *Session) Listen() (net.Listener, error) {
+	if err := s.validateListener(); err != nil {
+		return nil, err
+	}
+	if s.Spec.Mode == "dns" {
+		return listenDNSStreams(s.Spec.Listen)
+	}
+	return net.Listen("tcp", s.Spec.Listen)
+}
+func (s *Session) validateListener() error {
 	host, port, err := net.SplitHostPort(s.Spec.Listen)
 	ip := net.ParseIP(host)
 	n, e := strconv.Atoi(port)
 	if err != nil || e != nil || ip == nil || !ip.IsLoopback() || n < 1024 || n > 65535 || s.Spec.NetworkPlan != "" {
-		return nil, errors.New("invalid local access listener")
+		return errors.New("invalid local access listener")
 	}
-	if s.Spec.Mode != "proxy" && s.Spec.Mode != "packet-listener" {
-		return nil, errors.New("unsupported access mode")
+	if s.Spec.Mode != "proxy" && s.Spec.Mode != "packet-listener" && s.Spec.Mode != "dns" {
+		return errors.New("unsupported access mode")
 	}
-	return net.Listen("tcp", s.Spec.Listen)
+	if s.Spec.Mode == "dns" {
+		return model.ValidateDNSAccess(s.Spec.Protocol, s.Spec.DNS)
+	}
+	return nil
+}
+func (s *Session) ListenDNSPacket() (*DNSPackets, error) {
+	if s.Spec.Mode != "dns" {
+		return nil, errors.New("DNS UDP listener requires DNS access")
+	}
+	if err := s.validateListener(); err != nil {
+		return nil, err
+	}
+	return listenDNSPackets(s.Spec.Listen)
+}
+func (s *Session) dnsClient() *DNSClient {
+	return &DNSClient{Protocol: s.Spec.Protocol, Config: *s.Spec.DNS, Dial: s.DialFlow}
+}
+func (s *Session) ServeDNSUDP(ctx context.Context, c *DNSPackets) error {
+	if s.Spec.Mode != "dns" || s.Spec.DNS == nil {
+		return errors.New("DNS access unavailable")
+	}
+	return c.serve(ctx, s.dnsClient())
 }
 func (s *Session) Handle(ctx context.Context, c net.Conn) {
 	defer c.Close()
 	switch s.Spec.Mode {
+	case "dns":
+		if s.Spec.DNS == nil {
+			return
+		}
+		s.dnsClient().HandleTCP(ctx, c)
 	case "proxy":
 		if s.DialFlow == nil || (s.Spec.Protocol != "http" && s.Spec.Protocol != "socks5") {
 			return

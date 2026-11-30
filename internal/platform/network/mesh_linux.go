@@ -69,6 +69,13 @@ func (l *Linux) checkMeshPhysical(ctx context.Context, r Request) error {
 	return nil
 }
 func (l *Linux) CheckRenewal(ctx context.Context, r Request) error {
+	if res, ok := DNSResource(r.Resources); ok {
+		s, err := spec[DNSSpec](res)
+		if err != nil {
+			return err
+		}
+		return l.checkDNSListeners(ctx, s)
+	}
 	for _, res := range r.Resources {
 		if res.Kind == Forwarding {
 			s, err := spec[ForwardingSpec](res)

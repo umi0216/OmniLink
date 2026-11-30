@@ -51,6 +51,12 @@ func (m *ClientManager) prepareKernelGuard(r network.Request, fill bool) (networ
 	if e != nil {
 		return r, time.Time{}, e
 	}
+	if b.Access.Mode == "dns" {
+		if e = validateDNSBindingRequest(r, b); e != nil {
+			return r, time.Time{}, e
+		}
+		return r, now.Add(min(remaining, network.MaxGuardLease)), nil
+	}
 	if b.Access.Mode != "packet-listener" || rule.Sources == nil {
 		return r, time.Time{}, errors.New("内核守卫需要获准的包接入")
 	}

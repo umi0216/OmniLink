@@ -136,7 +136,7 @@ func (m *Transactions) Renew(ctx context.Context, req GuardLease) error {
 	}
 	if d, ok := m.driver.(interface {
 		CheckRenewal(context.Context, Request) error
-	}); ok {
+	}); ok && !until.IsZero() {
 		if err := d.CheckRenewal(ctx, t.Request); err != nil {
 			return err
 		}
@@ -148,7 +148,7 @@ func (m *Transactions) Renew(ctx context.Context, req GuardLease) error {
 	}
 	found := false
 	for _, r := range t.Request.Resources {
-		if r.Kind != Firewall {
+		if r.Kind != Firewall && r.Kind != DNS {
 			continue
 		}
 		found = true
@@ -164,7 +164,7 @@ func (m *Transactions) Renew(ctx context.Context, req GuardLease) error {
 
 func GuardResources(resources []Resource) bool {
 	for _, r := range resources {
-		if r.Kind == Firewall {
+		if r.Kind == Firewall || r.Kind == DNS {
 			return true
 		}
 	}

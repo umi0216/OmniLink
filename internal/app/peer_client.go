@@ -638,6 +638,15 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 	defer listener.Close()
 	closeListener := context.AfterFunc(ctx, func() { _ = listener.Close() })
 	defer closeListener()
+	if localAccess != nil && localAccess.Spec.Mode == "dns" {
+		udp, e := localAccess.ListenDNSPacket()
+		if e != nil {
+			return errors.New("DNS UDP 入口无法监听")
+		}
+		done := make(chan struct{})
+		go func() { defer close(done); _ = localAccess.ServeDNSUDP(ctx, udp); cancel() }()
+		defer func() { cancel(); udp.Close(); <-done }()
+	}
 	stop()
 	// Capability negotiated by both authenticated descriptions. Old providers
 	// already expose the echo endpoint; old consumers do not.

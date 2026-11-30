@@ -31,6 +31,7 @@ type Linux struct {
 	siteRouting bool
 	siteNAT     bool
 	capture     bool
+	dnsCapture  bool
 }
 
 var interfaceName = regexp.MustCompile(`^ol-[a-z0-9-]{1,12}$`)
@@ -47,7 +48,7 @@ func NewLinux(uid int) (*Linux, error) {
 }
 func (l *Linux) Capabilities(context.Context) []Capability {
 	_, err := os.Stat("/dev/net/tun")
-	return []Capability{{Kind: TUN, Available: err == nil}, {Kind: TAP, Available: err == nil}, {Kind: Route, Available: true}, {Kind: Rule, Available: true}, {Kind: Firewall, Available: l.nft != "", Reason: guardReason(l.nft)}, {Kind: Forwarding, Available: l.siteRouting, Reason: "scoped physical interface forwarding"}, {Kind: NAT, Available: l.siteNAT, Reason: "scoped LAN masquerade; exact owned conntrack cleanup"}, {Kind: Kind("capture"), Available: l.capture, Reason: "dual-stack local default capture with explicit management bypass"}, {Kind: DNS, Reason: "not implemented"}}
+	return []Capability{{Kind: TUN, Available: err == nil}, {Kind: TAP, Available: err == nil}, {Kind: Route, Available: true}, {Kind: Rule, Available: true}, {Kind: Firewall, Available: l.nft != "", Reason: guardReason(l.nft)}, {Kind: Forwarding, Available: l.siteRouting, Reason: "scoped physical interface forwarding"}, {Kind: NAT, Available: l.siteNAT, Reason: "scoped LAN masquerade; exact owned conntrack cleanup"}, {Kind: Kind("capture"), Available: l.capture, Reason: "dual-stack local default capture with explicit management bypass"}, {Kind: DNS, Available: l.dnsCapture, Reason: "dual-stack local DNS capture; expiring authorization"}}
 }
 func spec[T any](r Resource) (T, error) {
 	var s T
@@ -72,6 +73,15 @@ func privateTable(n int) bool { return n >= 20000 && n <= 29999 }
 func (l *Linux) Validate(r Request) error {
 	if err := ValidateRequest(r); err != nil {
 		return err
+	}
+	if res, ok := DNSResource(r.Resources); ok {
+		if !l.dnsCapture || l.nft == "" {
+			return errors.New("DNS capture requires explicit helper opt-in")
+		}
+		if _, err := spec[DNSSpec](res); err != nil {
+			return err
+		}
+		return ValidateDNSRequest(r, l.uid)
 	}
 	if err := l.validateCapture(r); err != nil {
 		return err
@@ -313,6 +323,9 @@ func (l *Linux) Validate(r Request) error {
 }
 func (l *Linux) Keys(r Request) []string {
 	keys := []string{}
+	if _, ok := DNSResource(r.Resources); ok {
+		keys = append(keys, "dns:local-port53")
+	}
 	if r.Capture != nil {
 		keys = append(keys, "capture:local-default")
 	}
@@ -486,6 +499,26 @@ func (l *Linux) Check(ctx context.Context, r Request) error {
 	if e := l.Validate(r); e != nil {
 		return e
 	}
+	if res, ok := DNSResource(r.Resources); ok {
+		exists, err := l.nftTableExists(ctx, dnsTable)
+		if err != nil {
+			return err
+		}
+		if exists {
+			return errors.New("DNS capture already exists")
+		}
+		s, _ := spec[DNSSpec](res)
+		if err := l.checkDNSListeners(ctx, s); err != nil {
+			return err
+		}
+		var commands []nftObject
+		for _, object := range dnsObjects(s, "plan-only", l.uid) {
+			commands = append(commands, nftObject{"add": object})
+		}
+		input, _ := json.Marshal(nftObject{"nftables": commands})
+		_, err = l.nftRun(ctx, input, "-c", "-j", "-f", "-")
+		return err
+	}
 	if err := l.checkCaptureManagement(ctx, r); err != nil {
 		return err
 	}
@@ -610,6 +643,12 @@ func (l *Linux) ruleArgs(action string, s RuleSpec) []string {
 func (l *Linux) Create(ctx context.Context, _ Owner, token string, r Resource) error {
 	run := func(args ...string) error { _, e := l.run(ctx, args...); return e }
 	switch r.Kind {
+	case DNS:
+		s, err := spec[DNSSpec](r)
+		if err != nil {
+			return err
+		}
+		return l.createNFTObjects(ctx, dnsObjects(s, token, l.uid))
 	case NAT:
 		s, err := spec[NATSpec](r)
 		if err != nil {
@@ -775,6 +814,8 @@ func (l *Linux) ruleMatches(x ruleRecord, s RuleSpec) bool {
 }
 func (l *Linux) inspect(ctx context.Context, token string, r Resource, complete bool) error {
 	switch r.Kind {
+	case DNS:
+		return l.inspectDNS(ctx, token, r, complete)
 	case NAT:
 		s, err := spec[NATSpec](r)
 		if err != nil {
@@ -895,6 +936,9 @@ func (l *Linux) Verify(ctx context.Context, _ Owner, token string, r Resource) e
 	return l.inspect(ctx, token, r, true)
 }
 func (l *Linux) Remove(ctx context.Context, _ Owner, token string, r Resource) error {
+	if r.Kind == DNS {
+		return l.removeDNS(ctx, token, r)
+	}
 	if r.Kind == NAT {
 		return l.removeNAT(ctx, token, r)
 	}
