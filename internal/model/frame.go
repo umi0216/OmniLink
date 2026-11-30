@@ -37,6 +37,7 @@ type FrameAuthorization struct {
 	Allocations []ResourceRef `json:"allocations"`
 }
 type FramePolicy struct {
+	Families     []string           `json:"families"`
 	Targets      FrameAuthorization `json:"targets"`
 	Networks     []string           `json:"networks"`
 	Ports        PortSet            `json:"ports"`
@@ -98,6 +99,14 @@ func (p FramePolicy) Validate() error {
 			return errors.New("invalid frame ownership references")
 		}
 		seen[ref] = true
+	}
+	if len(p.Families) == 0 || len(p.Families) > 2 {
+		return errors.New("frame address families required")
+	}
+	for i, f := range p.Families {
+		if !slices.Contains([]string{"ipv4", "ipv6"}, f) || slices.Contains(p.Families[:i], f) {
+			return errors.New("invalid frame family")
+		}
 	}
 	if len(p.Networks) == 0 || len(p.Networks) > 3 {
 		return errors.New("frame IP protocols required")

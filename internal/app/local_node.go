@@ -32,6 +32,12 @@ func (g *Gateway) localNodeAPI(w http.ResponseWriter, r *http.Request) {
 			g.local.topologyAPI(w, r)
 			return
 		}
+	case "frames":
+		if r.Method == "GET" || r.Method == "POST" {
+			r.SetPathValue("operation", r.PathValue("id"))
+			g.local.framesAPI(w, r)
+			return
+		}
 	case "mesh":
 		if r.Method == "GET" || r.Method == "POST" {
 			r.SetPathValue("operation", r.PathValue("id"))

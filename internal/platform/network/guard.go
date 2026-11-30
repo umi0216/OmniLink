@@ -13,6 +13,7 @@ import (
 // editor. The application derives it from a current Grant and explicit routes.
 // Return traffic additionally requires a matching conntrack reply.
 type GuardSpec struct {
+	Frame        *FrameGate   `json:"frame,omitempty"`
 	Capture      *CaptureSpec `json:"capture,omitempty"`
 	PublicOnly   bool         `json:"public_only,omitempty"`
 	PostDNAT     bool         `json:"post_dnat,omitempty"`
@@ -47,12 +48,15 @@ func GuardPolicies(s GuardSpec) []GuardSpec {
 	return out
 }
 func ValidateGuard(s GuardSpec) error {
+	if s.Frame != nil {
+		return validateFrameGate(s)
+	}
 	if len(s.Policies) > 0 {
 		if s.Capture != nil || s.PublicOnly || s.Interface == "" || len(s.Policies) > 64 || s.Direction != "" || len(s.Sources)+len(s.Destinations)+len(s.Networks)+len(s.Ports) != 0 {
 			return errors.New("invalid aggregate guard")
 		}
 		for _, p := range s.Policies {
-			if p.Capture != nil || p.Interface != "" || p.Forwarding != nil || p.PostDNAT || len(p.Policies) > 0 {
+			if p.Frame != nil || p.Capture != nil || p.Interface != "" || p.Forwarding != nil || p.PostDNAT || len(p.Policies) > 0 {
 				return errors.New("nested kernel policy denied")
 			}
 			p.Interface = s.Interface

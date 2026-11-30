@@ -358,6 +358,12 @@ func validBindingShape(b model.AccessBinding) error {
 	if a.Mode != "dns" && a.DNS != nil {
 		return errors.New("DNS settings require DNS access")
 	}
+	if a.Mode == "frame" {
+		if a.Protocol != "ethernet" || a.Listen != "" || a.NetworkPlan != "" || len(a.Adapters) != 0 || len(a.Networks) == 0 || len(a.Networks) > 3 || len(a.Families) == 0 || len(a.Families) > 2 {
+			return errors.New("invalid Frame access")
+		}
+		return nil
+	}
 	if a.Mode == "mesh" {
 		if a.Protocol != "ip-native" || a.Listen != "" || a.NetworkPlan != "" || len(a.Networks) > 3 || len(a.Families) > 2 || (b.Profile == connectivity.StreamWireGuardProfile && len(a.Adapters) != 1) {
 			return errors.New("invalid Mesh access")

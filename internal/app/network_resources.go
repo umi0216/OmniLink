@@ -9,13 +9,16 @@ import (
 )
 
 func serviceFlowPolicy(s model.ServiceDefinition) *model.ExitPolicy {
+	if s.Frame != nil {
+		return &model.ExitPolicy{Networks: s.Frame.Networks, Families: s.Frame.Families}
+	}
 	if s.Network != nil {
 		return &model.ExitPolicy{Networks: s.Network.Networks, Families: s.Network.Families()}
 	}
 	return s.Exit
 }
 func serviceScopeWithin(s model.ServiceDefinition, scope *model.FlowScope) bool {
-	return scopeWithin(serviceFlowPolicy(s), scope) && (s.Network == nil || !scope.DomainTarget)
+	return scopeWithin(serviceFlowPolicy(s), scope) && ((s.Network == nil && s.Frame == nil) || !scope.DomainTarget)
 }
 func (s *resourceState) networkTargetPolicy(def model.ServiceDefinition, live bool) (model.SourcePolicy, error) {
 	if s.Schema < 5 || def.Network == nil {

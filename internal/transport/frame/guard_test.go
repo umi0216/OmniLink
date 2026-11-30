@@ -22,7 +22,7 @@ func guardFixture(t *testing.T, rate int) (*Guard, *bool) {
 	}
 	a, b := makePolicy("a", "02:00:00:00:00:01", "10.42.0.1/32", "fd42::1/128"), makePolicy("b", "02:00:00:00:00:02", "10.42.0.2/32", "fd42::2/128")
 	valid := true
-	g, e := NewGuard(a, b, model.FramePolicy{Targets: model.FrameAuthorization{Domain: domain.Ref, Allocations: []model.ResourceRef{b.Sources[0].Allocation.Ref}}, Networks: []string{"tcp", "udp", "icmp"}, Ports: model.PortSet{Values: []uint16{8080}}, BroadcastPPS: rate}, func() error {
+	g, e := NewGuard(a, b, model.FramePolicy{Families: []string{"ipv4", "ipv6"}, Targets: model.FrameAuthorization{Domain: domain.Ref, Allocations: []model.ResourceRef{b.Sources[0].Allocation.Ref}}, Networks: []string{"tcp", "udp", "icmp"}, Ports: model.PortSet{Values: []uint16{8080}}, BroadcastPPS: rate}, func() error {
 		if !valid {
 			return errors.New("revoked")
 		}

@@ -1,6 +1,7 @@
 'use strict';
 const nodeServices=ResourceServices.create();
 const nodeMesh=MeshControl.create();
+const nodeFrames=FrameControl.create();
 const nodeTopology=TopologyControl.create();
 const nodeNetwork=NetworkManagement.create();
 const $=s=>document.querySelector(s);let csrf='',joining=false;
@@ -8,7 +9,7 @@ async function api(path,options={}){
  const method=options.method||'GET';const response=await fetch('/api'+path,{credentials:'same-origin',...options,headers:{'Content-Type':'application/json',...(method!=='GET'?{'X-CSRF-Token':csrf}:{}),...options.headers}});
  const data=await response.json();if(!response.ok){if(response.status===401&&path!=='/login')showLogin();throw new Error(data.error||'请求失败');}return data;
 }
-function showLogin(){nodeTopology.unmount();nodeMesh.unmount();nodeNetwork.unmount();nodeServices.unmount();$('#client-login').hidden=false;$('#client-main').hidden=true;$('#client-logout').hidden=true;}
+function showLogin(){nodeTopology.unmount();nodeMesh.unmount();nodeFrames.unmount();nodeNetwork.unmount();nodeServices.unmount();$('#client-login').hidden=false;$('#client-main').hidden=true;$('#client-logout').hidden=true;}
 function showMain(){$('#client-login').hidden=true;$('#client-main').hidden=false;$('#client-logout').hidden=false;}
 function displayTime(value){return !value||value.startsWith('0001')?'尚未连接':new Date(value).toLocaleString('zh-CN',{hour12:false});}
 async function refresh(){
@@ -19,6 +20,7 @@ async function refresh(){
   $('#client-actions').hidden=!s.joined;$('#client-join-card').hidden=s.joined;
   nodeTopology.mount($('#node-topology'),nodeResourceAPI);
   nodeMesh.mount($('#node-mesh'),nodeResourceAPI);
+ nodeFrames.mount($('#node-frames'),nodeResourceAPI);
   nodeNetwork.mount($('#node-network'),api);
   nodeServices.mount($('#node-services'),{local_node:{available:true,joined:s.joined,id:s.node_id,name:s.name},nodes:[]},nodeResourceAPI);
  }catch(e){$('#client-action-error').textContent=e.message;}

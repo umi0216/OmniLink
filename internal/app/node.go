@@ -48,6 +48,9 @@ func (m *ClientManager) capabilities() NodeCapabilities {
 }
 func (m *ClientManager) serviceEnabled(s TCPService) bool {
 	c := m.capabilities()
+	if s.Kind == "frame" && !m.roles.Has("bridge") {
+		return false
+	}
 	if (s.Kind == "network-exit" || s.Kind == "network") && !m.roles.Has("router") {
 		return false
 	}
@@ -73,6 +76,9 @@ func (m *ClientManager) peerReport() peerReport {
 	r.ExecutionCapabilities = append(r.ExecutionCapabilities, dual, connectivity.DualStackTCPCapability())
 	if m.config.NetworkSocket != "" {
 		r.ExecutionCapabilities = append(r.ExecutionCapabilities, connectivity.NativePacketCapability(), connectivity.NativeWireGuardCapability(), connectivity.NativeQUICCapability())
+	}
+	if m.config.NetworkSocket != "" && m.roles.Has("bridge") {
+		r.ExecutionCapabilities = append(r.ExecutionCapabilities, connectivity.FrameQUICCapability())
 	}
 	if m.ipsecAvailable.Load() {
 		r.ExecutionCapabilities = append(r.ExecutionCapabilities, connectivity.NativeIPsecCapability())

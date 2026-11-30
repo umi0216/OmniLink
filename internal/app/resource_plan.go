@@ -71,10 +71,12 @@ func (g *Gateway) declaredService(p PeerRule) (model.Service, bool) {
 	return model.Service{}, false
 }
 func (g *Gateway) bindExecution(p *PeerRule) error {
-	if (p.Protocol == "ip" || p.Protocol == "route") || p.Access != nil && (p.Access.Mode == "packet-listener" || p.Access.Mode == "mesh") {
+	if (p.Protocol == "ip" || p.Protocol == "route") || p.Access != nil && (p.Access.Mode == "packet-listener" || p.Access.Mode == "mesh" || p.Access.Mode == "frame") {
 		return errors.New("packet access requires published address-authorized resources")
 	}
 	p.Sources = nil
+	p.FrameSources = nil
+	p.FrameTargets = nil
 	s, ok := g.declaredService(*p)
 	if !ok {
 		return errors.New("service unavailable")
@@ -141,6 +143,9 @@ func executionDigest(network string, p PeerRule) string {
 				parts = append(parts, p.Targets)
 			}
 		}
+		if p.FrameSources != nil {
+			parts = append(parts, p.FrameSources, p.FrameTargets)
+		}
 		return model.Digest(parts)
 	}
 	if p.Access == nil {
@@ -158,6 +163,24 @@ func executionDigest(network string, p PeerRule) string {
 	}{connectivity.PlanDigest(network, p.ID, p.Revision, p.Provider, p.Consumer, *p.Execution), p.ServicePolicy, p.Access})
 }
 func validateExecution(p PeerRule) error {
+	frameAccess := p.Protocol == "ethernet" || p.Access != nil && p.Access.Mode == "frame"
+	if frameAccess {
+		if p.ResourceGrant == nil || p.ResourceGrant.Schema != 3 || p.ServicePolicy == nil || p.ServicePolicy.Frame == nil {
+			return errors.New("frame grant required")
+		}
+		if e := verifyFramePolicy(p.ResourceGrant.Ref.Network, p.Consumer, p.ResourceGrant.FrameSources, p.FrameSources); e != nil {
+			return e
+		}
+		if e := verifyFramePolicy(p.ResourceGrant.Ref.Network, p.Provider, &p.ServicePolicy.Frame.Targets, p.FrameTargets); e != nil {
+			return e
+		}
+		if p.FrameSources.Domain.Ref != p.FrameTargets.Domain.Ref || p.ResourceGrant.Limits.ByPayload[model.Frame] < 1 {
+			return errors.New("frame domain or budget mismatch")
+		}
+	} else if p.FrameSources != nil || p.FrameTargets != nil {
+		return errors.New("unexpected frame ownership")
+	}
+
 	packetAccess := (p.Protocol == "ip" || p.Protocol == "route") || p.Access != nil && (p.Access.Mode == "packet-listener" || p.Access.Mode == "mesh")
 	if packetAccess {
 		if p.ResourceGrant == nil || p.ResourceGrant.Schema != 2 || p.Sources == nil {

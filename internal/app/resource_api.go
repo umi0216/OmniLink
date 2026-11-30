@@ -146,6 +146,11 @@ func (g *Gateway) publishService(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		if def.Frame != nil {
+			if _, e := s.frameTargetPolicy(def, true); e != nil {
+				return e
+			}
+		}
 		if def.Network != nil {
 			if _, err := s.networkTargetPolicy(def, true); err != nil {
 				return err
@@ -178,12 +183,13 @@ func resourceNodeKnown(d DiskState, id string) bool {
 }
 
 type grantRequest struct {
-	Sources  *model.SourceAuthorization `json:"sources,omitempty"`
-	ID       string                     `json:"request_id"`
-	Service  model.ResourceRef          `json:"service"`
-	Consumer string                     `json:"consumer"`
-	Scope    *model.FlowScope           `json:"scope,omitempty"`
-	Limits   model.ResourceLimits       `json:"limits"`
+	FrameSources *model.FrameAuthorization  `json:"frame_sources,omitempty"`
+	Sources      *model.SourceAuthorization `json:"sources,omitempty"`
+	ID           string                     `json:"request_id"`
+	Service      model.ResourceRef          `json:"service"`
+	Consumer     string                     `json:"consumer"`
+	Scope        *model.FlowScope           `json:"scope,omitempty"`
+	Limits       model.ResourceLimits       `json:"limits"`
 }
 
 func defaultGrantLimits() model.ResourceLimits {
@@ -197,6 +203,9 @@ func createResourceGrant(s *resourceState, in grantRequest) (model.AccessGrant, 
 	limits := in.Limits
 	if limits.Sessions == 0 && len(limits.ByPayload) == 0 {
 		limits = defaultGrantLimits()
+		if v.Definition.Frame != nil {
+			limits = model.ResourceLimits{Sessions: 8, ByPayload: map[model.Payload]int{model.Frame: 8}}
+		}
 		if v.Definition.Network != nil {
 			limits = model.ResourceLimits{Sessions: 8, ByPayload: map[model.Payload]int{model.Packet: 8}}
 		}
@@ -207,7 +216,7 @@ func createResourceGrant(s *resourceState, in grantRequest) (model.AccessGrant, 
 	scope := in.Scope
 	if policy := serviceFlowPolicy(v.Definition); policy != nil {
 		if scope == nil {
-			scope = &model.FlowScope{Networks: append([]string(nil), policy.Networks...), Families: append([]string(nil), policy.Families...), DomainTarget: v.Definition.Network == nil}
+			scope = &model.FlowScope{Networks: append([]string(nil), policy.Networks...), Families: append([]string(nil), policy.Families...), DomainTarget: v.Definition.Network == nil && v.Definition.Frame == nil}
 		}
 		if !serviceScopeWithin(v.Definition, scope) {
 			return model.AccessGrant{}, errors.New("grant exceeds service capabilities")
@@ -228,6 +237,21 @@ func createResourceGrant(s *resourceState, in grantRequest) (model.AccessGrant, 
 	}
 	ref := model.ResourceRef{Network: s.Network, ID: resourceRefID(s.Network, "grant", in.ID), Revision: model.Digest(in)}
 	schema := 1
+	if v.Definition.Frame != nil {
+		if in.FrameSources == nil || in.Sources != nil || in.FrameSources.Domain != v.Definition.Frame.Targets.Domain || limits.ByPayload[model.Frame] < 1 {
+			return model.AccessGrant{}, errors.New("frame grant source and budget required")
+		}
+		if _, e := s.frameTargetPolicy(v.Definition, true); e != nil {
+			return model.AccessGrant{}, e
+		}
+		if _, e := s.frameSources(in.Consumer, in.FrameSources, true); e != nil {
+			return model.AccessGrant{}, e
+		}
+		schema = 3
+	} else if in.FrameSources != nil {
+		return model.AccessGrant{}, errors.New("unexpected frame grant")
+	}
+
 	if in.Sources != nil {
 		if s.Schema < 2 || (v.Definition.Kind != "egress" && v.Definition.Kind != "network") {
 			return model.AccessGrant{}, errors.New("source authorization requires address schema 2")
@@ -241,7 +265,7 @@ func createResourceGrant(s *resourceState, in grantRequest) (model.AccessGrant, 
 		}
 		schema = 2
 	}
-	return model.AccessGrant{Sources: in.Sources, Schema: schema, Ref: ref, Service: in.Service, Provider: v.Definition.Owner, Consumer: in.Consumer, Enabled: true, Limits: limits, Scope: scope, Provenance: "published"}, nil
+	return model.AccessGrant{FrameSources: in.FrameSources, Sources: in.Sources, Schema: schema, Ref: ref, Service: in.Service, Provider: v.Definition.Owner, Consumer: in.Consumer, Enabled: true, Limits: limits, Scope: scope, Provenance: "published"}, nil
 }
 func (g *Gateway) grantResources(w http.ResponseWriter, r *http.Request) {
 	if err := g.resourceWrites(); err != nil {

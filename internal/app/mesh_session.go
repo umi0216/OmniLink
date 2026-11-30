@@ -36,21 +36,24 @@ func (m *ClientManager) nativeGuard(p PeerRule) *packet.NativeGuard {
 	})
 }
 func (m *ClientManager) nativeBudget(p PeerRule) (func(), error) {
+	return m.payloadBudget(p, model.Packet)
+}
+func (m *ClientManager) payloadBudget(p PeerRule, payload model.Payload) (func(), error) {
 	pc := m.peering
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
 	if pc.budgets == nil {
 		pc.budgets = map[string]*budget.Pool{}
 	}
-	service := "native:" + p.Provider + ":" + p.Service
-	grant := "native-grant:" + model.Digest(p.ResourceGrant.Ref)
+	service := string(payload) + ":" + p.Provider + ":" + p.Service
+	grant := string(payload) + "-grant:" + model.Digest(p.ResourceGrant.Ref)
 	if pc.budgets[service] == nil {
-		pc.budgets[service] = budget.New(model.ResourceLimits{Sessions: 128, ByPayload: map[model.Payload]int{model.Packet: 128}})
+		pc.budgets[service] = budget.New(model.ResourceLimits{Sessions: 128, ByPayload: map[model.Payload]int{payload: 128}})
 	}
 	if pc.budgets[grant] == nil {
 		pc.budgets[grant] = budget.New(p.ResourceGrant.Limits)
 	}
-	return budget.Group{pc.budgets[service], pc.budgets[grant]}.Acquire(model.Packet)
+	return budget.Group{pc.budgets[service], pc.budgets[grant]}.Acquire(payload)
 }
 func (m *ClientManager) serveNative(ctx context.Context, c net.Conn, p PeerRule, provider bool) error {
 	return m.serveNativeEndpoint(ctx, packet.NewStream(stream.Guard(ctx, c, func() error { return m.nativeCurrent(p) }, nil)), p, provider)

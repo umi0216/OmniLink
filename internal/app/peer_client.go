@@ -426,7 +426,7 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 	description := connectivity.Description{PublicKey: key.Public()}
 	var sshKey *connectivity.SSHKey
 	var quicKey *connectivity.QUICKey
-	if peerProfile(rule) == connectivity.NativeQUICProfile {
+	if peerProfile(rule) == connectivity.NativeQUICProfile || peerProfile(rule) == connectivity.FrameQUICProfile {
 		quicKey, err = connectivity.NewQUICKey()
 		if err != nil {
 			return err
@@ -599,6 +599,9 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 		return &connectivity.Path{ID: key.Public()[:16], Carrier: "HTTPS", Security: security, Kind: "gateway-relay", ConnectedAt: since, BytesSent: relay.sent.Load(), BytesReceived: relay.received.Load()}
 	}
 	if quicKey != nil {
+		if peerProfile(rule) == connectivity.FrameQUICProfile {
+			return m.serveFrameQUIC(ctx, setup, stop, rule, provider, datagrams, quicKey, remote.ProtocolKey, observe)
+		}
 		return m.serveNativeQUIC(ctx, setup, stop, rule, provider, datagrams, quicKey, remote.ProtocolKey, observe)
 	}
 	if ipsecProfile {

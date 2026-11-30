@@ -6,7 +6,7 @@
 
 | 字段 | 含义 |
 | --- | --- |
-| `roles` | 本机启用的能力：`controller`、`coordinator`、`gateway`、`relay`、`router`、`agent`；`bridge` 明确拒绝，尚未实现 |
+| `roles` | 本机启用的能力：`controller`、`coordinator`、`gateway`、`relay`、`router`、`agent`、`bridge`；`bridge` 的受管 TAP/VXLAN 接入边界见 [二层架构](../architecture/frame-network.md) |
 | `cluster` | 可选的 Raft 副本配置；不存在时不参加投票或日志复制 |
 | `plane.mode` | `local` 单机权威、`raft` 共识权威、`remote` 非 Raft 节点订阅策略 |
 | `plane.peers` | 独立的身份信任与角色目录；包括内部 HTTPS 地址、公钥、证书指纹及可选发现地址 |

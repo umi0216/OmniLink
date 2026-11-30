@@ -46,6 +46,12 @@ func (p *peerClient) checkGrantLocked(rule PeerRule) error {
 	if rule.Sources != nil && !time.Now().Before(rule.Sources.ExpiresAt) {
 		return errors.New("source authorization expired")
 	}
+	if rule.FrameSources != nil && !time.Now().Before(rule.FrameSources.ExpiresAt) {
+		return errors.New("frame source authorization expired")
+	}
+	if rule.FrameTargets != nil && !time.Now().Before(rule.FrameTargets.ExpiresAt) {
+		return errors.New("frame target authorization expired")
+	}
 	current, ok := p.rules[rule.ID]
 	if !ok || !current.Enabled || current.Revision != rule.Revision || current.Provider != rule.Provider || current.Consumer != rule.Consumer || current.Service != rule.Service || current.Protocol != rule.Protocol {
 		return errors.New("service grant revoked or replaced")

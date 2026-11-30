@@ -63,6 +63,7 @@ type ClientManager struct {
 	domainCache      *routing.Cache
 	domainCacheError error
 	native           *nativeMesh
+	frames           *frameNetworks
 	bindings         *bindingStore
 	// Process-local dial dependency; never configurable over the node API.
 	exitDial      func(context.Context, string, string) (net.Conn, error)
@@ -141,6 +142,10 @@ func NewClientManager(c ClientConfig) (*ClientManager, error) {
 	// unrelated services. It never permits a silent physical resolver fallback.
 	m.domainCache, m.domainCacheError = routing.OpenCache(c.StatePath + ".dns-routes.json")
 	m.native, err = openNativeMesh(c.StatePath + ".mesh.json")
+	if err != nil {
+		return nil, err
+	}
+	m.frames, err = openFrameNetworks(c.StatePath + ".frames.json")
 	if err != nil {
 		return nil, err
 	}
@@ -361,6 +366,9 @@ func (m *ClientManager) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/state", protected(m.state))
 	mux.HandleFunc("GET /api/topology", protected(m.topologyAPI))
+	mux.HandleFunc("GET /api/frames", protected(m.framesAPI))
+	mux.HandleFunc("POST /api/frames", protected(m.framesAPI))
+	mux.HandleFunc("POST /api/frames/{operation}", protected(m.framesAPI))
 	mux.HandleFunc("GET /api/mesh", protected(m.meshAPI))
 	mux.HandleFunc("POST /api/mesh", protected(m.meshAPI))
 	mux.HandleFunc("POST /api/mesh/{operation}", protected(m.meshAPI))
@@ -512,7 +520,9 @@ func (m *ClientManager) maintain(ctx context.Context) {
 	go func() { defer close(networkDone); m.maintainNetwork(networkCtx) }()
 	meshDone := make(chan struct{})
 	go func() { defer close(meshDone); m.maintainMesh(networkCtx) }()
-	defer func() { networkCancel(); <-networkDone; <-meshDone }()
+	frameDone := make(chan struct{})
+	go func() { defer close(frameDone); m.maintainFrames(networkCtx) }()
+	defer func() { networkCancel(); <-networkDone; <-meshDone; <-frameDone }()
 	for ctx.Err() == nil {
 		m.mu.Lock()
 		state := m.identity

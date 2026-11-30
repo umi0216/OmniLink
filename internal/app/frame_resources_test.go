@@ -90,3 +90,84 @@ func TestFrameActivationRejectsOldAuthorityReader(t *testing.T) {
 		t.Fatal("old reader silently lost frame authority", r.Code, r.Body.String())
 	}
 }
+
+func TestFrameServiceUsesGenericGrantBindingAndExactAuthority(t *testing.T) {
+	g, auth, pool := poolFixture(t)
+	if e := g.store.update(func(d *DiskState) error { d.Nodes = append(d.Nodes, EnrolledNode{ID: "provider"}); return nil }); e != nil {
+		t.Fatal(e)
+	}
+	post := func(path string, in, out any) {
+		t.Helper()
+		r := call(g.ConsoleHandler(), "POST", path, in, auth)
+		if r.Code != 200 {
+			t.Fatal(path, r.Body.String())
+		}
+		if out != nil {
+			if e := json.Unmarshal(r.Body.Bytes(), out); e != nil {
+				t.Fatal(e)
+			}
+		}
+	}
+	post("/api/resources/frames/activate", map[string]bool{}, nil)
+	var domain model.BridgeDomain
+	post("/api/resources/frames/domains", bridgeDomainRequest{ID: security.RandomID(), Name: "test", RoutingDomain: "mesh", VNI: 99}, &domain)
+	macs := map[string]model.MACAllocation{}
+	for i, owner := range []string{"provider", "consumer"} {
+		var a model.AddressAllocation
+		post("/api/resources/addresses/automatic", automaticAddressRequest{ID: security.RandomID(), Pool: pool.Ref, Owner: owner, Count: 1, ExpiresAt: time.Now().Add(time.Hour)}, &a)
+		var m model.MACAllocation
+		post("/api/resources/frames/macs", macRequest{ID: security.RandomID(), Domain: domain.Ref, Owner: owner, MAC: []string{"02:00:00:00:00:01", "02:00:00:00:00:02"}[i], IPs: model.SourceAuthorization{RoutingDomain: "mesh", Allocations: []model.ResourceRef{a.Ref}, Prefixes: a.Prefixes}, ExpiresAt: a.ExpiresAt}, &m)
+		macs[owner] = m
+	}
+	local := model.Service{ID: "private-frame", Kind: "frame", Name: "Ethernet", Enabled: true, Frame: &model.FramePolicy{Targets: model.FrameAuthorization{Domain: domain.Ref, Allocations: []model.ResourceRef{macs["provider"].Ref}}, Networks: []string{"tcp", "udp", "icmp"}, Families: []string{"ipv4", "ipv6"}, Ports: model.PortSet{All: true}, BroadcastPPS: 10}}
+	def, e := publishedDefinition(pool.Ref.Network, "provider", local)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e := g.store.update(func(d *DiskState) error {
+		d.Resources.Services = append(d.Resources.Services, publishedService{Definition: def, Local: local})
+		return nil
+	}); e != nil {
+		t.Fatal(e)
+	}
+	in := grantRequest{ID: security.RandomID(), Service: def.Ref, Consumer: "consumer", FrameSources: &model.FrameAuthorization{Domain: domain.Ref, Allocations: []model.ResourceRef{macs["consumer"].Ref}}}
+	var grant model.AccessGrant
+	post("/api/resources/grants", in, &grant)
+	if grant.Schema != 3 || grant.Limits.ByPayload[model.Frame] < 1 || grant.Sources != nil {
+		t.Fatal("frame collapsed into packet grant")
+	}
+	b := model.AccessBinding{Schema: 1, Ref: model.ResourceRef{Network: pool.Ref.Network, ID: security.RandomID(), Revision: security.RandomID()}, Grant: grant.Ref, Consumer: "consumer", Name: "Ethernet", Enabled: true, Profile: "omnilink-frame-vxlan-quic-v1", PathPolicy: "https", Access: model.AccessSpec{Mode: "frame", Protocol: "ethernet", Networks: []string{"tcp", "udp"}, Families: []string{"ipv4", "ipv6"}}}
+	state := g.store.snapshot().Resources
+	p, e := resourceRule(state, b)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if p.Execution.Pipeline.Input != model.Frame || p.Execution.Pipeline.Carrier != model.Frame || len(p.Execution.Pipeline.Adapters) != 0 || p.Sources != nil || p.Targets != nil {
+		t.Fatal("not independent native Frame execution")
+	}
+	digest := executionDigest(state.Network, p)
+	raw, _ := json.Marshal(p)
+	var forged PeerRule
+	json.Unmarshal(raw, &forged)
+	forged.FrameSources.Sources[0].Allocation.MAC = "02:00:00:00:00:03"
+	if validateExecution(forged) == nil || executionDigest(state.Network, forged) == digest {
+		t.Fatal("forged MAC policy accepted")
+	}
+	for _, node := range []string{"consumer", "provider"} {
+		view := resourceViewFor(state, node)
+		if view.validate() != nil || len(view.MACs) != 2 || len(view.BridgeDomains) != 1 {
+			t.Fatal("frame grant view lost ownership dependencies")
+		}
+	}
+	in.ID = security.RandomID()
+	in.FrameSources.Allocations = []model.ResourceRef{macs["provider"].Ref}
+	if r := call(g.ConsoleHandler(), "POST", "/api/resources/grants", in, auth); r.Code != 409 {
+		t.Fatal("foreign MAC granted")
+	}
+	if r := call(g.ConsoleHandler(), "DELETE", "/api/resources/frames/macs/"+macs["consumer"].Ref.ID, nil, auth); r.Code != 200 {
+		t.Fatal(r.Body.String())
+	}
+	if _, e := resourceRule(g.store.snapshot().Resources, b); e == nil {
+		t.Fatal("revoked ownership still executable")
+	}
+}

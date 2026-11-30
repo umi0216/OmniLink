@@ -52,21 +52,37 @@ func (g *Gateway) meshGrants(w http.ResponseWriter, r *http.Request) {
 		owners := map[string]bool{}
 		domain := ""
 		var families []string
+		kind := ""
 		for _, ref := range in.Services {
 			p, ok := s.service(ref)
-			if !ok || p.Revoked || p.Definition.Network == nil || !resourceNodeKnown(*d, p.Definition.Owner) || owners[p.Definition.Owner] {
+			if !ok || p.Revoked || (p.Definition.Network == nil && p.Definition.Frame == nil) || !resourceNodeKnown(*d, p.Definition.Owner) || owners[p.Definition.Owner] {
 				return errors.New("网络服务不可用或节点重复")
 			}
-			policy, err := s.networkTargetPolicy(p.Definition, true)
-			if err != nil {
-				return err
+			currentDomain := ""
+			var currentFamilies []string
+			if p.Definition.Kind == "frame" {
+				if _, err := model.ResolveFrameSources(s.Network, p.Definition.Owner, &p.Definition.Frame.Targets, s.BridgeDomains, s.MACs, s.Addresses); err != nil {
+					return err
+				}
+				currentDomain = model.Digest(p.Definition.Frame.Targets.Domain)
+				currentFamilies = slices.Clone(p.Definition.Frame.Families)
+			} else {
+				policy, err := s.networkTargetPolicy(p.Definition, true)
+				if err != nil {
+					return err
+				}
+				currentDomain = policy.RoutingDomain
+				currentFamilies = p.Definition.Network.Families()
 			}
+			slices.Sort(currentFamilies)
 			if domain == "" {
-				domain = policy.RoutingDomain
-				families = p.Definition.Network.Families()
-			} else if domain != policy.RoutingDomain || !slices.Equal(families, p.Definition.Network.Families()) {
-				return errors.New("全互联节点需属于同一路由域并提供相同地址族")
+				domain = currentDomain
+				families = currentFamilies
+				kind = p.Definition.Kind
+			} else if domain != currentDomain || kind != p.Definition.Kind || !slices.Equal(families, currentFamilies) {
+				return errors.New("全互联节点需属于相同网络类型、隔离域和地址族")
 			}
+
 			owners[p.Definition.Owner] = true
 			services = append(services, p)
 		}
@@ -75,8 +91,14 @@ func (g *Gateway) meshGrants(w http.ResponseWriter, r *http.Request) {
 				if provider.Definition.Owner == consumer.Definition.Owner {
 					continue
 				}
-				sources := consumer.Definition.Network.Targets
-				request := grantRequest{ID: resourceRefID(s.Network, "mesh-edge", in.ID+provider.Definition.Owner+":"+consumer.Definition.Owner), Service: provider.Definition.Ref, Consumer: consumer.Definition.Owner, Sources: &sources}
+				request := grantRequest{ID: resourceRefID(s.Network, "mesh-edge", in.ID+provider.Definition.Owner+":"+consumer.Definition.Owner), Service: provider.Definition.Ref, Consumer: consumer.Definition.Owner}
+				if kind == "frame" {
+					sources := consumer.Definition.Frame.Targets
+					request.FrameSources = &sources
+				} else {
+					sources := consumer.Definition.Network.Targets
+					request.Sources = &sources
+				}
 				grant, err := createResourceGrant(s, request)
 				if err != nil {
 					return err

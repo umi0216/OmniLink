@@ -6,6 +6,7 @@ import (
 )
 
 type InterfaceSpec struct {
+	MAC       string   `json:"mac,omitempty"`
 	Forward   bool     `json:"forward,omitempty"`
 	Name      string   `json:"name"`
 	MTU       int      `json:"mtu"`

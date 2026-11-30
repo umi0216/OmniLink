@@ -13,9 +13,12 @@ func NativeWireGuardCapability() ExecutionCapability {
 	return ExecutionCapability{Profile: NativeWireGuardProfile, Version: 1, Encoding: "wireguard-ip-v1", Input: Packet, Carrier: Packet, Support: Native, AddressMode: "preserve", SourcePolicy: "source-set-v1", Networks: []string{"tcp", "udp", "icmp"}, Families: []string{"ipv4", "ipv6"}, Limitations: []string{"kernel-ip-routing", "source-preserving", "authority-source-and-target-required", "mtu-1280", "full-size-path-admission", "icmp-echo-only", "no-fragments", "no-ip-options", "no-ipv6-extensions", "transport-protocol-253-reserved"}}
 }
 func ValidAccessProfile(profile string, a model.AccessSpec) bool {
-	return profile == StreamWireGuardProfile || RequiresStreamPath(profile) && (a.Mode == "port" || a.Mode == "proxy" || a.Mode == "dns" || a.Mode == "packet-listener") || IsNativePacketProfile(profile) && a.Mode == "mesh" && a.Protocol == "ip-native" && len(a.Adapters) == 0
+	return profile == FrameQUICProfile && a.Mode == "frame" && a.Protocol == "ethernet" && len(a.Adapters) == 0 || profile == StreamWireGuardProfile || RequiresStreamPath(profile) && (a.Mode == "port" || a.Mode == "proxy" || a.Mode == "dns" || a.Mode == "packet-listener") || IsNativePacketProfile(profile) && a.Mode == "mesh" && a.Protocol == "ip-native" && len(a.Adapters) == 0
 }
 func AccessCapabilityForProfile(s model.ServiceDefinition, a model.AccessSpec, profile string) (string, Requirement, ExecutionCapability, error) {
+	if profile == FrameQUICProfile {
+		return frameAccessCapability(s, a)
+	}
 	if profile == StreamWireGuardProfile {
 		return AccessCapability(s, a)
 	}

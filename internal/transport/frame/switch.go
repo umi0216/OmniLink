@@ -22,11 +22,12 @@ type Port struct {
 }
 type switchPort struct {
 	Port
-	queue  chan []byte
-	ctx    context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
-	once   sync.Once
+	queue                                          chan []byte
+	ctx                                            context.Context
+	cancel                                         context.CancelFunc
+	done                                           chan struct{}
+	once                                           sync.Once
+	rxBytes, txBytes, rxFrames, txFrames, rejected atomic.Uint64
 }
 
 func (p *switchPort) close() { p.once.Do(func() { p.cancel(); p.Endpoint.Close() }) }
@@ -144,6 +145,7 @@ func (s *Switch) runPort(p *switchPort) {
 			// Split horizon: received frames only reach the local TAP. Never peers.
 			if !ok || !containsMAC(p.MACs, eth.Source) || (!s.localMACs[eth.Destination] && eth.Destination[0]&1 == 0) || p.Current() != nil || !p.Allow(f, false) {
 				s.dropped.Add(1)
+				p.rejected.Add(1)
 				continue
 			}
 			select {
@@ -166,6 +168,8 @@ func (s *Switch) runPort(p *switchPort) {
 			if e := p.Endpoint.WriteFrame(f); e != nil {
 				return
 			}
+			p.txBytes.Add(uint64(len(f)))
+			p.txFrames.Add(1)
 		}
 	}
 }
@@ -273,6 +277,32 @@ func (s *Switch) writeLocal() {
 			if e := s.local.WriteFrame(item.data); e != nil {
 				return
 			}
+			item.port.rxBytes.Add(uint64(len(item.data)))
+			item.port.rxFrames.Add(1)
 		}
 	}
+}
+
+func (s *Switch) Links() int             { s.mu.Lock(); defer s.mu.Unlock(); return len(s.ports) }
+func (s *Switch) HasLink(id string) bool { s.mu.Lock(); defer s.mu.Unlock(); return s.ports[id] != nil }
+func (s *Switch) Err() error             { return s.ctx.Err() }
+
+type LinkMetrics struct {
+	ID       string `json:"id"`
+	RXBytes  uint64 `json:"rx_bytes"`
+	TXBytes  uint64 `json:"tx_bytes"`
+	RXFrames uint64 `json:"rx_frames"`
+	TXFrames uint64 `json:"tx_frames"`
+	Rejected uint64 `json:"rejected"`
+}
+
+func (s *Switch) Metrics() []LinkMetrics {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]LinkMetrics, 0, len(s.ports))
+	for _, p := range s.ports {
+		out = append(out, LinkMetrics{p.ID, p.rxBytes.Load(), p.txBytes.Load(), p.rxFrames.Load(), p.txFrames.Load(), p.rejected.Load()})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
 }

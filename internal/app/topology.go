@@ -9,6 +9,7 @@ import (
 	"stunturn/internal/httpx"
 	"stunturn/internal/mesh"
 	"stunturn/internal/model"
+	"stunturn/internal/transport/frame"
 )
 
 // Topology is an authorization-scoped, local observation, not a LAN inventory.
@@ -18,19 +19,22 @@ type topologyNode struct {
 	Local bool   `json:"local"`
 }
 type topologyService struct {
-	Ref      model.ResourceRef `json:"ref"`
-	Owner    string            `json:"owner"`
-	Name     string            `json:"name"`
-	Kind     string            `json:"kind"`
-	Prefixes []string          `json:"prefixes,omitempty"`
+	Domain   *model.ResourceRef `json:"domain,omitempty"`
+	MACs     []string           `json:"macs,omitempty"`
+	Ref      model.ResourceRef  `json:"ref"`
+	Owner    string             `json:"owner"`
+	Name     string             `json:"name"`
+	Kind     string             `json:"kind"`
+	Prefixes []string           `json:"prefixes,omitempty"`
 }
 type topologySession struct {
-	Binding model.ResourceRef  `json:"binding"`
-	State   string             `json:"state"`
-	Code    string             `json:"code"`
-	Updated *time.Time         `json:"updated,omitempty"`
-	Path    *connectivity.Path `json:"path,omitempty"`
-	Traffic *mesh.LinkMetrics  `json:"traffic,omitempty"`
+	FrameTraffic *frame.LinkMetrics `json:"frame_traffic,omitempty"`
+	Binding      model.ResourceRef  `json:"binding"`
+	State        string             `json:"state"`
+	Code         string             `json:"code"`
+	Updated      *time.Time         `json:"updated,omitempty"`
+	Path         *connectivity.Path `json:"path,omitempty"`
+	Traffic      *mesh.LinkMetrics  `json:"traffic,omitempty"`
 }
 type topologyEdge struct {
 	Grant    model.ResourceRef `json:"grant"`
@@ -78,6 +82,16 @@ func (m *ClientManager) topologyRead(now time.Time) topologyView {
 		}
 		m.native.mu.Unlock()
 	}
+	frameCounters := map[string]frame.LinkMetrics{}
+	if m.frames != nil {
+		m.frames.mu.Lock()
+		for _, sw := range m.frames.switches {
+			for _, c := range sw.Metrics() {
+				frameCounters[c.ID] = c
+			}
+		}
+		m.frames.mu.Unlock()
+	}
 	m.bindings.mu.Lock()
 	defer m.bindings.mu.Unlock()
 	state := m.bindings.view
@@ -105,6 +119,16 @@ func (m *ClientManager) topologyRead(now time.Time) topologyView {
 		if s.Definition.Network != nil {
 			p, err := model.ResolveSources(state.Network, g.Provider, &s.Definition.Network.Targets, state.Addresses)
 			if err != nil || !p.ExpiresAt.After(now) {
+				continue
+			}
+		}
+		if g.FrameSources != nil {
+			if _, e := state.frameSources(g.Consumer, g.FrameSources, true); e != nil {
+				continue
+			}
+		}
+		if s.Definition.Frame != nil {
+			if _, e := state.frameTargetPolicy(s.Definition, true); e != nil {
 				continue
 			}
 		}
@@ -143,6 +167,14 @@ func (m *ClientManager) topologyRead(now time.Time) topologyView {
 					}
 					if c, ok := counters[rule.ID]; ok {
 						session.Traffic = &c
+					} else if rule.Protocol == "ethernet" {
+						if c, ok := frameCounters[rule.ID]; ok {
+							session.FrameTraffic = &c
+						} else {
+							session.State = "unknown"
+							session.Code = "frame_endpoint_absent"
+							session.Path = nil
+						}
 					} else if rule.Protocol == "route" {
 						session.State = "unknown"
 						session.Code = "packet_endpoint_absent"
@@ -174,6 +206,17 @@ func (m *ClientManager) topologyRead(now time.Time) topologyView {
 				continue
 			}
 			v.Prefixes = append([]string(nil), p.Prefixes...)
+		}
+		if d.Frame != nil {
+			p, e := state.frameTargetPolicy(d, true)
+			if e != nil {
+				continue
+			}
+			v.Domain = &p.Domain.Ref
+			for _, source := range p.Sources {
+				v.MACs = append(v.MACs, source.Allocation.MAC)
+				v.Prefixes = append(v.Prefixes, source.IPs.Prefixes...)
+			}
 		}
 		out.Services = append(out.Services, v)
 	}

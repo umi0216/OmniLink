@@ -113,3 +113,38 @@ func TestQUICSemanticALPNIsolation(t *testing.T) {
 		t.Fatal("unknown semantics accepted")
 	}
 }
+
+func TestFrameQUICRejectsPacketHandshake(t *testing.T) {
+	a, e := net.ListenPacket("udp4", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	b, e := net.ListenPacket("udp4", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer b.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ka, _ := NewQUICKey()
+	kb, _ := NewQUICKey()
+	done := make(chan error, 1)
+	go func() {
+		w, e := NewFrameQUIC(ctx, &udpPeer{a, b.LocalAddr()}, ka, kb.Public(), true, 42, func([]byte, bool) bool { return true }, func() error { return nil })
+		if w != nil {
+			w.Close()
+		}
+		done <- e
+	}()
+	w, e := NewPacketQUIC(ctx, &udpPeer{b, a.LocalAddr()}, kb, ka.Public(), false, []string{"198.18.0.1/32"}, []string{"198.18.0.2/32"})
+	if w != nil {
+		w.Close()
+	}
+	if e == nil {
+		t.Error("packet negotiated frame semantics")
+	}
+	if <-done == nil {
+		t.Fatal("frame accepted packet ALPN")
+	}
+}

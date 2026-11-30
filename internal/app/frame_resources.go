@@ -275,3 +275,63 @@ func (g *Gateway) revokeFrameResource(w http.ResponseWriter, r *http.Request) {
 	g.reconcileResourcePairs()
 	httpx.Reply(w, 200, map[string]bool{"ok": true})
 }
+
+func (s *resourceState) frameSources(owner string, auth *model.FrameAuthorization, live bool) (model.FrameSourcePolicy, error) {
+	if s.Schema < 6 {
+		return model.FrameSourcePolicy{}, errors.New("frame resources require schema 6")
+	}
+	domains, macs, addresses := s.BridgeDomains, s.MACs, s.Addresses
+	if !live {
+		domains = slices.Clone(domains)
+		macs = slices.Clone(macs)
+		addresses = slices.Clone(addresses)
+		for i := range domains {
+			domains[i].Enabled = true
+		}
+		for i := range macs {
+			macs[i].Enabled = true
+		}
+		for i := range addresses {
+			addresses[i].Enabled = true
+		}
+	}
+	p, e := model.ResolveFrameSources(s.Network, owner, auth, domains, macs, addresses)
+	if e == nil && live && !p.ExpiresAt.After(time.Now()) {
+		e = errors.New("frame ownership expired")
+	}
+	return p, e
+}
+func (s *resourceState) frameTargetPolicy(def model.ServiceDefinition, live bool) (model.FrameSourcePolicy, error) {
+	if def.Kind != "frame" || def.Frame == nil || def.Frame.Validate() != nil {
+		return model.FrameSourcePolicy{}, errors.New("frame target policy missing")
+	}
+	return s.frameSources(def.Owner, &def.Frame.Targets, live)
+}
+
+// Rebuild compiled ownership from immutable referenced records. This validates
+// the session description; live authority is checked again at each frame.
+func verifyFramePolicy(network, owner string, auth *model.FrameAuthorization, p *model.FrameSourcePolicy) error {
+	if p == nil {
+		return errors.New("compiled frame policy missing")
+	}
+	macs := make([]model.MACAllocation, 0, len(p.Sources))
+	addresses := map[model.ResourceRef]model.AddressAllocation{}
+	for _, src := range p.Sources {
+		macs = append(macs, src.Allocation)
+		for _, a := range src.IPs.Allocations {
+			if old, ok := addresses[a.Ref]; ok && model.Digest(old) != model.Digest(a) {
+				return errors.New("conflicting frame address reference")
+			}
+			addresses[a.Ref] = a
+		}
+	}
+	all := make([]model.AddressAllocation, 0, len(addresses))
+	for _, a := range addresses {
+		all = append(all, a)
+	}
+	expected, e := model.ResolveFrameSources(network, owner, auth, []model.BridgeDomain{p.Domain}, macs, all)
+	if e != nil || model.Digest(expected) != model.Digest(p) {
+		return errors.New("invalid compiled frame ownership")
+	}
+	return nil
+}

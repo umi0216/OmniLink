@@ -57,6 +57,7 @@ type PortSpec struct {
 // The envelope is shared by all service types. Type-specific policy is not
 // inferred from the consumer's access mode. Unsupported specs fail closed.
 type ServiceDefinition struct {
+	Frame   *FramePolicy   `json:"frame_service,omitempty"`
 	Network *NetworkPolicy `json:"network_service,omitempty"`
 	Schema  int            `json:"schema"`
 	Ref     ResourceRef    `json:"ref"`
@@ -72,15 +73,16 @@ type ResourceLimits struct {
 	ByPayload map[Payload]int `json:"by_payload,omitempty"`
 }
 type AccessGrant struct {
-	Sources  *SourceAuthorization `json:"sources,omitempty"`
-	Scope    *FlowScope           `json:"scope,omitempty"`
-	Schema   int                  `json:"schema"`
-	Ref      ResourceRef          `json:"ref"`
-	Service  ResourceRef          `json:"service"`
-	Provider string               `json:"provider"`
-	Consumer string               `json:"consumer"`
-	Enabled  bool                 `json:"enabled"`
-	Limits   ResourceLimits       `json:"limits"`
+	FrameSources *FrameAuthorization  `json:"frame_sources,omitempty"`
+	Sources      *SourceAuthorization `json:"sources,omitempty"`
+	Scope        *FlowScope           `json:"scope,omitempty"`
+	Schema       int                  `json:"schema"`
+	Ref          ResourceRef          `json:"ref"`
+	Service      ResourceRef          `json:"service"`
+	Provider     string               `json:"provider"`
+	Consumer     string               `json:"consumer"`
+	Enabled      bool                 `json:"enabled"`
+	Limits       ResourceLimits       `json:"limits"`
 	// Legacy imports are read-only projections until authoritative migration.
 	Provenance string `json:"provenance,omitempty"`
 }
@@ -139,10 +141,22 @@ func NormalizeLegacyService(network, owner string, s Service) (ServiceDefinition
 			seen[f] = true
 		}
 	}
+	if s.Kind != "frame" && s.Frame != nil {
+		return d, errors.New("unexpected frame policy")
+	}
 	if s.Kind != "network" && s.Network != nil {
 		return d, errors.New("unexpected network policy")
 	}
 	switch s.Kind {
+	case "frame":
+		if s.Frame == nil || s.Network != nil || s.Target != "" || len(s.Hosts) > 0 || len(s.Ports) > 0 || len(s.Families) > 0 || s.Name == "" || len(s.Name) > 100 || len(s.ID) > 64 {
+			return d, errors.New("invalid frame service")
+		}
+		if e := s.Frame.Validate(); e != nil {
+			return d, e
+		}
+		d.Kind = "frame"
+		d.Frame = s.Frame
 	case "network":
 		if s.Network == nil || s.Target != "" || len(s.Hosts) > 0 || len(s.Ports) > 0 || s.Name == "" || len(s.Name) > 100 || len(s.ID) > 64 {
 			return d, errors.New("invalid network service")
@@ -203,7 +217,7 @@ func LegacyAccess(protocol, listen string) (AccessSpec, error) {
 	}
 }
 func ValidateResourceLinks(s ServiceDefinition, g AccessGrant, b AccessBinding) error {
-	if s.Schema != 1 || (g.Schema != 1 && g.Schema != 2) || b.Schema != 1 || s.Ref.Network == "" || s.Ref.ID == "" || s.Ref.Revision == "" || s.Owner == "" || g.Ref.ID == "" || g.Ref.Revision == "" || b.Ref.ID == "" || b.Ref.Revision == "" {
+	if s.Schema != 1 || (g.Schema != 1 && g.Schema != 2 && g.Schema != 3) || b.Schema != 1 || s.Ref.Network == "" || s.Ref.ID == "" || s.Ref.Revision == "" || s.Owner == "" || g.Ref.ID == "" || g.Ref.Revision == "" || b.Ref.ID == "" || b.Ref.Revision == "" {
 		return errors.New("incomplete resource identity")
 	}
 	if g.Service != s.Ref || b.Grant != g.Ref || g.Ref.Network != s.Ref.Network || b.Ref.Network != s.Ref.Network || g.Provider != s.Owner || g.Consumer == "" || b.Consumer != g.Consumer {

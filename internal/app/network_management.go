@@ -79,6 +79,14 @@ func (m *ClientManager) networkAPI(w http.ResponseWriter, r *http.Request) {
 			httpx.Error(w, 409, errors.New("请在 Mesh 配置中停用自动管理"))
 			return
 		}
+		if strings.HasPrefix(ref.Owner.Binding, "frame-") && m.frames != nil {
+			for _, c := range m.frames.snapshot() {
+				if c.Enabled && frameOwner(c, m.snapshot().NodeID) == ref.Owner {
+					httpx.Error(w, 409, errors.New("请先停用二层自动管理"))
+					return
+				}
+			}
+		}
 		data, _ := json.Marshal(ref)
 		r.Body = io.NopCloser(bytes.NewReader(data))
 	}

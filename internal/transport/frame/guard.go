@@ -20,6 +20,7 @@ type owner struct {
 func (o owner) allows(a netip.Addr) bool { return o.ips.Allows(a) || a == o.linkLocal }
 
 type Guard struct {
+	families       []string
 	source, target map[MAC]owner
 	current        func() error
 	ip             *packet.NativeGuard
@@ -105,7 +106,7 @@ func NewGuard(source, target model.FrameSourcePolicy, policy model.FramePolicy, 
 	networks := slices.Clone(policy.Networks)
 	ports := policy.Ports
 	ports.Values = slices.Clone(ports.Values)
-	g := &Guard{source: a, target: b, current: current, rate: float64(policy.BroadcastPPS)}
+	g := &Guard{families: slices.Clone(policy.Families), source: a, target: b, current: current, rate: float64(policy.BroadcastPPS)}
 	g.ip = packet.NewNativeGuard(func(f packet.NativeFlow) error {
 		if e := current(); e != nil {
 			return e
@@ -164,6 +165,9 @@ func (g *Guard) Allow(raw []byte, request bool) bool {
 	}
 	f, ok := Parse(raw)
 	if !ok {
+		return false
+	}
+	if f.EtherType == 0x86dd && !slices.Contains(g.families, "ipv6") || f.EtherType != 0x86dd && !slices.Contains(g.families, "ipv4") {
 		return false
 	}
 	from, to := g.source, g.target

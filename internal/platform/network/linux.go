@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+	"stunturn/internal/model"
 )
 
 // Linux changes only newly allocated ol-* interfaces, private route tables and
@@ -108,6 +109,11 @@ func (l *Linux) Validate(r Request) error {
 			if stage != 0 || !interfaceName.MatchString(s.Name) || s.Name == "ol-exit" || interfaces[s.Name] || s.MTU < 576 || s.MTU > 9000 || len(s.Addresses) > 16 {
 				return errors.New("invalid, repeated or unordered managed interface")
 			}
+			if s.MAC != "" {
+				if _, e := model.CanonicalMAC(s.MAC); e != nil || v.Kind != TAP {
+					return errors.New("fixed MAC requires TAP")
+				}
+			}
 			if s.Forward && (!r.Mesh || !r.KernelGuard || v.Kind != TUN) {
 				return errors.New("forwarding requires guarded Mesh TUN")
 			}
@@ -136,8 +142,16 @@ func (l *Linux) Validate(r Request) error {
 				return e
 			}
 			for _, i := range r.Resources {
-				if i.Kind == TAP {
-					return errors.New("kernel IP guard does not support TAP")
+				if i.Kind == TUN || i.Kind == TAP {
+					iface, _ := spec[InterfaceSpec](i)
+					if iface.Name == s.Interface {
+						if (i.Kind == TAP) != (s.Frame != nil) {
+							return errors.New("guard semantics do not match interface")
+						}
+						if s.Frame != nil && (iface.MAC != s.Frame.LocalMAC || iface.MTU != 1280 || iface.Forward) {
+							return errors.New("frame gate requires owned MAC and local TAP")
+						}
+					}
 				}
 			}
 			guards[s.Interface] = true
@@ -170,7 +184,7 @@ func (l *Linux) Validate(r Request) error {
 					}
 					found := false
 					for _, v := range r.Resources {
-						if v.Kind != TUN {
+						if v.Kind != TUN && v.Kind != TAP {
 							continue
 						}
 						i, _ := spec[InterfaceSpec](v)
@@ -320,7 +334,7 @@ func (l *Linux) Validate(r Request) error {
 	}
 	if r.Mesh {
 		if !r.KernelGuard || len(interfaces) != 1 {
-			return errors.New("Mesh requires one guarded shared TUN")
+			return errors.New("Mesh requires one guarded shared interface")
 		}
 	}
 	return ValidateProviderReturns(r)
@@ -381,6 +395,7 @@ func (l *Linux) run(parent context.Context, args ...string) ([]byte, error) {
 }
 
 type linkRecord struct {
+	MAC   string   `json:"address"`
 	Name  string   `json:"ifname"`
 	Alias string   `json:"ifalias"`
 	MTU   int      `json:"mtu"`
@@ -679,6 +694,11 @@ func (l *Linux) Create(ctx context.Context, _ Owner, token string, r Resource) e
 		if e = unix.IoctlSetInt(fd, unix.TUNSETOWNER, l.uid); e != nil {
 			return e
 		}
+		if s.MAC != "" {
+			if e = run("link", "set", "dev", s.Name, "address", s.MAC); e != nil {
+				return e
+			}
+		}
 		if e = run("link", "set", "dev", s.Name, "addrgenmode", "none"); e != nil {
 			return e
 		}
@@ -838,7 +858,7 @@ func (l *Linux) inspect(ctx context.Context, token string, r Resource, complete 
 			if x.Alias != tag(token) || x.Info.Kind != "tun" || x.Info.Data.Type != string(r.Kind) || (complete && !x.Info.Data.Persist) {
 				return errors.New("interface ownership changed")
 			}
-			if x.MTU != s.MTU || !slices.Contains(x.Flags, "UP") {
+			if x.MTU != s.MTU || !slices.Contains(x.Flags, "UP") || s.MAC != "" && x.MAC != s.MAC {
 				return errors.New("interface configuration changed")
 			}
 			if complete {

@@ -17,7 +17,7 @@ func (l *Linux) checkMeshPhysical(ctx context.Context, r Request) error {
 	owned := map[string]bool{}
 	var scope []netip.Prefix
 	for _, v := range r.Resources {
-		if v.Kind == TUN {
+		if v.Kind == TUN || v.Kind == TAP {
 			s, _ := spec[InterfaceSpec](v)
 			owned[s.Name] = true
 			for _, a := range s.Addresses {

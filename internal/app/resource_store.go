@@ -88,6 +88,11 @@ func (s *resourceState) validate() error {
 		if err != nil || validateTCPService(v.Local) != nil || v.Local.ID == "" || v.Definition.Owner == "" || !v.Local.Enabled || model.Digest(expected) != model.Digest(v.Definition) || seen[v.Definition.Ref] {
 			return errors.New("invalid immutable published service")
 		}
+		if v.Definition.Frame != nil {
+			if _, e := s.frameTargetPolicy(v.Definition, false); e != nil {
+				return e
+			}
+		}
 		if v.Definition.Network != nil {
 			if _, err := s.networkTargetPolicy(v.Definition, false); err != nil {
 				return err
@@ -98,10 +103,20 @@ func (s *resourceState) validate() error {
 	ids := map[string]bool{}
 	for _, g := range s.Grants {
 		service, ok := s.service(g.Service)
-		if !ok || (g.Schema != 1 && g.Schema != 2) || g.Ref.Network != s.Network || !validResourceRef(g.Ref) || ids[g.Ref.ID] || g.Consumer == "" || g.Provider != service.Definition.Owner || !validGrantLimits(g.Limits) {
+		if !ok || (g.Schema != 1 && g.Schema != 2 && g.Schema != 3) || g.Ref.Network != s.Network || !validResourceRef(g.Ref) || ids[g.Ref.ID] || g.Consumer == "" || g.Provider != service.Definition.Owner || !validGrantLimits(g.Limits) {
 			return errors.New("invalid resource grant")
 		}
 		ids[g.Ref.ID] = true
+		if service.Definition.Frame != nil {
+			if g.Schema != 3 || g.FrameSources == nil || g.Sources != nil || g.FrameSources.Domain != service.Definition.Frame.Targets.Domain {
+				return errors.New("invalid frame grant ownership")
+			}
+			if _, e := s.frameSources(g.Consumer, g.FrameSources, false); e != nil {
+				return e
+			}
+		} else if g.FrameSources != nil || g.Schema == 3 {
+			return errors.New("unexpected frame source policy")
+		}
 		if g.Sources != nil {
 			if s.Schema < 2 || g.Schema != 2 || (service.Definition.Kind != "egress" && service.Definition.Kind != "network") {
 				return errors.New("source grant requires address schema 2")
@@ -116,7 +131,7 @@ func (s *resourceState) validate() error {
 		} else if g.Schema == 2 || service.Definition.Network != nil {
 			return errors.New("source grant missing address policy")
 		}
-		if ((service.Definition.Kind == "egress" || service.Definition.Kind == "network") && !serviceScopeWithin(service.Definition, g.Scope)) || (service.Definition.Kind == "port" && g.Scope != nil) {
+		if ((service.Definition.Kind == "egress" || service.Definition.Kind == "network" || service.Definition.Kind == "frame") && !serviceScopeWithin(service.Definition, g.Scope)) || (service.Definition.Kind == "port" && g.Scope != nil) {
 			return errors.New("invalid grant traffic scope")
 		}
 	}
@@ -290,7 +305,7 @@ func validGrantLimits(l model.ResourceLimits) bool {
 		return false
 	}
 	for k, n := range l.ByPayload {
-		if (k != model.Stream && k != model.Datagram && k != model.Packet) || n < 1 || n > 128 || (k == model.Datagram && n > 64) {
+		if (k != model.Stream && k != model.Datagram && k != model.Packet && k != model.Frame) || n < 1 || n > 128 || (k == model.Datagram && n > 64) || (k == model.Frame && n > 32) {
 			return false
 		}
 	}

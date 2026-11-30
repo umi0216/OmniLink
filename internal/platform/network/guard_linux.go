@@ -84,6 +84,9 @@ func nftPrefixes(prefixes []string, ipv6 bool) []any {
 // names or commands arrive from protocol modules. Unknown kernel objects fail
 // verification; comments alone never constitute proof of ownership.
 func guardObjects(s GuardSpec, token string, serviceUID ...int) []nftObject {
+	if s.Frame != nil {
+		return frameGateObjects(s, token)
+	}
 	table := guardTable(s)
 	objects := []nftObject{{"table": nftObject{"family": "inet", "name": table, "comment": tag(token)}}}
 	for _, c := range []struct {
@@ -364,9 +367,13 @@ func normalizeNFT(v any) any {
 	return v
 }
 func (l *Linux) guardExists(ctx context.Context, s GuardSpec) (bool, error) {
-	return l.nftTableExists(ctx, guardTable(s))
+	return l.nftTableExists(ctx, guardTable(s), guardFamily(s))
 }
-func (l *Linux) nftTableExists(ctx context.Context, table string) (bool, error) {
+func (l *Linux) nftTableExists(ctx context.Context, table string, families ...string) (bool, error) {
+	family := "inet"
+	if len(families) > 0 {
+		family = families[0]
+	}
 	data, e := l.nftRun(ctx, nil, "-j", "list", "tables")
 	if e != nil {
 		return false, e
@@ -380,7 +387,7 @@ func (l *Linux) nftTableExists(ctx context.Context, table string) (bool, error) 
 		return false, e
 	}
 	for _, o := range doc.Objects {
-		if o.Table.Family == "inet" && o.Table.Name == table {
+		if o.Table.Family == family && o.Table.Name == table {
 			return true, nil
 		}
 	}
@@ -394,7 +401,13 @@ func (l *Linux) inspectGuard(ctx context.Context, token string, r Resource, comp
 	return l.inspectNFTObjects(ctx, guardTable(s), s.Interface, guardObjects(s, token, l.uid), complete)
 }
 func (l *Linux) inspectNFTObjects(ctx context.Context, table string, iface any, objects []nftObject, complete bool) error {
-	exists, e := l.nftTableExists(ctx, table)
+	family := "inet"
+	if len(objects) > 0 {
+		if tab, ok := objects[0]["table"].(nftObject); ok && tab["family"] == "netdev" {
+			family = "netdev"
+		}
+	}
+	exists, e := l.nftTableExists(ctx, table, family)
 	if e != nil {
 		return e
 	}
@@ -404,9 +417,15 @@ func (l *Linux) inspectNFTObjects(ctx context.Context, table string, iface any, 
 		}
 		return nil
 	}
-	data, e := l.nftRun(ctx, nil, "-j", "list", "table", "inet", table)
+	data, e := l.nftRun(ctx, nil, "-j", "list", "table", family, table)
 	if e != nil {
 		return e
+	}
+	if family == "netdev" {
+		data, e = verifyFrameChainDevices(ctx, data, table, iface)
+		if e != nil {
+			return e
+		}
 	}
 	actual, e := canonicalNFT(data, iface)
 	if e != nil {
@@ -431,12 +450,12 @@ func (l *Linux) RenewGuard(ctx context.Context, _ Owner, token string, r Resourc
 		return e
 	}
 	s, _ := spec[GuardSpec](r)
-	command := "flush set inet " + guardTable(s) + " live\n"
+	command := "flush set " + guardFamily(s) + " " + guardTable(s) + " live\n"
 	// Subtract the entire maximum netlink command duration. A delayed command
 	// may expire early but cannot grant beyond the caller's absolute deadline.
 	seconds := min(int(time.Until(until).Seconds()), int(MaxGuardLease.Seconds())) - 3
 	if !until.IsZero() && seconds > 0 {
-		command += "add element inet " + guardTable(s) + " live { " + strconv.Quote(s.Interface) + " timeout " + strconv.Itoa(seconds) + "s }\n"
+		command += "add element " + guardFamily(s) + " " + guardTable(s) + " live { " + strconv.Quote(s.Interface) + " timeout " + strconv.Itoa(seconds) + "s }\n"
 	}
 	_, e := l.nftRun(ctx, []byte(command), "-f", "-")
 	return e
@@ -476,7 +495,7 @@ func (l *Linux) Quiesce(ctx context.Context, _ Owner, token string, attempted []
 		if !exists {
 			continue
 		}
-		if _, err := l.nftRun(ctx, []byte("flush set inet "+guardTable(s)+" live\n"), "-f", "-"); err != nil {
+		if _, err := l.nftRun(ctx, []byte("flush set "+guardFamily(s)+" "+guardTable(s)+" live\n"), "-f", "-"); err != nil {
 			return err
 		}
 	}
@@ -491,7 +510,7 @@ func (l *Linux) removeGuard(ctx context.Context, token string, r Resource) error
 	if e != nil || !exists {
 		return e
 	}
-	_, e = l.nftRun(ctx, []byte("delete table inet "+guardTable(s)+"\n"), "-f", "-")
+	_, e = l.nftRun(ctx, []byte("delete table "+guardFamily(s)+" "+guardTable(s)+"\n"), "-f", "-")
 	return e
 }
 

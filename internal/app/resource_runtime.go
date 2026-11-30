@@ -65,6 +65,20 @@ func resourceRule(state *resourceState, b model.AccessBinding) (PeerRule, error)
 		p.Access = &b.Access
 		p.Execution = &plan
 	}
+	if p.Execution.Pipeline.Input == model.Frame {
+		source, e := state.frameSources(grant.Consumer, grant.FrameSources, true)
+		if e != nil {
+			return p, e
+		}
+		target, e := state.frameTargetPolicy(service.Definition, true)
+		if e != nil {
+			return p, e
+		}
+		if source.Domain.Ref != target.Domain.Ref || grant.Limits.ByPayload[model.Frame] < 1 {
+			return p, errors.New("frame segment or budget mismatch")
+		}
+		p.FrameSources, p.FrameTargets = &source, &target
+	}
 	if p.Execution.Pipeline.Input == model.Packet {
 		sources, err := model.ResolveSources(state.Network, grant.Consumer, grant.Sources, state.Addresses)
 		if err != nil {
@@ -93,7 +107,7 @@ func resourceRule(state *resourceState, b model.AccessBinding) (PeerRule, error)
 		}
 	}
 	for _, network := range p.Execution.Pipeline.Networks {
-		if p.Targets != nil {
+		if p.Targets != nil || p.FrameTargets != nil {
 			continue
 		}
 		payload := model.Stream
@@ -110,6 +124,9 @@ func resourceRule(state *resourceState, b model.AccessBinding) (PeerRule, error)
 		if p.Targets != nil {
 			revision = append(revision, p.Targets)
 		}
+	}
+	if p.FrameSources != nil {
+		revision = append(revision, p.FrameSources, p.FrameTargets)
 	}
 	p.Revision = model.Digest(revision)
 	if err := validatePeerRule(p, []EnrolledNode{{ID: p.Provider}, {ID: p.Consumer}}); err != nil {
@@ -251,9 +268,24 @@ func resourceViewFor(s *resourceState, node string) *resourceState {
 			}
 		}
 	}
+	macRefs := map[model.ResourceRef]bool{}
+	for _, g := range out.Grants {
+		if g.FrameSources != nil {
+			for _, ref := range g.FrameSources.Allocations {
+				macRefs[ref] = true
+			}
+		}
+	}
+	for _, sv := range out.Services {
+		if sv.Definition.Frame != nil {
+			for _, ref := range sv.Definition.Frame.Targets.Allocations {
+				macRefs[ref] = true
+			}
+		}
+	}
 	domainRefs := map[model.ResourceRef]bool{}
 	for _, a := range s.MACs {
-		if a.Owner == node {
+		if a.Owner == node || macRefs[a.Ref] {
 			out.MACs = append(out.MACs, a)
 			domainRefs[a.Domain] = true
 			for _, ref := range a.IPs.Allocations {

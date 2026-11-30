@@ -10,9 +10,7 @@ func Parse(values []string) (Roles, error) {
 	r := Roles{}
 	for _, v := range values {
 		switch v {
-		case "controller", "coordinator", "gateway", "relay", "router", "agent":
-		case "bridge":
-			return nil, fmt.Errorf("bridge is reserved and not implemented")
+		case "controller", "coordinator", "gateway", "relay", "router", "agent", "bridge":
 		default:
 			return nil, fmt.Errorf("unknown node role %q", v)
 		}
