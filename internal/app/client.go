@@ -358,6 +358,7 @@ func (m *ClientManager) Handler() http.Handler {
 		httpx.Reply(w, 200, map[string]bool{"ok": true})
 	}))
 	mux.HandleFunc("GET /api/state", protected(m.state))
+	mux.HandleFunc("GET /api/topology", protected(m.topologyAPI))
 	mux.HandleFunc("GET /api/mesh", protected(m.meshAPI))
 	mux.HandleFunc("POST /api/mesh", protected(m.meshAPI))
 	mux.HandleFunc("POST /api/mesh/{operation}", protected(m.meshAPI))

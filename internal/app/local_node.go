@@ -27,6 +27,11 @@ func (g *Gateway) localNodeAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.PathValue("action") {
+	case "topology":
+		if r.Method == "GET" {
+			g.local.topologyAPI(w, r)
+			return
+		}
 	case "mesh":
 		if r.Method == "GET" || r.Method == "POST" {
 			r.SetPathValue("operation", r.PathValue("id"))
