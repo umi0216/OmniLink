@@ -24,7 +24,7 @@ func testNativeControlFault(t *testing.T, profile string) {
 	ctx, gs, _, stop := replicatedCoordinators(t)
 	s, b := nativeFixture(t, "authority-fault-network")
 	b.Profile = profile
-	if profile == connectivity.NativeWireGuardProfile {
+	if connectivity.IsNativePacketProfile(profile) {
 		b.Access.Adapters = nil
 	}
 	gs[0].config.ResourceContracts = true
@@ -133,4 +133,8 @@ func nativeFaultUDP(src, dst string, sp, dp uint16) []byte {
 	copy(b[28:], "mesh")
 	binary.BigEndian.PutUint16(b[26:28], packet.TransportChecksum(b, 20))
 	return b
+}
+
+func TestNativeQUICControlFaultPolicyAndKernelLease(t *testing.T) {
+	testNativeControlFault(t, connectivity.NativeQUICProfile)
 }

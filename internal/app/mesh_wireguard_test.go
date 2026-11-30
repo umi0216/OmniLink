@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"net"
+	"net/http"
 	"testing"
 	"time"
 
@@ -22,8 +23,14 @@ func (c *nativeTestDatagrams) Read(b []byte) (int, error)  { n, _, e := c.ReadFr
 func (c *nativeTestDatagrams) Write(b []byte) (int, error) { return c.WriteTo(b, c.peer) }
 
 func TestNativeWireGuardProfileUsesSameAuthorityWithoutStreamAdapter(t *testing.T) {
+	testNativePacketProfileUsesSameAuthorityWithoutStreamAdapter(t, connectivity.NativeWireGuardProfile)
+}
+func TestNativeQUICProfileUsesSameAuthorityWithoutStreamAdapter(t *testing.T) {
+	testNativePacketProfileUsesSameAuthorityWithoutStreamAdapter(t, connectivity.NativeQUICProfile)
+}
+func testNativePacketProfileUsesSameAuthorityWithoutStreamAdapter(t *testing.T, profile string) {
 	s, b := nativeFixture(t)
-	b.Profile = connectivity.NativeWireGuardProfile
+	b.Profile = profile
 	b.Access.Adapters = nil
 	p, err := resourceRule(s, b)
 	if err != nil {
@@ -47,8 +54,17 @@ func TestNativeWireGuardProfileUsesSameAuthorityWithoutStreamAdapter(t *testing.
 	}
 }
 func TestNativeWireGuardBusinessPacketsRevocationAndSharedRouter(t *testing.T) {
+	testNativePacketBusinessPacketsRevocationAndSharedRouter(t, connectivity.NativeWireGuardProfile, false)
+}
+func TestNativeQUICBusinessPacketsRevocationAndSharedRouter(t *testing.T) {
+	testNativePacketBusinessPacketsRevocationAndSharedRouter(t, connectivity.NativeQUICProfile, false)
+}
+func TestNativeQUICSignalingBusinessAndRevocation(t *testing.T) {
+	testNativePacketBusinessPacketsRevocationAndSharedRouter(t, connectivity.NativeQUICProfile, true)
+}
+func testNativePacketBusinessPacketsRevocationAndSharedRouter(t *testing.T, profile string, signaling bool) {
 	s, b := nativeFixture(t)
-	b.Profile = connectivity.NativeWireGuardProfile
+	b.Profile = profile
 	b.Access.Adapters = nil
 	p, err := resourceRule(s, b)
 	if err != nil {
@@ -63,6 +79,7 @@ func TestNativeWireGuardBusinessPacketsRevocationAndSharedRouter(t *testing.T) {
 	for i, who := range []string{"provider", "consumer"} {
 		m := managerFixture(t)
 		m.identity.NodeID = who
+		m.config.NetworkSocket = "/unused/test-network.sock"
 		m.bindings.disk.Network = s.Network
 		m.bindings.disk.Consumer = who
 		m.acceptResourceView(s, time.Now().Add(time.Minute))
@@ -72,7 +89,7 @@ func TestNativeWireGuardBusinessPacketsRevocationAndSharedRouter(t *testing.T) {
 			m.peering.services = []model.Service{s.Services[0].Local}
 		}
 		a := s.Addresses[i]
-		m.native.Config = meshConfig{Enabled: true, Network: s.Network, Ownership: model.SourceAuthorization{RoutingDomain: a.RoutingDomain, Allocations: []model.ResourceRef{a.Ref}, Prefixes: a.Prefixes}, Addresses: a.Prefixes, Interface: "ol-mesh", Table: 24500, Profile: connectivity.NativeWireGuardProfile, Path: "direct", Networks: []string{"tcp", "udp", "icmp"}, Ports: model.PortSet{All: true}}
+		m.native.Config = meshConfig{Enabled: true, Network: s.Network, Ownership: model.SourceAuthorization{RoutingDomain: a.RoutingDomain, Allocations: []model.ResourceRef{a.Ref}, Prefixes: a.Prefixes}, Addresses: a.Prefixes, Interface: "ol-mesh", Table: 24500, Profile: profile, Path: "direct", Networks: []string{"tcp", "udp", "icmp"}, Ports: model.PortSet{All: true}}
 		m.peering.rules[p.ID] = p
 		host, device := net.Pipe()
 		router := mesh.New(packet.NewStream(device))
@@ -106,9 +123,38 @@ func TestNativeWireGuardBusinessPacketsRevocationAndSharedRouter(t *testing.T) {
 	defer bb.Close()
 	ka, _ := connectivity.NewKey()
 	kb, _ := connectivity.NewKey()
+	qa, _ := connectivity.NewQUICKey()
+	qb, _ := connectivity.NewQUICKey()
 	done := make(chan error, 2)
 	observe := func() *connectivity.Path {
 		return &connectivity.Path{Kind: "direct", Carrier: "UDP", Security: "WireGuard", ConnectedAt: time.Now()}
+	}
+	var gateway *Gateway
+	var gatewayURL string
+	var gatewayClient *http.Client
+	if signaling {
+		g, server := enrollmentFixture(t)
+		gateway = g
+		gatewayURL = server.URL
+		gatewayClient = server.Client()
+		g.config.ResourceContracts = true
+		if e := g.store.update(func(d *DiskState) error {
+			d.Resources = s
+			d.Nodes = append(d.Nodes, EnrolledNode{ID: "provider", Token: "provider-token"}, EnrolledNode{ID: "consumer", Token: "consumer-token"})
+			return nil
+		}); e != nil {
+			t.Fatal(e)
+		}
+		g.peering.mu.Lock()
+		for _, m := range ms {
+			who := m.snapshot().NodeID
+			g.peering.catalog[who] = m.peerReport()
+			g.peering.seen[who] = time.Now()
+		}
+		g.peering.mu.Unlock()
+		if _, ok := g.peerRule(p.ID); !ok {
+			t.Fatal("negotiated native rule missing")
+		}
 	}
 	for i, c := range []*nativeTestDatagrams{{a, bb.LocalAddr()}, {bb, a.LocalAddr()}} {
 		setup, stop := context.WithTimeout(ctx, 20*time.Second)
@@ -118,7 +164,20 @@ func TestNativeWireGuardBusinessPacketsRevocationAndSharedRouter(t *testing.T) {
 		}
 		go func() {
 			defer stop()
-			done <- ms[i].serveNativeWireGuard(ctx, setup, stop, p, i == 0, c, key, remote, observe)
+			if signaling {
+				state := ms[i].snapshot()
+				state.GatewayURL = gatewayURL
+				headers := http.Header{"X-Node-Id": []string{state.NodeID}, "Authorization": []string{"Bearer " + state.NodeID + "-token"}}
+				done <- ms[i].servePeer(ctx, state, gatewayClient, headers, p, "", false)
+			} else if profile == connectivity.NativeQUICProfile {
+				qk, qr := qa, qb.Public()
+				if i == 1 {
+					qk, qr = qb, qa.Public()
+				}
+				done <- ms[i].serveNativeQUIC(ctx, setup, stop, p, i == 0, c, qk, qr, observe)
+			} else {
+				done <- ms[i].serveNativeWireGuard(ctx, setup, stop, p, i == 0, c, key, remote, observe)
+			}
 		}()
 	}
 	joined := 0
@@ -157,6 +216,19 @@ func TestNativeWireGuardBusinessPacketsRevocationAndSharedRouter(t *testing.T) {
 			t.Fatal("native business packet changed", err)
 		}
 	}
+	if signaling {
+		for _, m := range ms {
+			m.peering.mu.Lock()
+			status := m.peering.statuses[p.ID]
+			m.peering.mu.Unlock()
+			if status.Path == nil || status.Path.Security != "QUIC/TLS1.3" || status.Path.Carrier != "HTTPS" {
+				t.Fatal("wrong native signaling path", status)
+			}
+		}
+		if e := gateway.store.update(func(d *DiskState) error { d.Resources.Grants[0].Enabled = false; return nil }); e != nil {
+			t.Fatal(e)
+		}
+	}
 	// Revoke the active assignment; queued/new packets and idle sessions must stop.
 	for _, m := range ms {
 		m.peering.mu.Lock()
@@ -191,11 +263,17 @@ func TestNativeWireGuardBusinessPacketsRevocationAndSharedRouter(t *testing.T) {
 }
 
 func TestNativeWireGuardAutomaticBindingAndLocalCapability(t *testing.T) {
+	testNativePacketAutomaticBindingAndLocalCapability(t, connectivity.NativeWireGuardProfile)
+}
+func TestNativeQUICAutomaticBindingAndLocalCapability(t *testing.T) {
+	testNativePacketAutomaticBindingAndLocalCapability(t, connectivity.NativeQUICProfile)
+}
+func testNativePacketAutomaticBindingAndLocalCapability(t *testing.T, profile string) {
 	s, _ := nativeFixture(t)
 	m := managerFixture(t)
 	m.identity.NodeID = "consumer"
 	m.acceptResourceView(s, time.Now().Add(time.Minute))
-	c := meshConfig{Enabled: true, AutoConnect: true, Network: s.Network, Ownership: *s.Grants[0].Sources, Addresses: s.Addresses[1].Prefixes, Interface: "ol-mesh", Table: 24000, Profile: connectivity.NativeWireGuardProfile, Path: "auto", Networks: []string{"tcp", "udp", "icmp"}, Ports: model.PortSet{All: true}}
+	c := meshConfig{Enabled: true, AutoConnect: true, Network: s.Network, Ownership: *s.Grants[0].Sources, Addresses: s.Addresses[1].Prefixes, Interface: "ol-mesh", Table: 24000, Profile: profile, Path: "auto", Networks: []string{"tcp", "udp", "icmp"}, Ports: model.PortSet{All: true}}
 	if err := validateMeshConfig(c, s, "consumer", time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +291,7 @@ func TestNativeWireGuardAutomaticBindingAndLocalCapability(t *testing.T) {
 	m.config.NetworkSocket = "/unused/test-network.sock"
 	found := false
 	for _, v := range m.peerReport().ExecutionCapabilities {
-		found = found || v.Profile == connectivity.NativeWireGuardProfile
+		found = found || v.Profile == profile
 	}
 	if !found {
 		t.Fatal("implemented local profile not declared")
@@ -223,7 +301,7 @@ func TestNativeWireGuardAutomaticBindingAndLocalCapability(t *testing.T) {
 		t.Fatal("unknown automatic profile")
 	}
 	s.Grants[0].Enabled = false
-	c.Profile = connectivity.NativeWireGuardProfile
+	c.Profile = profile
 	if err := m.meshBindings(c); err != nil {
 		t.Fatal(err)
 	}

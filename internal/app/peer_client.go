@@ -425,6 +425,13 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 	}
 	description := connectivity.Description{PublicKey: key.Public()}
 	var sshKey *connectivity.SSHKey
+	var quicKey *connectivity.QUICKey
+	if peerProfile(rule) == connectivity.NativeQUICProfile {
+		quicKey, err = connectivity.NewQUICKey()
+		if err != nil {
+			return err
+		}
+	}
 	streamOnly := connectivity.RequiresStreamPath(peerProfile(rule))
 	if streamOnly && hello.Config.Mode != "" && hello.Config.Mode != "auto" && hello.Config.Mode != "https" {
 		return errors.New("selected protocol requires a stream path")
@@ -461,6 +468,9 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 			description = d
 			done()
 		}
+	}
+	if quicKey != nil {
+		description.ProtocolKey = quicKey.Public()
 	}
 	description.PathHealth = true
 	description.BulkPathHealth = true
@@ -570,9 +580,19 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 	observe := func() *connectivity.Path {
 		if decision.ICE {
 			p := connectivity.Observe(agent, ic, key.Public()[:16], since)
+			if quicKey != nil {
+				p.Security = "QUIC/TLS1.3"
+			}
 			return &p
 		}
-		return &connectivity.Path{ID: key.Public()[:16], Carrier: "HTTPS", Security: "WireGuard", Kind: "gateway-relay", ConnectedAt: since, BytesSent: relay.sent.Load(), BytesReceived: relay.received.Load()}
+		security := "WireGuard"
+		if quicKey != nil {
+			security = "QUIC/TLS1.3"
+		}
+		return &connectivity.Path{ID: key.Public()[:16], Carrier: "HTTPS", Security: security, Kind: "gateway-relay", ConnectedAt: since, BytesSent: relay.sent.Load(), BytesReceived: relay.received.Load()}
+	}
+	if quicKey != nil {
+		return m.serveNativeQUIC(ctx, setup, stop, rule, provider, datagrams, quicKey, remote.ProtocolKey, observe)
 	}
 	if peerProfile(rule) == connectivity.NativeWireGuardProfile {
 		return m.serveNativeWireGuard(ctx, setup, stop, rule, provider, datagrams, key, remote.PublicKey, observe)
