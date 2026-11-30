@@ -204,6 +204,7 @@ func (m *ClientManager) frameRequest(c frameConfig) (network.Request, time.Time,
 	}
 	sort.Strings(prefixes)
 	routes := network.RouteSpec{Table: c.Table}
+	var selectors []network.Resource
 	for i, value := range prefixes {
 		prefix, e := netip.ParsePrefix(value)
 		if e != nil {
@@ -223,9 +224,10 @@ func (m *ClientManager) frameRequest(c frameConfig) (network.Request, time.Time,
 			return r, until, errors.New("缺少对应地址族的 TAP 地址")
 		}
 		routes.Routes = append(routes.Routes, network.RouteEntry{Destination: value, Interface: c.Interface, Source: source, Metric: 10}, network.RouteEntry{Destination: value, Blackhole: true, Metric: 32760})
-		r.Resources = append(r.Resources, encode(network.Rule, fmt.Sprintf("frame-rule-%d", i), network.RuleSpec{Mesh: true, Table: c.Table, Priority: c.Table + i, Destination: value}))
+		selectors = append(selectors, encode(network.Rule, fmt.Sprintf("frame-rule-%d", i), network.RuleSpec{Mesh: true, Table: c.Table, Priority: c.Table + i, Destination: value}))
 	}
 	r.Resources = append(r.Resources, encode(network.Route, "frame-routes", routes))
+	r.Resources = append(r.Resources, selectors...)
 	r.Revision = model.Digest([]any{r.Owner, r.Resources})
 	return r, until, nil
 }
