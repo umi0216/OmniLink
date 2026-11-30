@@ -112,6 +112,9 @@ type WireGuard struct {
 }
 
 func NewWireGuard(c io.ReadWriteCloser, key *Key, remoteKey string, gateway bool) (*WireGuard, error) {
+	return newWireGuard(c, key, remoteKey, gateway, device.NewLogger(device.LogLevelSilent, ""))
+}
+func newWireGuard(c io.ReadWriteCloser, key *Key, remoteKey string, gateway bool, logger *device.Logger) (*WireGuard, error) {
 	pub, err := hex.DecodeString(remoteKey)
 	if err != nil || len(pub) != 32 {
 		return nil, errors.New("invalid peer WireGuard key")
@@ -134,9 +137,11 @@ func NewWireGuard(c io.ReadWriteCloser, key *Key, remoteKey string, gateway bool
 	if err != nil {
 		return nil, err
 	}
-	d := device.NewDevice(tun, &datagramBind{conn: c}, device.NewLogger(device.LogLevelSilent, ""))
+	d := device.NewDevice(tun, &datagramBind{conn: c}, logger)
 	w := &WireGuard{Net: tun, device: d}
-	cfg := fmt.Sprintf("private_key=%s\npublic_key=%s\nallowed_ip=%s/32\nendpoint=127.0.0.1:1\npersistent_keepalive_interval=15\n", hex.EncodeToString(key.private.Bytes()), remoteKey, remoteIP)
+	// The stream consumer initiates traffic. Outer ICE/relay owns path liveness;
+	// simultaneous startup keepalives can repeatedly collide fresh handshakes.
+	cfg := fmt.Sprintf("private_key=%s\npublic_key=%s\nallowed_ip=%s/32\nendpoint=127.0.0.1:1\n", hex.EncodeToString(key.private.Bytes()), remoteKey, remoteIP)
 	if err = d.IpcSet(cfg); err == nil {
 		err = d.Up()
 	}
