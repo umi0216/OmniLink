@@ -23,6 +23,9 @@ type SelectionSpec struct {
 
 const MaxSelectionLease = 5 * time.Minute
 
+// Internal execution resource, never accepted in a browser-supplied plan.
+const destinationSelection Kind = "destination-selection"
+
 type AddressSelection struct {
 	Address string    `json:"address"`
 	Until   time.Time `json:"until"`
@@ -54,8 +57,22 @@ func selectionTable(r Request) int {
 func selectionResource(r Request, v selectedAddress) Resource {
 	a := netip.MustParseAddr(v.Address)
 	s := RuleSpec{LocalOnly: true, Destination: netip.PrefixFrom(a, a.BitLen()).String(), Table: selectionTable(r), Priority: v.Priority, UID: r.Selection.UID}
+	s.Source = "0.0.0.0/32"
+	if a.Is6() {
+		for _, res := range r.Resources {
+			if res.Kind == Route {
+				var routes RouteSpec
+				_ = json.Unmarshal(res.Spec, &routes)
+				for _, route := range routes.Routes {
+					if route.Destination == "::/0" && !route.Blackhole {
+						s.Source = route.Source + "/128"
+					}
+				}
+			}
+		}
+	}
 	b, _ := json.Marshal(s)
-	return Resource{Kind: Rule, ID: "selection-" + v.Address, Spec: b}
+	return Resource{Kind: destinationSelection, ID: "selection-" + v.Address, Spec: b}
 }
 
 func validateSelectionSpec(r Request, serviceUID int) error {

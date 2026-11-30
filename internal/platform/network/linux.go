@@ -633,6 +633,9 @@ func (l *Linux) ruleArgs(action string, s RuleSpec) []string {
 	return append(a, "lookup", strconv.Itoa(s.Table), "protocol", "242")
 }
 func (l *Linux) Create(ctx context.Context, _ Owner, token string, r Resource) error {
+	if r.Kind == destinationSelection {
+		return l.writeSelectedRule(ctx, r, false)
+	}
 	run := func(args ...string) error { _, e := l.run(ctx, args...); return e }
 	switch r.Kind {
 	case DNS:
@@ -805,6 +808,10 @@ func (l *Linux) ruleMatches(x ruleRecord, s RuleSpec) bool {
 	return x.Priority == s.Priority && number(x.Table, s.Table) && number(x.Protocol, 242) && sourceMatches && dst == s.Destination && x.Fwmark == nil && x.IIF == "" && x.OIF == "" && x.IPProto == nil && len(x.UID) == 0 && x.UIDStart == nil && x.UIDEnd == nil && x.Sport == nil && x.Dport == nil && x.Suppress == nil && len(x.Flags) == 0 && (x.Action == "" || x.Action == "to_tbl")
 }
 func (l *Linux) inspect(ctx context.Context, token string, r Resource, complete bool) error {
+	if r.Kind == destinationSelection {
+		_, err := l.inspectSelectedRule(ctx, r, complete)
+		return err
+	}
 	switch r.Kind {
 	case DNS:
 		return l.inspectDNS(ctx, token, r, complete)
@@ -928,6 +935,13 @@ func (l *Linux) Verify(ctx context.Context, _ Owner, token string, r Resource) e
 	return l.inspect(ctx, token, r, true)
 }
 func (l *Linux) Remove(ctx context.Context, _ Owner, token string, r Resource) error {
+	if r.Kind == destinationSelection {
+		exists, err := l.inspectSelectedRule(ctx, r, false)
+		if err != nil || !exists {
+			return err
+		}
+		return l.writeSelectedRule(ctx, r, true)
+	}
 	if r.Kind == DNS {
 		return l.removeDNS(ctx, token, r)
 	}

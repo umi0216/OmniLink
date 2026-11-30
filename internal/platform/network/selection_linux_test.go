@@ -114,6 +114,44 @@ func TestDestinationSelectionNamespace(t *testing.T) {
 		t.Fatal(err)
 	}
 	peer := openTun("ol-check")
+	if err = m.Renew(ctx, GuardLease{TransactionRef: TransactionRef{r.Owner, s.Transaction}, Until: time.Now().Add(MaxGuardLease)}); err != nil {
+		t.Fatal(err)
+	}
+	preexisting := []*net.UDPConn{dial("203.0.113.9"), dial("2001:db8::9")}
+	initial := []AddressSelection{{"203.0.113.9", time.Now().Add(10 * time.Second)}, {"2001:db8::9", time.Now().Add(10 * time.Second)}}
+	for i, c := range preexisting {
+		c.Write([]byte("physical source before selection"))
+		source := "198.18.100.1"
+		if i == 1 {
+			source = "fd42:100::1"
+		}
+		read(underlay, source)
+	}
+	if _, err = m.Select(ctx, SelectRequest{TransactionRef: TransactionRef{r.Owner, s.Transaction}, Addresses: initial}); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range preexisting {
+		c.Write([]byte("physical source remains physical"))
+		source := "198.18.100.1"
+		virtual := "198.18.99.2"
+		if i == 1 {
+			source = "fd42:100::1"
+			virtual = "fd42:40::2"
+		}
+		read(underlay, source)
+		read(peer, "")
+		c.Close()
+		fresh := dial(initial[i].Address)
+		fresh.Write([]byte("new unbound source selects overlay"))
+		fresh.Close()
+		read(peer, virtual)
+		read(underlay, "")
+	}
+	m.now = func() time.Time { return initial[1].Until.Add(time.Second) }
+	if err = m.Reconcile(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	m.now = time.Now
 	dr := dependentCapture(t, r, s)
 	g, _ := DecodeGuard(dr.Resources[1])
 	g.PublicOnly = false
