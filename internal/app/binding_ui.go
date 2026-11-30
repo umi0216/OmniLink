@@ -32,7 +32,11 @@ func bindingChoices(state *resourceState, g model.AccessGrant, consumer string) 
 		return nil
 	}
 	choices := []bindingChoice{}
-	if service.Definition.Network != nil {
+	if service.Definition.Frame != nil {
+		if g.Scope != nil {
+			choices = append(choices, bindingChoice{ID: "frame", Label: "TAP · VXLAN / QUIC", Profile: connectivity.FrameQUICProfile, Access: model.AccessSpec{Mode: "frame", Protocol: "ethernet", Networks: g.Scope.Networks, Families: g.Scope.Families}})
+		}
+	} else if service.Definition.Network != nil {
 		if g.Scope != nil {
 			choices = append(choices, bindingChoice{ID: "mesh", Label: "Mesh · 流承载", Access: model.AccessSpec{Mode: "mesh", Protocol: "ip-native", Networks: g.Scope.Networks, Families: g.Scope.Families, Adapters: []string{connectivity.NativePacketAdapter}}})
 			choices = append(choices, bindingChoice{ID: "mesh-wireguard", Label: "Mesh · 原生 WireGuard", Profile: connectivity.NativeWireGuardProfile, Access: model.AccessSpec{Mode: "mesh", Protocol: "ip-native", Networks: g.Scope.Networks, Families: g.Scope.Families}})
@@ -83,7 +87,7 @@ func bindingChoices(state *resourceState, g model.AccessGrant, consumer string) 
 		// resolver IP, port and family are checked by the normal preview/save path.
 		choices = append(choices, bindingChoice{ID: "dns", Label: "DNS", Configurable: true, Reason: "需要配置解析上游并预览", Access: model.AccessSpec{Mode: "dns", Protocol: "tls", Listen: "127.0.0.1:11053", Networks: []string{"tcp"}}})
 	}
-	if service.Definition.Kind != "network" {
+	if service.Definition.Kind != "network" && service.Definition.Kind != "frame" {
 		original := append([]bindingChoice(nil), choices...)
 		for _, profile := range []struct{ id, suffix string }{{connectivity.SSHProfile, "-ssh"}, {connectivity.ShadowsocksProfile, "-ss"}} {
 			for _, choice := range original {

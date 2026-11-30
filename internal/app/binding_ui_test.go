@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net"
 	"stunturn/internal/model"
+	"stunturn/internal/security"
 	"testing"
 	"time"
 )
@@ -77,5 +78,36 @@ func TestBindingUIOptionsAndPreviewDoNotGrantOrListen(t *testing.T) {
 	m.acceptResourceView(s, time.Now().Add(-time.Second))
 	if call(m.Handler(), "POST", "/api/bindings/plan", bindingRequest{Binding: b}, auth).Code != 409 {
 		t.Fatal("expired grant planned")
+	}
+}
+
+func TestFrameBindingChoicesAndManagedLifecycle(t *testing.T) {
+	s, b, configs := frameFixture(t)
+	choices := bindingChoices(s, s.Grants[0], "consumer")
+	if len(choices) != 1 || choices[0].Access.Mode != "frame" || !choices[0].Supported {
+		t.Fatalf("unexpected Frame choices: %+v", choices)
+	}
+	m := managerFixture(t)
+	m.identity.NodeID = "consumer"
+	m.acceptResourceView(s, time.Now().Add(time.Minute))
+	m.frames.configs = []frameConfig{configs[1]}
+	if err := m.frameBindings(m.frames.snapshot()); err != nil {
+		t.Fatal(err)
+	}
+	auth := clientLogin(t, m)
+	old := m.bindings.disk.Bindings[0]
+	before := model.Digest(m.bindings.disk)
+	for _, method := range []string{"PUT", "DELETE"} {
+		r := call(m.Handler(), method, "/api/bindings/"+old.Ref.ID, bindingRequest{ID: security.RandomID(), Expected: old.Ref.Revision, Binding: b}, auth)
+		if r.Code != 409 || model.Digest(m.bindings.disk) != before {
+			t.Fatal("managed binding mutated", method, r.Code, r.Body.String())
+		}
+	}
+	read := m.bindingRead("consumer", time.Now())
+	if ids := read["managed_by_frame"].([]string); len(ids) != 1 || ids[0] != old.Ref.ID {
+		t.Fatal("missing Frame manager ownership")
+	}
+	if ids := read["managed_by_mesh"].([]string); len(ids) != 0 {
+		t.Fatal("Frame classified as Packet Mesh")
 	}
 }

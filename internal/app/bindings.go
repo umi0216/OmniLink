@@ -190,8 +190,8 @@ func (m *ClientManager) bindingAPI(w http.ResponseWriter, r *http.Request) {
 		found := false
 		for i, old := range next.Bindings {
 			if old.Ref.ID == r.PathValue("id") {
-				if old.Access.Mode == "mesh" && old.Ref.ID == meshBindingID(old.Ref.Network, identity.NodeID, old.Grant) {
-					httpx.Error(w, 409, errors.New("自动接入由 Mesh 配置管理"))
+				if managedNetworkBinding(old, identity.NodeID) != "" {
+					httpx.Error(w, 409, errors.New("自动接入由系统管理中的网络配置维护"))
 					return
 				}
 				found = true
@@ -404,4 +404,14 @@ func validBindingShape(b model.AccessBinding) error {
 		return errors.New("unsupported access mode")
 	}
 	return nil
+}
+
+func managedNetworkBinding(b model.AccessBinding, node string) string {
+	if b.Access.Mode == "mesh" && b.Ref.ID == meshBindingID(b.Ref.Network, node, b.Grant) {
+		return "mesh"
+	}
+	if b.Access.Mode == "frame" && b.Ref.ID == frameBindingID(b.Ref.Network, node, b.Grant) {
+		return "frame"
+	}
+	return ""
 }
