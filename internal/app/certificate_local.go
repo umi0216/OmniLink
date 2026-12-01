@@ -305,7 +305,10 @@ func (m *ClientManager) certificatesAPI(w http.ResponseWriter, r *http.Request) 
 			for i, e := range d.Entries {
 				if e.ID == id {
 					if e.Published != nil {
-						return errors.New("已发布证书保留用于审计，请先撤销授权并解除使用")
+						a, ok := m.certificateView().tlsAsset(e.Published.ID)
+						if !ok || a.Enabled {
+							return errors.New("请先停用证书资源并解除使用")
+						}
 					}
 					if d.Panel.Enabled && (d.Panel.Asset == id || d.Panel.Asset == "") {
 						return errors.New("请先解除面板证书绑定")
@@ -313,6 +316,19 @@ func (m *ClientManager) certificatesAPI(w http.ResponseWriter, r *http.Request) 
 					d.Entries = append(d.Entries[:i], d.Entries[i+1:]...)
 					return nil
 				}
+			}
+			found := false
+			for _, x := range d.Received {
+				if x.Grant.ID == id {
+					found = true
+					if d.Panel.Enabled && d.Panel.Domain == x.Selection.Domain && x.Selection.Usage == "panel" && (d.Panel.Asset == "" || d.Panel.Asset == x.Asset.ID) {
+						return errors.New("请先解除面板证书绑定")
+					}
+				}
+			}
+			if found {
+				d.Received = slices.DeleteFunc(d.Received, func(x certificates.Received) bool { return x.Grant.ID == id })
+				return nil
 			}
 			return errors.New("certificate missing")
 		})
