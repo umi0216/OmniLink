@@ -70,3 +70,5 @@
 
 - [面板证书、共享与选择](guides/panel-certificates.md)：独立私钥签发、证书包授权、续期及回退。
 - [证书管理架构](architecture/certificate-management.md)：身份隔离、权威资源和本机执行器边界。
+
+- [面板证书与共享验收](validation/panel-certificates.md)：三节点热更新、撤权、身份隔离与双栈业务回归。
