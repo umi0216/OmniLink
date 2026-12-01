@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"testing"
@@ -108,5 +109,52 @@ func TestAccountRemainsLocalWhileRenameNeedsQuorum(t *testing.T) {
 	}
 	if m.snapshot().Name != "original" {
 		t.Fatal("rename silently became local")
+	}
+}
+
+// Discovery also acquires joinMu to persist coordinator selection. An active-
+// active node must finish discovery before entering the rename transaction.
+func TestActiveActiveNodeRenameWithDiscovery(t *testing.T) {
+	ctx, gs, servers, _ := replicatedCoordinators(t)
+	m := managerFixture(t)
+	headers := clientLogin(t, m)
+	rec := call(m.Handler(), "POST", "/api/join", map[string]string{"gateway_url": servers[0].URL, "code": mintInvite(t, gs[0]), "name": "original"}, headers)
+	if rec.Code != 200 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	m.selectCoordinator(ctx, m.snapshot(), m.generation)
+	before := m.snapshot()
+	if !before.ActiveActive {
+		t.Fatal("active-active discovery not exercised")
+	}
+	complete := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		complete <- call(m.Handler(), "PUT", "/api/profile", nodeProfile{"replicated rename"}, headers)
+	}()
+	select {
+	case rec = <-complete:
+		if rec.Code != 200 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("rename blocked coordinator discovery")
+	}
+	waitFor(t, func() bool {
+		for _, g := range gs {
+			found := false
+			for _, n := range g.store.snapshot().Nodes {
+				if n.ID == before.NodeID && n.Name == "replicated rename" {
+					found = true
+				}
+			}
+			if !found {
+				return false
+			}
+		}
+		return true
+	})
+	after := m.snapshot()
+	if after.NodeID != before.NodeID || after.Token != before.Token || !bytes.Equal(after.IdentityKey, before.IdentityKey) {
+		t.Fatal("rename changed identity")
 	}
 }

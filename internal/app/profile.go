@@ -63,12 +63,24 @@ func (m *ClientManager) profileAPI(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 400, err)
 		return
 	}
-	// Serialize with joining/forgetting. No connection reset or identity rotation.
+	// Discovery persists coordinator choices under joinMu; do it before taking
+	// that lock, then verify the identity has not changed while discovering.
+	m.mu.RLock()
+	selected, generation := m.identity, m.generation
+	m.mu.RUnlock()
+	if selected.ActiveActive {
+		m.selectCoordinator(r.Context(), selected, generation)
+	}
+	// Serialize only the identity transaction with joining/forgetting.
 	m.joinMu.Lock()
 	defer m.joinMu.Unlock()
 	state := m.snapshot()
+	if state.NodeID != selected.NodeID || state.Token != selected.Token {
+		httpx.Error(w, 409, errors.New("节点接入信息已改变，请重试"))
+		return
+	}
 	if state.NodeID != "" {
-		if _, err := m.resourceRequest(r.Context(), "PUT", "/node-api/profile", in); err != nil {
+		if _, err := resourceRequestWithIdentity(r.Context(), state, "PUT", "/node-api/profile", in); err != nil {
 			httpx.Error(w, 409, err)
 			return
 		}

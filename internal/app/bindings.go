@@ -286,6 +286,12 @@ func (m *ClientManager) resourceRequest(ctx context.Context, method, path string
 		m.mu.RUnlock()
 		state = m.selectCoordinator(ctx, state, generation)
 	}
+	return resourceRequestWithIdentity(ctx, state, method, path, input)
+}
+
+// Performs only the authenticated request; callers may hold joinMu after they
+// have selected a coordinator and checked that the identity is still current.
+func resourceRequestWithIdentity(ctx context.Context, state clientIdentity, method, path string, input any) ([]byte, error) {
 	client, err := security.PinnedClient(state.GatewayURL, state.Pin)
 	if err != nil {
 		return nil, err
