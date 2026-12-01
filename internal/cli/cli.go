@@ -8,8 +8,10 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"stunturn/internal/app"
+	"stunturn/internal/observability"
 	"stunturn/internal/platform/ipsec"
 	"stunturn/internal/platform/network"
 	"stunturn/internal/platform/tun"
@@ -31,7 +33,7 @@ func Main(version string) {
 		fmt.Println(version)
 		return
 	}
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	slog.SetDefault(slog.New(&observability.HandlerWrapper{Next: slog.NewJSONHandler(os.Stdout, nil), Store: observability.Local}))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	var err error
@@ -79,6 +81,11 @@ func Main(version string) {
 	}
 	if err != nil {
 		slog.Error("startup failed", "error", err)
+	}
+	flush, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	_ = observability.Local.Close(flush)
+	cancel()
+	if err != nil {
 		os.Exit(1)
 	}
 }

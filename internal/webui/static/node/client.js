@@ -7,12 +7,14 @@ const nodeMesh=MeshControl.create();
 const nodeFrames=FrameControl.create();
 const nodeTopology=TopologyControl.create();
 const nodeNetwork=NetworkManagement.create();
+const nodeHostNetwork=HostNetworkControl.create();
+const nodeLogs=LogControl.create();
 const $=s=>document.querySelector(s);let csrf='',joining=false;
 async function api(path,options={}){
  const method=options.method||'GET';const response=await fetch('/api'+path,{credentials:'same-origin',...options,headers:{'Content-Type':'application/json',...(method!=='GET'?{'X-CSRF-Token':csrf}:{}),...options.headers}});
  const data=await response.json();if(!response.ok){if(response.status===401&&path!=='/login')showLogin();throw new Error(data.error||'请求失败');}return data;
 }
-function showLogin(){nodeAccount.unmount();nodeCertificates.unmount();nodePanel.unmount();nodeTopology.unmount();nodeMesh.unmount();nodeFrames.unmount();nodeNetwork.unmount();nodeServices.unmount();$('#client-login').hidden=false;$('#client-main').hidden=true;$('#client-logout').hidden=true;}
+function showLogin(){nodeAccount.unmount();nodeCertificates.unmount();nodePanel.unmount();nodeTopology.unmount();nodeMesh.unmount();nodeFrames.unmount();nodeNetwork.unmount();nodeHostNetwork.unmount();nodeLogs.unmount();nodeServices.unmount();$('#client-login').hidden=false;$('#client-main').hidden=true;$('#client-logout').hidden=true;}
 function showMain(){$('#client-login').hidden=true;$('#client-main').hidden=false;$('#client-logout').hidden=false;}
 function displayTime(value){return !value||value.startsWith('0001')?'尚未连接':new Date(value).toLocaleString('zh-CN',{hour12:false});}
 async function refresh(){
@@ -28,6 +30,7 @@ async function refresh(){
   nodeMesh.mount($('#node-mesh'),nodeResourceAPI);
  nodeFrames.mount($('#node-frames'),nodeResourceAPI);
   nodeNetwork.mount($('#node-network'),api);
+ nodeHostNetwork.mount($('#node-host-network'),api);nodeLogs.mount($('#node-logs'),api);
   NodeIngress.mount($('#node-ingresses'),[],api);
   nodeServices.mount($('#node-services'),{local_node:{available:true,joined:s.joined,id:s.node_id,name:s.name},nodes:[]},nodeResourceAPI);
  }catch(e){$('#client-action-error').textContent=e.message;}

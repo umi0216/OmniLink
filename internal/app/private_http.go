@@ -10,6 +10,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"stunturn/internal/observability"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -66,6 +67,8 @@ func (m *ClientManager) dialFixedTarget(lifetime, setup context.Context, rule Pe
 		return (&net.Dialer{Timeout: 8 * time.Second}).DialContext(ctx, network, address)
 	}, ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 30 * time.Second, MaxIdleConnsPerHost: 2}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w, finish := observability.Access(w, r, rule.Service, rule.Consumer)
+		defer finish()
 		if m.checkFixedService(rule, target) != nil {
 			http.Error(w, "access revoked", http.StatusForbidden)
 			return

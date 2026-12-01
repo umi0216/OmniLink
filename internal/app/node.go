@@ -7,9 +7,11 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"path/filepath"
+	"stunturn/internal/observability"
 
 	"stunturn/internal/connectivity"
 	"stunturn/internal/control"
@@ -134,6 +136,7 @@ func RunNode(ctx context.Context, c NodeConfig) error {
 			return err
 		}
 	}
+
 	var roles node.Roles
 	if c.Roles != nil {
 		if c.SchemaVersion != 2 {
@@ -172,6 +175,9 @@ func RunNode(ctx context.Context, c NodeConfig) error {
 	m, err := NewClientManager(c.Local)
 	if err != nil {
 		return err
+	}
+	if err := observability.Local.Open(filepath.Join(filepath.Dir(c.Local.StatePath), "logs")); err != nil {
+		slog.Warn("local log persistence unavailable", "error", err)
 	}
 	m.roles = roles
 	var g *Gateway

@@ -26,6 +26,10 @@ import (
 // explicit destination rules, with optional owned-interface kernel guards.
 // No shell, sysctl, user firewall, DNS or main-table writes.
 type Linux struct {
+	hostNetworks  bool
+	hostDirectory string
+	dnsmasq       string
+
 	uid         int
 	ip          string
 	nft         string
@@ -49,7 +53,7 @@ func NewLinux(uid int) (*Linux, error) {
 }
 func (l *Linux) Capabilities(context.Context) []Capability {
 	_, err := os.Stat("/dev/net/tun")
-	return []Capability{{Kind: TUN, Available: err == nil}, {Kind: TAP, Available: err == nil}, {Kind: Route, Available: true}, {Kind: Rule, Available: true}, {Kind: Firewall, Available: l.nft != "", Reason: guardReason(l.nft)}, {Kind: Forwarding, Available: l.siteRouting, Reason: "scoped physical interface forwarding"}, {Kind: NAT, Available: l.siteNAT, Reason: "scoped LAN masquerade; exact owned conntrack cleanup"}, {Kind: Kind("selection"), Available: l.nft != "", Reason: "bounded destination selection with source preservation"}, {Kind: Kind("capture"), Available: l.capture, Reason: "dual-stack local default capture with explicit management bypass"}, {Kind: DNS, Available: l.dnsCapture, Reason: "dual-stack local DNS capture; expiring authorization"}}
+	return []Capability{{Kind: HostNetwork, Available: l.hostNetworks, Reason: "owned VLAN/bridge, IP addresses, zones, NAT and iptables rule translation"}, {Kind: Kind("dhcp"), Available: l.hostNetworks && l.dnsmasq != "", Reason: "DHCPv4 on owned LAN interfaces; requires dnsmasq and systemd"}, {Kind: TUN, Available: err == nil}, {Kind: TAP, Available: err == nil}, {Kind: Route, Available: true}, {Kind: Rule, Available: true}, {Kind: Firewall, Available: l.nft != "", Reason: guardReason(l.nft)}, {Kind: Forwarding, Available: l.siteRouting, Reason: "scoped physical interface forwarding"}, {Kind: NAT, Available: l.siteNAT, Reason: "scoped LAN masquerade; exact owned conntrack cleanup"}, {Kind: Kind("selection"), Available: l.nft != "", Reason: "bounded destination selection with source preservation"}, {Kind: Kind("capture"), Available: l.capture, Reason: "dual-stack local default capture with explicit management bypass"}, {Kind: DNS, Available: l.dnsCapture, Reason: "dual-stack local DNS capture; expiring authorization"}}
 }
 func spec[T any](r Resource) (T, error) {
 	var s T
@@ -72,6 +76,9 @@ func prefix(s string) (netip.Prefix, error) {
 }
 func privateTable(n int) bool { return n >= 20000 && n <= 29999 }
 func (l *Linux) Validate(r Request) error {
+	if _, ok := hostResource(r); ok {
+		return l.validateHost(r)
+	}
 	if err := ValidateRequest(r); err != nil {
 		return err
 	}
@@ -340,6 +347,14 @@ func (l *Linux) Validate(r Request) error {
 	return ValidateProviderReturns(r)
 }
 func (l *Linux) Keys(r Request) []string {
+	if res, ok := hostResource(r); ok {
+		s, _ := spec[HostSpec](res)
+		keys := []string{"interface:" + s.Name}
+		if s.Kind == "vlan" {
+			keys = append(keys, fmt.Sprintf("vlan:%s:%d", s.Parent, s.VLAN))
+		}
+		return keys
+	}
 	keys := selectionKeys(r.Selection)
 	if _, ok := DNSResource(r.Resources); ok {
 		keys = append(keys, "dns:local-port53")
@@ -496,6 +511,9 @@ func (l *Linux) rules(ctx context.Context) ([]ruleRecord, error) {
 	return all, nil
 }
 func (l *Linux) Check(ctx context.Context, r Request) error {
+	if _, ok := hostResource(r); ok {
+		return l.checkHost(ctx, r)
+	}
 	if e := l.Validate(r); e != nil {
 		return e
 	}
@@ -648,6 +666,9 @@ func (l *Linux) ruleArgs(action string, s RuleSpec) []string {
 	return append(a, "lookup", strconv.Itoa(s.Table), "protocol", "242")
 }
 func (l *Linux) Create(ctx context.Context, _ Owner, token string, r Resource) error {
+	if r.Kind == HostNetwork {
+		return l.createHost(ctx, token, r)
+	}
 	if r.Kind == destinationSelection {
 		return l.writeSelectedRule(ctx, r, false)
 	}
@@ -831,6 +852,9 @@ func (l *Linux) ruleMatches(x ruleRecord, s RuleSpec) bool {
 	return x.Priority == s.Priority && number(x.Table, s.Table) && number(x.Protocol, 242) && sourceMatches && dst == s.Destination && x.Fwmark == nil && x.IIF == "" && x.OIF == "" && x.IPProto == nil && len(x.UID) == 0 && x.UIDStart == nil && x.UIDEnd == nil && x.Sport == nil && x.Dport == nil && x.Suppress == nil && len(x.Flags) == 0 && (x.Action == "" || x.Action == "to_tbl")
 }
 func (l *Linux) inspect(ctx context.Context, token string, r Resource, complete bool) error {
+	if r.Kind == HostNetwork {
+		return l.inspectHost(ctx, token, r, complete)
+	}
 	if r.Kind == destinationSelection {
 		_, err := l.inspectSelectedRule(ctx, r, complete)
 		return err
@@ -958,6 +982,9 @@ func (l *Linux) Verify(ctx context.Context, _ Owner, token string, r Resource) e
 	return l.inspect(ctx, token, r, true)
 }
 func (l *Linux) Remove(ctx context.Context, _ Owner, token string, r Resource) error {
+	if r.Kind == HostNetwork {
+		return l.removeHost(ctx, token, r)
+	}
 	if r.Kind == destinationSelection {
 		exists, err := l.inspectSelectedRule(ctx, r, false)
 		if err != nil || !exists {

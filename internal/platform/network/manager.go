@@ -87,7 +87,7 @@ func ValidateRequest(r Request) error {
 	seen := map[string]bool{}
 	for _, v := range r.Resources {
 		switch v.Kind {
-		case TUN, TAP, Route, Rule, Firewall, DNS, NAT, Forwarding:
+		case TUN, TAP, Route, Rule, Firewall, DNS, NAT, Forwarding, HostNetwork:
 		default:
 			return errors.New("unknown network resource")
 		}

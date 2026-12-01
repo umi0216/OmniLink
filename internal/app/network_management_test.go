@@ -141,3 +141,52 @@ func TestNetworkPlanUsesSourceAuthorityNotInterfaceAddress(t *testing.T) {
 		t.Fatal("expired view")
 	}
 }
+
+func TestHostManagementBoundaryAndLogAuthentication(t *testing.T) {
+	m := managerFixture(t)
+	handler := m.Handler()
+	for _, path := range []string{"/api/logs?kind=access", "/api/logs?kind=runtime"} {
+		if r := call(handler, "GET", path, nil, nil); r.Code != 401 {
+			t.Fatalf("anonymous logs: %d", r.Code)
+		}
+	}
+	headers := clientLogin(t, m)
+	noCSRF := map[string]string{"Cookie": headers["Cookie"]}
+	input := map[string]any{"interface": "ol-lan", "text": "iptables -A INPUT -i ol-lan -p tcp --dport 443 -j ACCEPT"}
+	if r := call(handler, "POST", "/api/network/host-import", input, noCSRF); r.Code != 403 {
+		t.Fatal("translation bypassed CSRF", r.Code)
+	}
+	if r := call(handler, "POST", "/api/network/host-import", input, headers); r.Code != 200 {
+		t.Fatal(r.Body.String())
+	}
+	input["text"] = "iptables -F"
+	if r := call(handler, "POST", "/api/network/host-import", input, headers); r.Code != 400 {
+		t.Fatal("unsafe import accepted", r.Code)
+	}
+	if r := call(handler, "GET", "/api/logs?kind=runtime", nil, headers); r.Code != 200 {
+		t.Fatal(r.Body.String())
+	}
+	s := network.HostSpec{Name: "ol-lan", Kind: "bridge", MTU: 1500, Addresses: []string{"192.0.2.1/24"}, Zone: network.HostZone{Input: "drop", Output: "accept", Forward: "drop"}}
+	b, _ := json.Marshal(s)
+	request := network.Request{Owner: network.Owner{Network: "local-system", Node: "local", Binding: "lan"}, Revision: "r", Resources: []network.Resource{{Kind: network.HostNetwork, ID: "lan", Spec: b}}}
+	if e := m.validateNetworkBinding(request); e != nil {
+		t.Fatal(e)
+	}
+	request.Owner.Network = "mesh"
+	if m.validateNetworkBinding(request) == nil {
+		t.Fatal("LAN resource masquerades as Mesh authorization")
+	}
+	request.Owner.Network = "local-system"
+	request.Resources = append(request.Resources, network.Resource{Kind: network.Route, ID: "bypass", Spec: json.RawMessage(`{}`)})
+	if m.validateNetworkBinding(request) == nil {
+		t.Fatal("LAN plan smuggles unrelated route")
+	}
+	g := newTestGateway(t)
+	if r := call(g.ConsoleHandler(), "GET", "/api/logs?kind=access", nil, nil); r.Code != 401 {
+		t.Fatal("console anonymous logs", r.Code)
+	}
+	cookie, csrf := login(t, g)
+	if r := call(g.ConsoleHandler(), "GET", "/api/logs?kind=access", nil, map[string]string{"Cookie": cookie, "X-CSRF-Token": csrf}); r.Code != 200 {
+		t.Fatal(r.Body.String())
+	}
+}

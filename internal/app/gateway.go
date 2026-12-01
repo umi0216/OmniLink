@@ -9,8 +9,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"stunturn/internal/observability"
 	"sync"
 	"time"
 
@@ -212,6 +214,8 @@ func (g *Gateway) IPHandler() http.Handler {
 
 func (g *Gateway) ingressHandler(ipEntry bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w, finish := observability.Access(w, r, "public", "")
+		defer finish()
 		if !g.roleAllowed("gateway") {
 			http.NotFound(w, r)
 			return
@@ -473,9 +477,13 @@ func (g *Gateway) probeLoop(ctx context.Context) {
 	}
 }
 func RunGateway(ctx context.Context, c GatewayConfig) error {
+
 	g, err := NewGateway(c)
 	if err != nil {
 		return err
+	}
+	if err := observability.Local.Open(filepath.Join(filepath.Dir(c.StatePath), "logs")); err != nil {
+		slog.Warn("local log persistence unavailable", "error", err)
 	}
 	return g.run(ctx)
 }

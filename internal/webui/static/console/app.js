@@ -47,7 +47,7 @@ async function api(path, options = {}) {
  }
  return data;
 }
-function showLogin() { certificateAssets.unmount();renderedPage=''; PerformanceDashboard.unmount();SystemManagement.unmount();NodeServices.unmount(); ClusterView.unmount(); RemoteOperations.unmount(); $('#app').hidden = true; $('#login').hidden = false; loaded = false; }
+function showLogin() { certificateAssets.unmount();logPanel.unmount();renderedPage=''; PerformanceDashboard.unmount();SystemManagement.unmount();NodeServices.unmount(); ClusterView.unmount(); RemoteOperations.unmount(); $('#app').hidden = true; $('#login').hidden = false; loaded = false; }
 function showApp() { $('#login').hidden = true; $('#app').hidden = false; }
 const badge = (text, type = '') => `<span class="pill ${type}">${esc(text)}</span>`;
 function date(value) { if (!value || value.startsWith('0001')) return '尚未连接'; return new Date(value).toLocaleString('zh-CN',{hour12:false}); }
@@ -67,14 +67,16 @@ function renderNav() {
  $('#nav').innerHTML = Object.entries(pages).map(([key, p]) => `<a href="#${key}" class="${page === key ? 'active' : ''}">${icon(key)}<span>${p[0]}</span>${key === 'nodes' ? `<span class="nav-count">${onlinePeers().length}</span>` : ''}</a>`).join('');
 }
 const certificateAssets=CertificateControl.create({admin:true});
+const logPanel=LogControl.create();
 let renderedPage='';
 function render() {
  const p=pages[page];renderNav();
  $('#breadcrumb-title').textContent=p[0];$('#page-title').textContent=p[1];$('#page-eyebrow').textContent=p[2];$('#page-description').hidden=true;
  $('#gateway-address').textContent=state.local_node?.name||state.public_ip||'';
  $('#page-actions').innerHTML=page==='certificates'?actionButton('申请证书','new-cert','','button primary'):page==='nodes'?actionButton('添加节点','new-invite','','button primary'):'';
- if(renderedPage!==page){certificateAssets.unmount();PerformanceDashboard.unmount();SystemManagement.unmount();NodeServices.unmount();NodeIngress.unmount();ClusterView.unmount();RemoteOperations.unmount();$('#content').replaceChildren();renderedPage=page;}
+ if(renderedPage!==page){certificateAssets.unmount();logPanel.unmount();PerformanceDashboard.unmount();SystemManagement.unmount();NodeServices.unmount();NodeIngress.unmount();ClusterView.unmount();RemoteOperations.unmount();$('#content').replaceChildren();renderedPage=page;}
  if(page==='proxies'){NodeIngress.mount($('#content'),[{id:'',name:(state.local_node?.name||'本节点')+' · 本机',online:true},...onlinePeers()],(path,opts)=>api(path.startsWith('/managed/')||path==='/peers'?path:'/local'+path,opts),{standard:()=>document.dispatchEvent(new CustomEvent('omnilink-standard-proxy')),rows:()=>state.rules.map(r=>`<tr><td>${esc(r.name)}</td><td>${entryHTML(r)}<div class="cell-sub">80 / 443${r.ip_port?' · '+r.ip_port:''}</div></td><td>${r.backends.length} 个后端 · ${r.algorithm==='least_conn'?'最少连接':'加权轮询'}</td><td>${badge(r.enabled?'启用':'停用',r.enabled?'good':'')}</td><td>${actionButton('编辑','edit-proxy',r.id)}${actionButton(r.enabled?'停用':'启用','toggle-proxy',r.id)}${actionButton('删除','delete-proxy',r.id,'text-button danger')}</td></tr>`).join('')});return;}
+ if(page==='audit'){logPanel.mount($('#content'),api,state.events.map(e=>({...e,action:eventNames[e.action]||e.action})));return;}
  if(page==='services'){NodeServices.mount($('#content'),state,api);return;}
  if(page==='operations'){RemoteOperations.mount($('#content'),onlinePeers(),api,csrf);return;}
  if(page==='overview'){PerformanceDashboard.mount($('#content'),state,api);return;}
@@ -110,7 +112,7 @@ function eventsList(limit = 100) {
  const events = [...state.events].reverse().slice(0,limit);
  return events.length ? `<ul class="audit-list">${events.map(e => `<li><span class="audit-icon">${icon(e.action.startsWith('certificate') ? 'certificates' : 'proxies')}</span><span>${esc(eventNames[e.action] || e.action)}<div class="cell-sub">${esc(e.detail)}</div></span><time>${esc(date(e.at))}</time></li>`).join('')}</ul>` : '<div class="empty compact"><h3>暂无记录</h3></div>';
 }
-function auditPage(){return `<div class="section-tabs"><span class="selected">操作日志</span><span class="future-tab">访问日志 <small>待开发</small></span><span class="future-tab">运行日志 <small>待开发</small></span></div><section class="card"><div class="card-heading"><input id="log-search" type="search" aria-label="搜索日志" placeholder="搜索日志"><span class="pill outline">最近 100 条</span></div>${eventsList()}<p id="log-empty" class="empty compact" hidden>无匹配记录</p></section>`;}
+function auditPage(){return '';}
 function filterLogs(){const term=$('#log-search')?.value.toLowerCase()||'';const rows=$$('.audit-list li');for(const row of rows)row.hidden=!row.textContent.toLowerCase().includes(term);if($('#log-empty'))$('#log-empty').hidden=!rows.length||rows.some(r=>!r.hidden);}
 document.addEventListener('input',e=>{if(e.target.id==='log-search')filterLogs();});
 async function refresh(silent = false) {

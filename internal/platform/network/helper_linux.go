@@ -18,6 +18,7 @@ import (
 )
 
 type HelperConfig struct {
+	AllowHostNetworks   bool   `json:"allow_host_networks,omitempty"`
 	IPsecSocket         string `json:"ipsec_socket,omitempty"`
 	AllowDNSCapture     bool   `json:"allow_dns_capture,omitempty"`
 	AllowDefaultCapture bool   `json:"allow_default_capture,omitempty"`
@@ -93,6 +94,11 @@ func RunHelper(ctx context.Context, c HelperConfig) error {
 			return errors.New("site NAT requires site routing")
 		}
 		driver.siteNAT = true
+	}
+	if c.AllowHostNetworks {
+		if err = driver.enableHostNetworks(filepath.Join(c.StateDirectory, "host")); err != nil {
+			return err
+		}
 	}
 	manager, err := Open(c.StateDirectory, driver, time.Duration(c.ConfirmSeconds)*time.Second)
 	if err != nil {

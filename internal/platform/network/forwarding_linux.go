@@ -85,6 +85,9 @@ func forwardingImage(s ForwardingSpec) (*ForwardingBefore, error) {
 }
 
 func (l *Linux) Prepare(ctx context.Context, r Request) (Request, error) {
+	if _, ok := hostResource(r); ok {
+		return l.prepareHost(r)
+	}
 	for i, res := range r.Resources {
 		if res.Kind == TUN {
 			v, err := spec[InterfaceSpec](res)

@@ -22,6 +22,33 @@ func (m *ClientManager) networkAPI(w http.ResponseWriter, r *http.Request) {
 	if action == "" {
 		action = "status"
 	}
+	if r.Method == "POST" && (action == "host-import" || action == "host-export") {
+		var input struct {
+			Interface string             `json:"interface"`
+			Text      string             `json:"text"`
+			Rules     []network.HostRule `json:"rules"`
+		}
+		if err := httpx.Decode(w, r, &input); err != nil {
+			httpx.Error(w, 400, err)
+			return
+		}
+		if action == "host-import" {
+			rules, err := network.ImportIPTables(input.Text, input.Interface)
+			if err != nil {
+				httpx.Error(w, 400, err)
+				return
+			}
+			httpx.Reply(w, 200, map[string]any{"rules": rules})
+		} else {
+			text, err := network.ExportIPTables(input.Interface, input.Rules)
+			if err != nil {
+				httpx.Error(w, 400, err)
+				return
+			}
+			httpx.Reply(w, 200, map[string]string{"text": text})
+		}
+		return
+	}
 	if action == "lease" || action == "select" {
 		httpx.Error(w, 403, errors.New("内核许可仅由授权执行器续期"))
 		return
@@ -110,6 +137,11 @@ func (g *Gateway) networkAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *ClientManager) validateNetworkBinding(r network.Request) error {
+	for _, resource := range r.Resources {
+		if resource.Kind == network.HostNetwork {
+			return network.ValidateHostRequest(r)
+		}
+	}
 	if r.Owner.Network == "local-system" && r.Owner.Node == "local" {
 		if r.KernelGuard {
 			return errors.New("内核守卫需要已授权的包接入")

@@ -13,6 +13,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"stunturn/internal/observability"
 	"sync"
 	"time"
 
@@ -405,6 +406,8 @@ func (p *Manager) proxy(addr string, w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	w, finish := observability.Access(w, r, selected.ID, "")
+	defer finish()
 	rt := p.runtimes[selected.ID]
 	if rt == nil {
 		p.mu.Unlock()

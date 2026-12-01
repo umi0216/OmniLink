@@ -14,7 +14,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
+	"stunturn/internal/observability"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -386,6 +388,7 @@ func (m *ClientManager) Handler() http.Handler {
 	mux.HandleFunc("GET /api/profile", protected(m.profileAPI))
 	mux.HandleFunc("PUT /api/profile", protected(m.profileAPI))
 	mux.HandleFunc("GET /api/state", protected(m.state))
+	mux.HandleFunc("GET /api/logs", protected(observability.Handler))
 	mux.HandleFunc("GET /api/topology", protected(m.topologyAPI))
 	mux.HandleFunc("GET /api/frames", protected(m.framesAPI))
 	mux.HandleFunc("POST /api/frames", protected(m.framesAPI))
@@ -607,9 +610,13 @@ func (m *ClientManager) maintain(ctx context.Context) {
 	}
 }
 func RunClient(ctx context.Context, c ClientConfig) error {
+
 	m, err := NewClientManager(c)
 	if err != nil {
 		return err
+	}
+	if err := observability.Local.Open(filepath.Join(filepath.Dir(c.StatePath), "logs")); err != nil {
+		slog.Warn("local log persistence unavailable", "error", err)
 	}
 	return m.run(ctx)
 }

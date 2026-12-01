@@ -4,7 +4,7 @@
 
 源码在本工作区维护，本地编译后通过 SSH 同步源码与二进制。统一节点可按能力组合控制面、接入、反代和出口；历史 Gateway / Agent / Client 角色继续兼容。初始安装不发布任何业务服务。
 
-控制台按八个功能区组织，使用方式及待开发能力见 [控制台分区](docs/guides/workspace.md)。
+控制台按八个功能区组织，使用方式及能力边界见 [控制台分区](docs/guides/workspace.md)。
 
 当前功能、限制及后续顺序以[能力清单](docs/guides/capabilities.md)为准；节点服务操作使用[统一服务教程](docs/guides/resource-services.md)，控制配置使用[schema v2 指南](docs/guides/control-plane-v2.md)。下文静态 Gateway/Agent 安装命令保留兼容用途。
 
@@ -202,7 +202,7 @@ ssh 公网用户@公网服务器 '/opt/stun-turn/bin/stun-turn -version'
 
 A 发布 TCP 服务并授权给 B，B 在「使用服务」创建本机回环入口。支持节点间 WireGuard / ICE 直连、TURN 中继和 WireGuard 加密的 HTTPS 兜底，可查看实际业务路径并撤销授权。使用步骤与当前边界见 [节点间服务互访教程](docs/guides/peer-services.md)。
 
-系统管理支持独立助手的接口、指定 IPv4/IPv6 路由/PBR 与确认回滚，见[受管网络](docs/guides/network-manager.md)。默认路由及后续协议扩展进度见[实施账本](docs/architecture/network-mesh-roadmap.md)。
+系统管理支持受管 VLAN/地址、区域规则、IPv4 NAT、DHCPv4 与过滤规则导入导出，见[本机网络与日志](docs/guides/host-network.md)。独立助手的 TUN/TAP、指定 IPv4/IPv6 路由/PBR 与确认回滚，见[受管网络](docs/guides/network-manager.md)。默认路由及后续协议扩展进度见[实施账本](docs/architecture/network-mesh-roadmap.md)。
 
 IPv6 包接入须显式授权并协商 v3，当前为 MTU 1280 的 TCP/UDP 用户态执行器，详见[双栈配置](docs/guides/dual-stack.md)；原生网络服务采用独立执行器，见[原生 Mesh](docs/guides/native-mesh.md)。
 
