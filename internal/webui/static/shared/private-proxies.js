@@ -18,7 +18,7 @@ window.PrivateProxies={create(){
  }
  function paint(){if(!root||q('#private-editor')?.open)return;
   q('#private-new').disabled=!resources||resources.schema<8;
-  q('#private-error').textContent=resources?.schema>=8?'':'请先在控制台启用私有反代资源';
+  q('#private-error').textContent=resources?.schema>=8?'':!resources?(me.joined?'授权待刷新':'尚未入网'):'请先在控制台启用私有反代资源';
   q('#private-rows').innerHTML=services.map(s=>{const p=published(s),gs=grants(s),all=gs.some(g=>g.audience==='members'),current=p&&JSON.stringify(p.local)===JSON.stringify(s);return `<div class="resource-row"><div><strong>${esc(s.name)}</strong><div class="cell-sub">${s.private_http.tls?'HTTPS':'HTTP'} · ${esc(s.private_http.domain||'任意主机名')}${esc(s.private_http.path)} · ${s.private_http.backends.length} 个后端</div></div><div><span class="pill ${s.enabled&&current?'good':'outline'}">${!s.enabled?'停用':!current?'待发布':all?'全部成员':`指定节点 · ${gs.length}`}</span><button class="text-button" data-private="${esc(s.id)}" data-op="edit">配置</button><button class="text-button danger" data-private="${esc(s.id)}" data-op="delete">移除</button></div></div>`}).join('')||'<div class="empty compact"><h3>尚无私有反代</h3></div>';
  }
  function sync(){const f=q('#private-form');q('#private-members').hidden=f.elements.mode.value==='members';q('[data-cert]').hidden=!f.elements.tls.checked;f.elements.domain.required=f.elements.tls.checked;}

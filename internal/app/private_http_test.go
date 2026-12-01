@@ -232,6 +232,14 @@ func TestPrivateHTTPAuthorityOwnerPolicyAndFutureMembers(t *testing.T) {
 	if len(g.store.snapshot().Resources.Grants) != 1 {
 		t.Fatal("retry duplicated group grant")
 	}
+	in.ID = security.RandomID()
+	if r := call(g.ConsoleHandler(), "POST", "/node-api/resources/private-access", in, nodeTestAuth(provider)); r.Code != 200 {
+		t.Fatal(r.Body.String())
+	}
+	if len(g.store.snapshot().Resources.Grants) != 1 || !g.store.snapshot().Resources.Grants[0].Enabled {
+		t.Fatal("unchanged policy replaced active grant")
+	}
+
 	future := join()
 	for _, m := range []*ClientManager{provider, consumer, future} {
 		if r := call(g.ConsoleHandler(), "POST", "/node-api/peer-config", m.peerReport(), nodeTestAuth(m)); r.Code != 200 {

@@ -77,16 +77,34 @@ func (g *Gateway) privateAccess(w http.ResponseWriter, r *http.Request) {
 				return errors.New("consumer not enrolled")
 			}
 		}
-		for i := range s.Grants {
-			if s.Grants[i].Service == in.Service {
-				s.Grants[i].Enabled = false
-			}
-		}
 		consumers := in.Consumers
 		audience := ""
 		if in.Mode == "members" {
 			consumers = []string{"*"}
 			audience = "members"
+		}
+		// Saving an unchanged policy must not replace grants or tear down live
+		// bindings. This also bounds history growth from repeated UI saves.
+		limits := model.ResourceLimits{Sessions: in.Limit, ByPayload: map[model.Payload]int{model.Stream: in.Limit}}
+		active := 0
+		unchanged := true
+		seen := map[string]bool{}
+		for _, grant := range s.Grants {
+			if grant.Service == in.Service && grant.Enabled {
+				active++
+				if seen[grant.Consumer] || grant.Audience != audience || !slices.Contains(consumers, grant.Consumer) || model.Digest(grant.Limits) != model.Digest(limits) {
+					unchanged = false
+				}
+				seen[grant.Consumer] = true
+			}
+		}
+		if unchanged && active == len(consumers) {
+			return s.remember(in.ID, hash, in.Service)
+		}
+		for i := range s.Grants {
+			if s.Grants[i].Service == in.Service {
+				s.Grants[i].Enabled = false
+			}
 		}
 		for _, id := range consumers {
 			grant, e := createResourceGrant(s, grantRequest{ID: resourceRefID(s.Network, "private-grant", in.ID+"/"+id), Service: in.Service, Consumer: id, Audience: audience, Limits: model.ResourceLimits{Sessions: in.Limit, ByPayload: map[model.Payload]int{model.Stream: in.Limit}}})
