@@ -13,6 +13,9 @@ helper = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helper)
 
 class CertificateHelperTests(unittest.TestCase):
+    def setUp(self):
+        patcher=mock.patch.object(helper,'probe_tls');patcher.start();self.addCleanup(patcher.stop)
+
     def test_rejects_domain_injection_before_commands(self):
         with mock.patch.object(helper.os, "geteuid", return_value=0), mock.patch.object(helper.sys, "argv", ["helper","issue","example.com;reboot","a@example.com"]), mock.patch.object(helper, "run") as runner:
             with self.assertRaisesRegex(RuntimeError,"invalid domain"):
@@ -35,7 +38,7 @@ class CertificateHelperTests(unittest.TestCase):
             with mock.patch.object(helper,"Path",side_effect=redirect),mock.patch.object(helper,"run",return_value="") as runner:
                 helper.install_nginx("app.example.com","st-test")
                 self.assertIn("server_name app.example.com;",destination.read_text())
-                self.assertEqual(runner.call_count,2)
+                self.assertEqual(runner.call_count,3)
             old=destination.read_bytes()
             with mock.patch.object(helper,"Path",side_effect=redirect),mock.patch.object(helper,"run",side_effect=RuntimeError("nginx failed")):
                 with self.assertRaisesRegex(RuntimeError,"nginx failed"):

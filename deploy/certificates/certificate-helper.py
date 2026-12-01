@@ -12,6 +12,9 @@ import re
 import subprocess
 import sys
 import tempfile
+import socket
+import ssl
+import time
 
 DOMAIN = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
 
@@ -24,6 +27,36 @@ def run(args, timeout=480, extra_env=None):
 
 def certificate_name(domain):
     return "st-" + hashlib.sha256(domain.encode()).hexdigest()[:24]
+
+def foreign_https_listener():
+    listeners=run(['/usr/bin/ss','-H','-ltnp','sport = :443'],10)
+    for line in listeners.splitlines():
+        processes=re.findall(r'\("([^"]+)",pid=',line)
+        if not processes or any(name!='nginx' for name in processes):return True
+    return False
+
+def probe_tls(bindings):
+    # A successful reload command only acknowledges the signal. Verify that
+    # new workers actually present the selected certificate before reporting success.
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+    expected={}
+    for item in bindings:
+        raw=item.get('certificate') or Path(item['certificate_file']).read_text()
+        leaf=x509.load_pem_x509_certificate(raw.encode()).public_bytes(serialization.Encoding.DER)
+        expected[item['domain']]=hashlib.sha256(leaf).digest()
+    context=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT);context.check_hostname=False;context.verify_mode=ssl.CERT_NONE
+    # Loopback target is fixed; exact certificate fingerprints replace CA lookup.
+    deadline=time.monotonic()+8
+    while expected and time.monotonic()<deadline:
+        for domain,digest in list(expected.items()):
+            try:
+                with socket.create_connection(('127.0.0.1',443),timeout=1) as raw:
+                    with context.wrap_socket(raw,server_hostname=domain) as conn:
+                        if hashlib.sha256(conn.getpeercert(binary_form=True)).digest()==digest:del expected[domain]
+            except (OSError,ssl.SSLError):pass
+        if expected:time.sleep(.1)
+    if expected:raise RuntimeError('TLS reload did not activate the selected certificate')
 
 def install_nginx(domain, cert_name):
     path = Path("/etc/nginx/conf.d/stun-turn-tls-" + hashlib.sha256(domain.encode()).hexdigest()[:24] + ".conf")
@@ -50,7 +83,10 @@ server {
     }
 }
 """.replace("DOMAIN", domain).replace("CERT", cert_name)
-    if path.exists() and path.read_text().startswith("# Managed by OmniLink TLS "):return
+    if path.exists() and path.read_text().startswith("# Managed by OmniLink TLS "):
+        return {'installed':False,'ingress_error':'证书已保存；入口由证书资源选择管理'}
+    if foreign_https_listener():
+        return {'installed':False,'ingress_error':'证书已保存；443 被其他服务占用，请选择当前面板端口'}
     original = path.read_bytes() if path.exists() else None
     temporary = path.with_suffix(".pending")
     temporary.write_text(contents)
@@ -59,12 +95,16 @@ server {
     try:
         run(["/usr/sbin/nginx", "-t"], 15)
         run(["/usr/bin/systemctl", "reload", "nginx"], 20)
+        probe_tls([{'domain':domain,'certificate_file':str(Path('/etc/letsencrypt/live')/cert_name/'fullchain.pem')}])
     except Exception:
         if original is None:
             path.unlink(missing_ok=True)
         else:
             path.write_bytes(original)
+        run(["/usr/sbin/nginx", "-t"], 15)
+        run(["/usr/bin/systemctl", "reload", "nginx"], 20)
         raise
+    return {"installed":True}
 
 def inspect(domain):
     cert_name = certificate_name(domain)
@@ -119,7 +159,6 @@ def issue_csr(data):
         return {'certificate':(tmp/'fullchain.pem').read_text()}
 
 def sync_tls(data, check=False):
-    import tempfile
     from cryptography import x509
     from cryptography.hazmat.primitives import serialization
     scope=data.get('scope','');items=data.get('bindings',[])
@@ -128,12 +167,8 @@ def sync_tls(data, check=False):
     root=Path('/var/lib/omnilink-tls')/scope
     configs=Path('/etc/nginx/conf.d')
     desired={};materials={}
-    if items:
-        listeners=run(['/usr/bin/ss','-H','-ltnp','sport = :443'],10)
-        for line in listeners.splitlines():
-            processes=re.findall(r'\("([^"]+)",pid=',line)
-            if not processes or any(name!='nginx' for name in processes):
-                raise RuntimeError('443 已被其他服务占用，请使用当前面板端口')
+    if items and foreign_https_listener():
+        raise RuntimeError('443 已被其他服务占用，请使用当前面板端口')
     for item in items:
         domain=item.get('domain','');port=item.get('port');secure=item.get('secure',False)
         if not DOMAIN.fullmatch(domain) or len(domain)>253 or type(port)!=int or not 1024<=port<=65535 or type(secure)!=bool or domain in desired:
@@ -208,6 +243,7 @@ server {{
             elif path in legacy:p.write_bytes(legacy[path])
             elif p.exists() and p.read_text().startswith('# Managed by OmniLink TLS '+scope):p.unlink()
         run(['/usr/sbin/nginx','-t'],15);run(['/usr/bin/systemctl','reload','nginx'],20)
+        probe_tls([{'domain':item['domain'],'certificate':item['material']['certificate']} for item in items])
         tmp=root/'state.pending';tmp.write_text(json.dumps(desired));tmp.chmod(0o600);tmp.replace(state)
     except Exception:
         for path,old in originals.items():
@@ -278,8 +314,10 @@ def main():
         if authentication_changed(cert_name,desired_auth,desired_hook):
             args.remove('--keep-until-expiring');args.append('--force-renewal')
         run(args,timeout=timeout,extra_env=extra_env)
-        install_nginx(domain, cert_name)
-        print(json.dumps(inspect(domain)))
+        installation=install_nginx(domain, cert_name)
+        result=inspect(domain)
+        if isinstance(installation,dict):result.update(installation)
+        print(json.dumps(result))
 
 if __name__ == "__main__":
     try:

@@ -188,18 +188,23 @@ func (g *Gateway) issueCertificate(cert Certificate) {
 		}
 	} else {
 		var result struct {
-			ExpiresAt time.Time `json:"expires_at"`
+			ExpiresAt    time.Time `json:"expires_at"`
+			Installed    *bool     `json:"installed"`
+			IngressError string    `json:"ingress_error"`
 		}
 		if json.Unmarshal(output, &result) != nil {
 			cert.Status = "failed"
 			cert.Message = "证书组件返回格式无效，请检查服务日志"
 		} else {
 			cert.Status = "issued"
-			cert.Installed = true
+			cert.Installed = result.Installed == nil || *result.Installed
 			cert.ExpiresAt = result.ExpiresAt
 			cert.Message = "证书已签发并安装，自动续期已启用"
 			if !cert.AutoRenew {
 				cert.Message = "证书已签发并安装；手动 TXT 验证需要在到期前重新申请"
+			}
+			if result.IngressError != "" {
+				cert.Message = result.IngressError
 			}
 		}
 	}

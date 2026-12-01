@@ -13,6 +13,9 @@ spec=importlib.util.spec_from_file_location('tls_helper',Path(__file__).resolve(
 helper=importlib.util.module_from_spec(spec);spec.loader.exec_module(helper)
 
 class TLSResourceTests(unittest.TestCase):
+    def setUp(self):
+        patcher=mock.patch.object(helper,'probe_tls');patcher.start();self.addCleanup(patcher.stop)
+
     def material(self,domain='panel.example.com'):
         key=ec.generate_private_key(ec.SECP256R1());now=datetime.datetime.now(datetime.timezone.utc)
         subject=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,domain)])
@@ -69,6 +72,22 @@ class TLSResourceTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError,'another manager'):helper.sync_tls(data,True)
                 self.assertEqual(config.read_text(),'# foreign site\n')
 
+
+    def test_legacy_issue_does_not_create_conflicting_listener(self):
+        with tempfile.TemporaryDirectory() as directory:
+            p=Path(directory)/'site.conf'
+            with mock.patch.object(helper,'Path',return_value=p),mock.patch.object(helper,'foreign_https_listener',return_value=True),mock.patch.object(helper,'run') as runner:
+                result=helper.install_nginx('panel.example.com','st-owned')
+                self.assertFalse(result['installed']);self.assertIn('443',result['ingress_error']);self.assertFalse(p.exists());runner.assert_not_called()
+
+    def test_reload_acknowledgement_does_not_mean_activation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);(root/'conf').mkdir();real_path=Path
+            def mapped(path):return root/'conf' if path=='/etc/nginx/conf.d' else root/'tls' if path=='/var/lib/omnilink-tls' else real_path(path)
+            data={'scope':'a'*48,'bindings':[{'domain':'panel.example.com','port':18443,'secure':True,'material':self.material()}]}
+            with mock.patch.object(helper,'Path',side_effect=mapped),mock.patch.object(helper,'run',return_value=''),mock.patch.object(helper,'probe_tls',side_effect=RuntimeError('not activated')):
+                with self.assertRaisesRegex(RuntimeError,'not activated'):helper.sync_tls(data)
+            self.assertEqual(list((root/'conf').glob('*.conf')),[])
     def test_legacy_renewal_cannot_overwrite_selected_certificate(self):
         with tempfile.TemporaryDirectory() as directory:
             p=Path(directory)/'site.conf';p.write_text('# Managed by OmniLink TLS '+('a'*48)+'\n')
