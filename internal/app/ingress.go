@@ -1,7 +1,9 @@
 package app
 
 import (
+	"crypto/tls"
 	"net/http"
+	"stunturn/internal/certificates"
 	"time"
 
 	"stunturn/internal/ingress"
@@ -11,7 +13,10 @@ type NodeIngress = ingress.Rule
 type IngressBackend = ingress.Backend
 
 func newIngressManager(m *ClientManager) (*ingress.Manager, error) {
-	return ingress.New(ingress.Config{StateFile: m.config.StatePath + ".ingresses.json", Certificate: m.config.Certificate, PrivateKey: m.config.PrivateKey, Enabled: m.capabilities().Ingress, Resolve: m.ingressTarget})
+	return ingress.New(ingress.Config{CertificateFor: func(domain, asset string) (*tls.Certificate, error) {
+		c, _, e := m.selectCertificate(certificates.Selection{Asset: asset, Domain: domain, Usage: "ingress"})
+		return c, e
+	}, StateFile: m.config.StatePath + ".ingresses.json", Certificate: m.config.Certificate, PrivateKey: m.config.PrivateKey, Enabled: m.capabilities().Ingress, Resolve: m.ingressTarget})
 }
 func (m *ClientManager) ingressAPI(w http.ResponseWriter, r *http.Request) {
 	m.ingresses.ServeHTTP(w, r)

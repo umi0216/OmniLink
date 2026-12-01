@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 DOMAIN = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
 
@@ -49,6 +50,7 @@ server {
     }
 }
 """.replace("DOMAIN", domain).replace("CERT", cert_name)
+    if path.exists() and path.read_text().startswith("# Managed by OmniLink TLS "):return
     original = path.read_bytes() if path.exists() else None
     temporary = path.with_suffix(".pending")
     temporary.write_text(contents)
@@ -81,9 +83,153 @@ def authentication_changed(cert_name,authenticator,hook=''):
     config=configparser.ConfigParser(interpolation=None);config.read(path)
     return config.get('renewalparams','authenticator',fallback='')!=authenticator or config.get('renewalparams','manual_auth_hook',fallback='')!=hook
 
+def export_certificate(domain):
+    if not DOMAIN.fullmatch(domain.removeprefix('*.')) or len(domain)>255:
+        raise RuntimeError('invalid domain')
+    root=Path('/etc/letsencrypt/live')/certificate_name(domain)
+    return {'certificate':(root/'fullchain.pem').read_text(), 'private_key':(root/'privkey.pem').read_text()}
+
+def issue_csr(data):
+    # CSR input is revalidated in this privilege boundary. No arbitrary paths,
+    # shell commands, DNS credentials or private keys cross this interface.
+    from cryptography import x509
+    domain,zone,email=data.get('domain',''),data.get('zone',''),data.get('email','')
+    if not DOMAIN.fullmatch(domain.removeprefix('*.')) or not DOMAIN.fullmatch(zone) or len(domain)>255 or len(zone)>253:
+        raise RuntimeError('invalid domain')
+    if not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email) or len(email)>254:
+        raise RuntimeError('invalid email')
+    raw=data.get('csr','')
+    if len(raw)>32768: raise RuntimeError('CSR too large')
+    csr=x509.load_pem_x509_csr(raw.encode())
+    names=csr.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    if not csr.is_signature_valid or len(names)!=1 or names.get_values_for_type(x509.DNSName)!=[domain]:
+        raise RuntimeError('CSR names or signature invalid')
+    dns=dns_module()
+    if not dns.belongs(domain.removeprefix('*.'),zone) or not dns.credential_path(zone).exists():
+        raise RuntimeError('DNS zone not configured')
+    with open('/run/lock/stun-turn-cert.lock','w') as lock, tempfile.TemporaryDirectory(prefix='omnilink-csr-',dir='/run') as tmp:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        tmp=Path(tmp);request=tmp/'request.pem';request.write_text(raw);request.chmod(0o600)
+        hook='/usr/local/libexec/stun_turn_dns.py'
+        args=['/usr/bin/certbot','certonly','--non-interactive','--agree-tos','--email='+email,'--csr='+str(request),
+              '--cert-path='+str(tmp/'cert.pem'),'--chain-path='+str(tmp/'chain.pem'),'--fullchain-path='+str(tmp/'fullchain.pem'),
+              '--manual','--preferred-challenges=dns','--manual-auth-hook='+hook+' auth api '+zone,
+              '--manual-cleanup-hook='+hook+' cleanup api '+zone]
+        run(args,timeout=600)
+        return {'certificate':(tmp/'fullchain.pem').read_text()}
+
+def sync_tls(data, check=False):
+    import tempfile
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+    scope=data.get('scope','');items=data.get('bindings',[])
+    if not re.fullmatch('[a-f0-9]{48}',scope) or not isinstance(items,list) or len(items)>128:
+        raise RuntimeError('invalid TLS sync scope')
+    root=Path('/var/lib/omnilink-tls')/scope
+    configs=Path('/etc/nginx/conf.d')
+    desired={};materials={}
+    if items:
+        listeners=run(['/usr/bin/ss','-H','-ltnp','sport = :443'],10)
+        for line in listeners.splitlines():
+            processes=re.findall(r'\("([^"]+)",pid=',line)
+            if not processes or any(name!='nginx' for name in processes):
+                raise RuntimeError('443 已被其他服务占用，请使用当前面板端口')
+    for item in items:
+        domain=item.get('domain','');port=item.get('port');secure=item.get('secure',False)
+        if not DOMAIN.fullmatch(domain) or len(domain)>253 or type(port)!=int or not 1024<=port<=65535 or type(secure)!=bool or domain in desired:
+            raise RuntimeError('invalid TLS binding')
+        material=item.get('material',{});cert=material.get('certificate','');key=material.get('private_key','')
+        if len(cert)>131072 or len(key)>32768: raise RuntimeError('certificate too large')
+        leaf=x509.load_pem_x509_certificate(cert.encode());private=serialization.load_pem_private_key(key.encode(),password=None)
+        pub=lambda k:k.public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)
+        if pub(leaf.public_key())!=pub(private.public_key()): raise RuntimeError('certificate key mismatch')
+        names=leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)
+        covers=lambda n:n==domain or n.startswith('*.') and domain.endswith(n[1:]) and '.' not in domain[:-len(n[1:])]
+        if not any(covers(n) for n in names): raise RuntimeError('certificate domain mismatch')
+        now=datetime.datetime.now(datetime.timezone.utc)
+        if not leaf.not_valid_before.replace(tzinfo=datetime.timezone.utc)<=now<leaf.not_valid_after.replace(tzinfo=datetime.timezone.utc):raise RuntimeError('certificate expired')
+        name=hashlib.sha256(domain.encode()).hexdigest()[:24]
+        path=configs/('stun-turn-tls-'+name+'.conf')
+        marker='# Managed by OmniLink TLS '+scope
+        if path.exists() and not path.read_text().startswith((marker,'# Managed by stun-turn certificate helper')):
+            raise RuntimeError('TLS site owned by another manager')
+        # Check all active server blocks, including sites-enabled includes.
+        dump=run(['/usr/sbin/nginx','-T'],15)
+        current=None
+        for line in dump.splitlines():
+            if line.startswith('# configuration file '):current=line[len('# configuration file '):].rstrip(':')
+            if current==str(path):continue
+            for declaration in re.findall(r'\bserver_name\s+([^;]+);',line):
+                if domain in declaration.split():raise RuntimeError('domain already used by another site')
+        version=hashlib.sha256((cert+key).encode()).hexdigest()
+        directory=root/name/version
+        config=f'''{marker}
+server {{
+ listen 443 ssl;
+ server_name {domain};
+ ssl_certificate {directory}/fullchain.pem;
+ ssl_certificate_key {directory}/privkey.pem;
+ ssl_protocols TLSv1.2 TLSv1.3;
+ client_max_body_size 0;
+ location / {{
+  proxy_pass {'https' if secure else 'http'}://127.0.0.1:{port};
+  proxy_ssl_server_name on;
+  proxy_ssl_name {domain};
+  proxy_http_version 1.1;
+  proxy_set_header Host $host;
+  proxy_set_header X-Forwarded-Proto https;
+  proxy_set_header Upgrade $http_upgrade;
+  proxy_set_header Connection "upgrade";
+  proxy_read_timeout 300s;
+  proxy_buffering off;
+ }}
+}}
+'''
+        desired[str(path)]=config;materials[directory]=(cert,key)
+    if check:return {'ok':True}
+    root.mkdir(mode=0o700,parents=True,exist_ok=True)
+    state=root/'state.json'
+    previous=json.loads(state.read_text()) if state.exists() else {}
+    if previous==desired:return {'ok':True}
+    originals={};legacy={}
+    for path in set(previous)|set(desired):
+        p=Path(path);old=p.read_bytes() if p.exists() else None;originals[path]=old
+        backup=root/(p.name+'.original')
+        if path in desired and old is not None and old.startswith(b'# Managed by stun-turn certificate helper') and not backup.exists():backup.write_bytes(old);backup.chmod(0o600)
+        if path not in desired and backup.exists():legacy[path]=backup.read_bytes()
+    for directory,(cert,key) in materials.items():
+        directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+        for name,contents in [('fullchain.pem',cert),('privkey.pem',key)]:
+            p=directory/name;p.write_text(contents);p.chmod(0o600)
+    try:
+        for path in originals:
+            p=Path(path)
+            if path in desired:p.write_text(desired[path]);p.chmod(0o644)
+            elif path in legacy:p.write_bytes(legacy[path])
+            elif p.exists() and p.read_text().startswith('# Managed by OmniLink TLS '+scope):p.unlink()
+        run(['/usr/sbin/nginx','-t'],15);run(['/usr/bin/systemctl','reload','nginx'],20)
+        tmp=root/'state.pending';tmp.write_text(json.dumps(desired));tmp.chmod(0o600);tmp.replace(state)
+    except Exception:
+        for path,old in originals.items():
+            p=Path(path)
+            if old is None:p.unlink(missing_ok=True)
+            else:p.write_bytes(old)
+        # Restore active workers too if reload succeeded but persistence failed.
+        run(['/usr/sbin/nginx','-t'],15);run(['/usr/bin/systemctl','reload','nginx'],20)
+        raise
+    return {'ok':True}
+
 def main():
     if os.geteuid() != 0:
         raise RuntimeError("root helper must run through sudo")
+    if len(sys.argv)==2 and sys.argv[1] in ('sync-tls','check-tls'):
+        with open('/run/lock/omnilink-tls.lock','w') as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            print(json.dumps(sync_tls(json.loads(sys.stdin.buffer.read(32*1024*1024+1)),sys.argv[1]=='check-tls')));return
+    if len(sys.argv)==2 and sys.argv[1]=='issue-csr':
+        print(json.dumps(issue_csr(json.loads(sys.stdin.buffer.read(65537)))));return
+    if len(sys.argv)==3 and sys.argv[1]=='export':
+        print(json.dumps(export_certificate(sys.argv[2])));return
     if len(sys.argv)<2: raise RuntimeError('缺少证书操作')
     if sys.argv[1]=='dns-drivers' and len(sys.argv)==2:
         print(json.dumps(dns_module().driver_call('catalog')));return

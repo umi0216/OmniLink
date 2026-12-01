@@ -27,6 +27,12 @@ func (g *Gateway) localNodeAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.PathValue("action") {
+	case "tls":
+		g.local.certificatesAPI(w, r)
+		return
+	case "panel":
+		g.local.panelAPI(w, r)
+		return
 	case "topology":
 		if r.Method == "GET" {
 			g.local.topologyAPI(w, r)

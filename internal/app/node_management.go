@@ -12,6 +12,8 @@ import (
 
 func (m *ClientManager) managedHandler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /managed/certificate-transfer", m.certificateTransfer)
+	mux.HandleFunc("GET /managed/tls", m.certificatesAPI)
 	for _, method := range []string{"GET", "POST"} {
 		mux.HandleFunc(method+" /managed/ingresses", m.ingressAPI)
 	}
@@ -23,7 +25,7 @@ func (m *ClientManager) managedHandler() http.Handler {
 }
 func (g *Gateway) managedNode(w http.ResponseWriter, r *http.Request) {
 	action := r.PathValue("action")
-	if action != "ingresses" && action != "services" {
+	if action != "ingresses" && action != "services" && !(action == "tls" && r.Method == "GET") {
 		http.NotFound(w, r)
 		return
 	}

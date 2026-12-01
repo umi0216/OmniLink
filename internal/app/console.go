@@ -121,6 +121,12 @@ func (g *Gateway) ConsoleHandler() http.Handler {
 	mux.HandleFunc("POST /api/resources/migrations", protected(g.stageResourceMigration))
 	mux.HandleFunc("POST /api/resources/migrations/{id}/cancel", protected(g.cancelResourceMigration))
 	mux.HandleFunc("POST /node-api/resources/migrations/{id}/complete", g.completeResourceMigration)
+	mux.HandleFunc("POST /api/resources/certificates/activate", protected(g.activateCertificates))
+	mux.HandleFunc("GET /api/resources/certificates", protected(g.certificateGrants))
+	mux.HandleFunc("POST /api/resources/certificates/grants", protected(g.certificateGrants))
+	mux.HandleFunc("DELETE /api/resources/certificates/{kind}/{id}", protected(g.certificateGrants))
+	mux.HandleFunc("POST /node-api/certificates/publish", g.publishCertificate)
+	mux.HandleFunc("POST /node-api/certificates/transfer/{owner}", g.relayCertificate)
 	mux.HandleFunc("GET /api/resources/status", protected(g.resourceStatus))
 	mux.HandleFunc("GET /api/resources", protected(g.resourcesHTTP))
 	mux.HandleFunc("POST /api/resources/activate", protected(g.activateResources))
@@ -229,7 +235,11 @@ func (g *Gateway) consoleState(w http.ResponseWriter, r *http.Request) {
 	if g.config.IPListen != "" {
 		ipPorts = ipEntryPorts()
 	}
-	httpx.Reply(w, 200, map[string]any{"local_node": g.localNodeView(), "nodes": nodes, "rules": d.Rules, "certificates": d.Certificates, "dns_providers": d.DNSProviders, "events": d.Events, "probes": probes, "requests": requests, "public_ip": g.config.PublicIP, "ip_entry_ports": ipPorts})
+	tlsError := ""
+	if g.local != nil && g.local.certs != nil {
+		tlsError = g.local.certificateSyncError()
+	}
+	httpx.Reply(w, 200, map[string]any{"tls_error": tlsError, "local_node": g.localNodeView(), "nodes": nodes, "rules": d.Rules, "certificates": d.Certificates, "dns_providers": d.DNSProviders, "events": d.Events, "probes": probes, "requests": requests, "public_ip": g.config.PublicIP, "ip_entry_ports": ipPorts})
 }
 func (g *Gateway) saveRule(w http.ResponseWriter, r *http.Request) {
 	var rule ProxyRule

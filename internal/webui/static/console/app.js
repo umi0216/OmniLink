@@ -47,7 +47,7 @@ async function api(path, options = {}) {
  }
  return data;
 }
-function showLogin() { renderedPage=''; PerformanceDashboard.unmount();SystemManagement.unmount();NodeServices.unmount(); ClusterView.unmount(); RemoteOperations.unmount(); $('#app').hidden = true; $('#login').hidden = false; loaded = false; }
+function showLogin() { certificateAssets.unmount();renderedPage=''; PerformanceDashboard.unmount();SystemManagement.unmount();NodeServices.unmount(); ClusterView.unmount(); RemoteOperations.unmount(); $('#app').hidden = true; $('#login').hidden = false; loaded = false; }
 function showApp() { $('#login').hidden = true; $('#app').hidden = false; }
 const badge = (text, type = '') => `<span class="pill ${type}">${esc(text)}</span>`;
 function date(value) { if (!value || value.startsWith('0001')) return '尚未连接'; return new Date(value).toLocaleString('zh-CN',{hour12:false}); }
@@ -66,17 +66,19 @@ function entryHTML(rule) {
 function renderNav() {
  $('#nav').innerHTML = Object.entries(pages).map(([key, p]) => `<a href="#${key}" class="${page === key ? 'active' : ''}">${icon(key)}<span>${p[0]}</span>${key === 'nodes' ? `<span class="nav-count">${onlinePeers().length}</span>` : ''}</a>`).join('');
 }
+const certificateAssets=CertificateControl.create({admin:true});
 let renderedPage='';
 function render() {
  const p=pages[page];renderNav();
  $('#breadcrumb-title').textContent=p[0];$('#page-title').textContent=p[1];$('#page-eyebrow').textContent=p[2];$('#page-description').hidden=true;
  $('#gateway-address').textContent=state.local_node?.name||state.public_ip||'';
  $('#page-actions').innerHTML=page==='certificates'?actionButton('申请证书','new-cert','','button primary'):page==='nodes'?actionButton('添加节点','new-invite','','button primary'):page==='proxies'?actionButton('新建代理','new-proxy','','button primary'):'';
- if(renderedPage!==page){PerformanceDashboard.unmount();SystemManagement.unmount();NodeServices.unmount();NodeIngress.unmount();ClusterView.unmount();RemoteOperations.unmount();$('#content').replaceChildren();renderedPage=page;}
+ if(renderedPage!==page){certificateAssets.unmount();PerformanceDashboard.unmount();SystemManagement.unmount();NodeServices.unmount();NodeIngress.unmount();ClusterView.unmount();RemoteOperations.unmount();$('#content').replaceChildren();renderedPage=page;}
  if(page==='services'){NodeServices.mount($('#content'),state,api);return;}
  if(page==='operations'){RemoteOperations.mount($('#content'),onlinePeers(),api,csrf);return;}
  if(page==='overview'){PerformanceDashboard.mount($('#content'),state,api);return;}
  if(page==='system'){SystemManagement.mount($('#content'),api);return;}
+ if(page==='certificates'){if(!$('#certificate-assets'))$('#content').innerHTML='<div id="certificate-assets"></div><div id="certificate-legacy"></div>';certificateAssets.mount($('#certificate-assets'),api,state.nodes);const old=$('#certificate-legacy');const opened=[...old.querySelectorAll('details[open][id]')].map(x=>x.id);old.innerHTML=certificatesPage();opened.forEach(id=>{const e=document.getElementById(id);if(e)e.open=true});return;}
  // Keep active filters and disclosure state during background refreshes.
  if(page==='audit'&&document.activeElement?.id==='log-search')return;
  const search=$('#log-search')?.value||'';
@@ -91,7 +93,7 @@ function proxiesPage() {
   const healthy = r.backends.filter(b => backendHealthy(b,r)).length;
   return `<tr><td><div class="cell-title">${esc(r.name)}</div><div class="cell-sub">${entryHTML(r)}</div></td><td>${!r.enabled ? badge('已停用') : badge(healthy ? '运行中' : '待就绪',healthy ? 'good' : 'warn')}</td><td><span class="cell-title">${r.algorithm === 'least_conn' ? '最少连接' : '加权轮询'}</span><div class="cell-sub">${r.https_redirect ? 'HTTPS 跳转' : 'HTTP / HTTPS'}</div></td><td><div class="cell-title">${healthy} / ${r.backends.length} 健康</div><div class="backend-summary">${r.backends.map(b => `${esc(state.nodes.find(n => n.id === b.node_id)?.name || b.node_id)} · ${esc(b.target)}`).join('<br>')}</div></td><td><div class="row-actions">${actionButton('编辑','edit-proxy',r.id)}${actionButton(r.enabled ? '停用' : '启用','toggle-proxy',r.id)}${actionButton('删除','delete-proxy',r.id,'text-button danger')}</div></td></tr>`;
  }).join('')}</tbody></table></div>` : empty('proxies','暂无代理','',actionButton('新建反向代理','new-proxy','','button secondary small'));
- return `<section class="card"><div class="card-heading"><h2>代理规则 <span class="field-help">${state.rules.length}</span></h2>${badge('HTTP · HTTPS · WebSocket','outline')}</div>${body}</section>`;
+ return `${state.tls_error?'<p class="form-error">'+esc(state.tls_error)+'</p>':''}<section class="card"><div class="card-heading"><h2>代理规则 <span class="field-help">${state.rules.length}</span></h2>${badge('HTTP · HTTPS · WebSocket','outline')}</div>${body}</section>`;
 }
 function certificatesPage() {
  const statuses = {remote:['所属节点','outline'],issuing:['签发中','warn'],waiting_dns:['等待 TXT','warn'],issued:['已签发','good'],failed:['失败','bad'],interrupted:['已中断','warn']};
@@ -116,8 +118,8 @@ async function refresh(silent = false) {
  catch (err) { $('#last-refresh').textContent = '连接中断'; if (!silent) toast(err.message,true); }
  finally { refreshBusy = false; }
 }
-function openProxy(rule) {
- const f = $('#proxy-form'); f.reset(); $('#proxy-error').textContent = ''; $('#editor-title').textContent = rule ? '编辑反向代理' : '新建反向代理';
+async function openProxy(rule) {
+ const f = $('#proxy-form'); f.reset();f.elements.certificate_asset.innerHTML='<option value="legacy">现有域名证书</option><option value="">自动匹配授权证书</option>';try{const tls=await api('/local/tls');const list=(tls.entries||[]).filter(c=>c.source.kind!=='issuer').concat((tls.received||[]).map(c=>({id:c.asset.id,name:c.selection.domain})));f.elements.certificate_asset.innerHTML+=list.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}catch(e){toast(e.message,true)}f.elements.certificate_asset.value=rule?.managed_tls?(rule.certificate_asset||''):'legacy'; $('#proxy-error').textContent = ''; $('#editor-title').textContent = rule ? '编辑反向代理' : '新建反向代理';
  for (const field of ['id','name','algorithm','health_path']) f.elements[field].value = rule?.[field] ?? ({algorithm:'round_robin',health_path:'/'}[field] || '');
  f.elements.domains.value = rule?.domains.join('\n') || '';
  f.elements.ip_port.innerHTML='<option value="0">不使用独立 IP 端口</option>'+(state.ip_entry_ports || []).map(port=>`<option value="${port}">${esc(state.public_ip)}:${port} · HTTPS</option>`).join('');f.elements.ip_port.value=String(rule?.ip_port || 0);
@@ -216,7 +218,7 @@ $('#login-form').addEventListener('submit',async e => {
 });
 $('#proxy-form').addEventListener('submit',async e => {
  e.preventDefault(); const f = e.currentTarget, button = $('[type=submit]',f); button.disabled = true; $('#proxy-error').textContent = '';
- const data = {name:f.elements.name.value,ip_port:Number(f.elements.ip_port.value),ip_default:f.elements.ip_default.checked,domains:f.elements.domains.value.split(/[\s,，]+/).filter(Boolean),algorithm:f.elements.algorithm.value,health_path:f.elements.health_path.value,enabled:f.elements.enabled.checked,preserve_host:f.elements.preserve_host.checked,https_redirect:f.elements.https_redirect.checked,
+ const data = {managed_tls:f.elements.certificate_asset.value!=='legacy',certificate_asset:f.elements.certificate_asset.value==='legacy'?'':f.elements.certificate_asset.value,name:f.elements.name.value,ip_port:Number(f.elements.ip_port.value),ip_default:f.elements.ip_default.checked,domains:f.elements.domains.value.split(/[\s,，]+/).filter(Boolean),algorithm:f.elements.algorithm.value,health_path:f.elements.health_path.value,enabled:f.elements.enabled.checked,preserve_host:f.elements.preserve_host.checked,https_redirect:f.elements.https_redirect.checked,
   backends:$$('.backend-row').map(row => ({node_id:$('[name=node_id]',row).value,target:$('[name=target]',row).value,weight:Number($('[name=weight]',row).value)}))};
  try { const id = f.elements.id.value; await api('/proxies' + (id ? `/${id}` : ''),{method:id ? 'PUT' : 'POST',body:JSON.stringify(data)}); $('#editor').close(); await refresh(); toast('代理配置已保存，正在检查后端'); }
  catch (err) { $('#proxy-error').textContent = err.message; } finally { button.disabled = false; }

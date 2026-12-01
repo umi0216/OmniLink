@@ -16,6 +16,8 @@ import (
 	"stunturn/internal/httpx"
 )
 
+const IdentityALPN = "omnilink-identity-v1"
+
 func RandomID() string { return hex.EncodeToString(RandomBytes(24)) }
 
 func RandomBytes(n int) []byte {
@@ -55,7 +57,7 @@ func PinnedClient(origin, pin string) (*http.Client, error) {
 	}
 	t := httpx.ControlTransport()
 	t.ForceAttemptHTTP2 = false
-	t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true, // The explicit verifier below replaces system-root verification with the invitation's certificate pin.
+	t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{IdentityALPN, "http/1.1"}, InsecureSkipVerify: true, // The explicit verifier below replaces system-root verification with the invitation's certificate pin.
 		VerifyConnection: func(state tls.ConnectionState) error {
 			if len(state.PeerCertificates) == 0 {
 				return errors.New("入口没有提供证书")

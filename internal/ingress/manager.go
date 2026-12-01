@@ -30,15 +30,17 @@ type Backend struct {
 	Weight       int    `json:"weight"`
 }
 type Rule struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Listen      string    `json:"listen"`
-	Domain      string    `json:"domain,omitempty"`
-	Path        string    `json:"path"`
-	StripPrefix bool      `json:"strip_prefix"`
-	TLS         bool      `json:"tls"`
-	Enabled     bool      `json:"enabled"`
-	Backends    []Backend `json:"backends"`
+	ManagedTLS       bool      `json:"managed_tls,omitempty"`
+	CertificateAsset string    `json:"certificate_asset,omitempty"`
+	ID               string    `json:"id"`
+	Name             string    `json:"name"`
+	Listen           string    `json:"listen"`
+	Domain           string    `json:"domain,omitempty"`
+	Path             string    `json:"path"`
+	StripPrefix      bool      `json:"strip_prefix"`
+	TLS              bool      `json:"tls"`
+	Enabled          bool      `json:"enabled"`
+	Backends         []Backend `json:"backends"`
 }
 type ingressRuntime struct {
 	cancel    context.CancelFunc
@@ -88,6 +90,12 @@ func validateIngress(r Rule) error {
 	}
 	if r.Domain != "" && !model.ValidDomain(r.Domain) {
 		return errors.New("域名格式无效")
+	}
+	if r.ManagedTLS && (!r.TLS || r.Domain == "") {
+		return errors.New("受管证书需要 HTTPS 和域名")
+	}
+	if len(r.CertificateAsset) > 64 {
+		return errors.New("invalid certificate asset")
 	}
 	if r.Path == "" || !strings.HasPrefix(r.Path, "/") || len(r.Path) > 512 || strings.ContainsAny(r.Path, "?#\\\r\n") {
 		return errors.New("路径前缀必须以 / 开头")
@@ -176,12 +184,24 @@ func (p *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (p *Manager) applyLocked(next []Rule, persist bool) error {
 	modes := map[string]bool{}
 	matches := map[string]bool{}
+	tlsSelections := map[string]string{}
 	for _, r := range next {
 		if !r.Enabled {
 			continue
 		}
 		if mode, ok := modes[r.Listen]; ok && mode != r.TLS {
 			return errors.New("同一监听地址不能混用 HTTP 和 HTTPS")
+		}
+		if r.TLS {
+			key := r.Listen + "|" + r.Domain
+			selection := "legacy"
+			if r.ManagedTLS {
+				selection = "managed:" + r.CertificateAsset
+			}
+			if old, ok := tlsSelections[key]; ok && old != selection {
+				return errors.New("同一域名监听的证书选择必须一致")
+			}
+			tlsSelections[key] = selection
 		}
 		modes[r.Listen] = r.TLS
 		key := r.Listen + "|" + r.Domain + "|" + r.Path
@@ -223,7 +243,26 @@ func (p *Manager) applyLocked(next []Rule, persist bool) error {
 					fail()
 					return errors.New("节点 TLS 证书不可用")
 				}
-				l = tls.NewListener(l, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}})
+				address := addr
+				l = tls.NewListener(l, &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
+					p.mu.Lock()
+					var rule *Rule
+					for _, r := range p.rules {
+						if r.Enabled && r.Listen == address && r.Domain == strings.ToLower(h.ServerName) && r.ManagedTLS {
+							copy := r
+							rule = &copy
+							break
+						}
+					}
+					p.mu.Unlock()
+					if rule != nil {
+						if p.config.CertificateFor == nil {
+							return nil, errors.New("certificate manager unavailable")
+						}
+						return p.config.CertificateFor(rule.Domain, rule.CertificateAsset)
+					}
+					return &cert, nil
+				}})
 			}
 			staged[addr] = l
 		}
@@ -374,6 +413,16 @@ func (p *Manager) proxy(addr string, w http.ResponseWriter, r *http.Request) {
 	b := choices[p.sequences[selected.ID]%len(choices)]
 	p.sequences[selected.ID]++
 	p.mu.Unlock()
+	if selected.ManagedTLS {
+		if p.config.CertificateFor == nil {
+			http.Error(w, "Certificate unavailable", 503)
+			return
+		}
+		if _, e := p.config.CertificateFor(selected.Domain, selected.CertificateAsset); e != nil {
+			http.Error(w, "Certificate authorization unavailable", 503)
+			return
+		}
+	}
 	target, ok := p.config.Resolve(b)
 	if !ok {
 		http.Error(w, "Backend authorization unavailable", 503)
@@ -485,9 +534,10 @@ func (p *Manager) ReconcileAuthorizations() {
 
 // Config resolves only already-authorized fixed backends, never arbitrary targets.
 type Config struct {
-	StateFile   string
-	Certificate string
-	PrivateKey  string
-	Enabled     bool
-	Resolve     func(Backend) (string, bool)
+	CertificateFor func(domain, asset string) (*tls.Certificate, error)
+	StateFile      string
+	Certificate    string
+	PrivateKey     string
+	Enabled        bool
+	Resolve        func(Backend) (string, bool)
 }

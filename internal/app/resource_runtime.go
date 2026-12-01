@@ -236,6 +236,25 @@ func resourceViewFor(s *resourceState, node string) *resourceState {
 		return nil
 	}
 	out := &resourceState{Schema: s.Schema, Network: s.Network}
+	tlsRefs := map[string]bool{}
+	tlsOwned := map[string]bool{}
+	for _, a := range s.TLSAssets {
+		if a.Owner == node {
+			tlsRefs[a.Ref.ID] = true
+			tlsOwned[a.Ref.ID] = true
+		}
+	}
+	for _, g := range s.TLSGrants {
+		if g.Consumer == node || tlsOwned[g.Asset.ID] {
+			out.TLSGrants = append(out.TLSGrants, g)
+			tlsRefs[g.Asset.ID] = true
+		}
+	}
+	for _, a := range s.TLSAssets {
+		if tlsRefs[a.Ref.ID] {
+			out.TLSAssets = append(out.TLSAssets, a)
+		}
+	}
 	refs := map[model.ResourceRef]bool{}
 	for _, g := range s.Grants {
 		if g.Provider == node || g.Consumer == node {

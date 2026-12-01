@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"stunturn/internal/certificates"
 	"stunturn/internal/cluster"
 	"stunturn/internal/connectivity"
 	"stunturn/internal/httpx"
@@ -260,6 +261,10 @@ func (g *Gateway) ingressHandler(ipEntry bool) http.Handler {
 		}
 		if !ipEntry && selected.HTTPSRedirect && r.Header.Get("X-Forwarded-Proto") != "https" {
 			issued := false
+			if selected.ManagedTLS && g.local != nil {
+				_, _, e := g.local.selectCertificate(certificates.Selection{Asset: selected.CertificateAsset, Domain: host, Usage: "proxy"})
+				issued = e == nil
+			}
 			for _, c := range state.Certificates {
 				if certificateCovers(c.Domain, host) && c.Installed {
 					issued = true
@@ -267,6 +272,16 @@ func (g *Gateway) ingressHandler(ipEntry bool) http.Handler {
 			}
 			if issued {
 				http.Redirect(w, r, "https://"+host+r.URL.RequestURI(), http.StatusPermanentRedirect)
+				return
+			}
+		}
+		if !ipEntry && selected.ManagedTLS {
+			if g.local == nil {
+				http.Error(w, "Certificate unavailable", 503)
+				return
+			}
+			if _, _, e := g.local.selectCertificate(certificates.Selection{Asset: selected.CertificateAsset, Domain: host, Usage: "proxy"}); e != nil {
+				http.Error(w, "Certificate authorization unavailable", 503)
 				return
 			}
 		}

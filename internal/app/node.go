@@ -20,15 +20,17 @@ import (
 // NodeConfig combines a persistent local node with optional coordination.
 // Legacy role/config formats remain supported during migration.
 type NodeConfig struct {
-	Roles                []string       `json:"roles,omitempty"`
-	Plane                *PlaneConfig   `json:"plane,omitempty"`
-	CoordinatorTLSListen string         `json:"coordinator_tls_listen,omitempty"`
-	Cluster              *ClusterConfig `json:"cluster,omitempty"`
-	LocalConfig          string         `json:"local_config,omitempty"`
-	CoordinatorConfig    string         `json:"coordinator_config,omitempty"`
-	SchemaVersion        int            `json:"schema_version"`
-	Local                ClientConfig   `json:"local"`
-	Coordinator          *GatewayConfig `json:"coordinator,omitempty"`
+	CoordinatorTLSCertificate string         `json:"coordinator_tls_certificate,omitempty"`
+	CoordinatorTLSPrivateKey  string         `json:"coordinator_tls_private_key,omitempty"`
+	Roles                     []string       `json:"roles,omitempty"`
+	Plane                     *PlaneConfig   `json:"plane,omitempty"`
+	CoordinatorTLSListen      string         `json:"coordinator_tls_listen,omitempty"`
+	Cluster                   *ClusterConfig `json:"cluster,omitempty"`
+	LocalConfig               string         `json:"local_config,omitempty"`
+	CoordinatorConfig         string         `json:"coordinator_config,omitempty"`
+	SchemaVersion             int            `json:"schema_version"`
+	Local                     ClientConfig   `json:"local"`
+	Coordinator               *GatewayConfig `json:"coordinator,omitempty"`
 }
 type NodeCapabilities struct {
 	Ingress         bool `json:"ingress"`
@@ -179,6 +181,12 @@ func RunNode(ctx context.Context, c NodeConfig) error {
 			return err
 		}
 		g.local = m
+		m.gateway = g
+		m.panelListen = c.CoordinatorTLSListen
+		m.certificateCatalog = func() []Certificate { return g.store.snapshot().Certificates }
+		if m.config.CertificateHelper == "" {
+			m.config.CertificateHelper = g.config.CertificateHelper
+		}
 		g.roles = roles
 	}
 	var store *StateStore
@@ -283,7 +291,11 @@ func RunNode(ctx context.Context, c NodeConfig) error {
 	}
 	if c.CoordinatorTLSListen != "" {
 		go func() {
-			cert, e := tls.LoadX509KeyPair(c.Local.Certificate, c.Local.PrivateKey)
+			certPath, keyPath := c.Local.Certificate, c.Local.PrivateKey
+			if c.CoordinatorTLSCertificate != "" || c.CoordinatorTLSPrivateKey != "" {
+				certPath, keyPath = c.CoordinatorTLSCertificate, c.CoordinatorTLSPrivateKey
+			}
+			cert, e := tls.LoadX509KeyPair(certPath, keyPath)
 			if e != nil {
 				result <- e
 				return
@@ -293,8 +305,8 @@ func RunNode(ctx context.Context, c NodeConfig) error {
 				result <- e
 				return
 			}
-			listener := tls.NewListener(l, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
-			srv := httpx.Server(c.CoordinatorTLSListen, g.ConsoleHandler())
+			listener := tls.NewListener(l, m.panelTLS(cert))
+			srv := httpx.Server(c.CoordinatorTLSListen, m.panelGuard(g.ConsoleHandler()))
 			stop := context.AfterFunc(ctx, func() { srv.Close(); listener.Close() })
 			defer stop()
 			e = srv.Serve(listener)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"stunturn/internal/certificates"
 	"stunturn/internal/model"
 )
 
@@ -31,6 +32,8 @@ type resourceReceipt struct {
 	Ref  model.ResourceRef `json:"ref"`
 }
 type resourceState struct {
+	TLSAssets     []certificates.Asset      `json:"tls_assets,omitempty"`
+	TLSGrants     []certificates.Grant      `json:"tls_grants,omitempty"`
 	BridgeDomains []model.BridgeDomain      `json:"bridge_domains,omitempty"`
 	MACs          []model.MACAllocation     `json:"macs,omitempty"`
 	Schema        int                       `json:"schema"`
@@ -74,6 +77,9 @@ func (s *resourceState) validate() error {
 		return err
 	}
 	if err := s.validateAddresses(); err != nil {
+		return err
+	}
+	if err := s.validateCertificates(); err != nil {
 		return err
 	}
 	if err := s.validateFrames(); err != nil {
@@ -238,6 +244,9 @@ func resourceTransition(before, after *resourceState) error {
 	}
 	if before == nil {
 		return nil
+	}
+	if err := certificateTransition(before, after); err != nil {
+		return err
 	}
 	if err := frameTransition(before, after); err != nil {
 		return err

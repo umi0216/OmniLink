@@ -216,6 +216,18 @@ func (g *Gateway) removeNode(w http.ResponseWriter, r *http.Request) {
 		for i, node := range d.Nodes {
 			if node.ID == id {
 				d.Nodes = append(d.Nodes[:i], d.Nodes[i+1:]...)
+				if d.Resources != nil {
+					for j, a := range d.Resources.TLSAssets {
+						if a.Owner == id {
+							d.Resources.TLSAssets[j].Enabled = false
+						}
+					}
+					for j, a := range d.Resources.TLSGrants {
+						if a.Consumer == id {
+							d.Resources.TLSGrants[j].Enabled = false
+						}
+					}
+				}
 				audit(d, "node.remove", node.Name)
 				return nil
 			}

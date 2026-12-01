@@ -24,17 +24,19 @@ type Backend struct {
 	Weight int    `json:"weight"`
 }
 type ProxyRule struct {
-	ID            string    `json:"id"`
-	Name          string    `json:"name"`
-	Domains       []string  `json:"domains"`
-	IPPort        int       `json:"ip_port,omitempty"`
-	IPDefault     bool      `json:"ip_default,omitempty"`
-	Enabled       bool      `json:"enabled"`
-	Algorithm     string    `json:"algorithm"`
-	HealthPath    string    `json:"health_path"`
-	PreserveHost  bool      `json:"preserve_host"`
-	HTTPSRedirect bool      `json:"https_redirect"`
-	Backends      []Backend `json:"backends"`
+	ManagedTLS       bool      `json:"managed_tls,omitempty"`
+	CertificateAsset string    `json:"certificate_asset,omitempty"`
+	ID               string    `json:"id"`
+	Name             string    `json:"name"`
+	Domains          []string  `json:"domains"`
+	IPPort           int       `json:"ip_port,omitempty"`
+	IPDefault        bool      `json:"ip_default,omitempty"`
+	Enabled          bool      `json:"enabled"`
+	Algorithm        string    `json:"algorithm"`
+	HealthPath       string    `json:"health_path"`
+	PreserveHost     bool      `json:"preserve_host"`
+	HTTPSRedirect    bool      `json:"https_redirect"`
+	Backends         []Backend `json:"backends"`
 }
 type Certificate struct {
 	OwnerID   string        `json:"owner_id,omitempty"`
@@ -272,6 +274,9 @@ func backendTarget(raw string) (*url.URL, error) {
 }
 
 func validateRule(r *ProxyRule, nodes map[string]NodePolicy) error {
+	if len(r.CertificateAsset) > 64 || r.ManagedTLS && len(r.Domains) == 0 {
+		return errors.New("受管证书需要域名")
+	}
 	r.Name = strings.TrimSpace(r.Name)
 	if r.Domains == nil {
 		r.Domains = []string{}

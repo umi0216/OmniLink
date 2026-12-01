@@ -23,6 +23,7 @@ import (
 	"github.com/hashicorp/yamux"
 
 	"stunturn/internal/authorization"
+	"stunturn/internal/certificates"
 	"stunturn/internal/cluster"
 	"stunturn/internal/control"
 	"stunturn/internal/httpx"
@@ -37,6 +38,7 @@ import (
 )
 
 type ClientConfig struct {
+	CertificateHelper      string            `json:"certificate_helper,omitempty"`
 	NetworkSocket          string            `json:"network_socket,omitempty"`
 	CoordinatorConnections int               `json:"coordinator_connections,omitempty"`
 	Capabilities           *NodeCapabilities `json:"capabilities,omitempty"`
@@ -59,12 +61,17 @@ type clientIdentity struct {
 	Token        string                `json:"token,omitempty"`
 }
 type ClientManager struct {
-	ipsecAvailable   atomic.Bool
-	domainCache      *routing.Cache
-	domainCacheError error
-	native           *nativeMesh
-	frames           *frameNetworks
-	bindings         *bindingStore
+	issueCSR           func(context.Context, certificates.Source, string, string) (string, error)
+	gateway            *Gateway
+	panelListen        string
+	certificateCatalog func() []Certificate
+	certs              *certificateRuntime
+	ipsecAvailable     atomic.Bool
+	domainCache        *routing.Cache
+	domainCacheError   error
+	native             *nativeMesh
+	frames             *frameNetworks
+	bindings           *bindingStore
 	// Process-local dial dependency; never configurable over the node API.
 	exitDial      func(context.Context, string, string) (net.Conn, error)
 	onlineLease   authorization.Lease
@@ -148,6 +155,11 @@ func NewClientManager(c ClientConfig) (*ClientManager, error) {
 	m.frames, err = openFrameNetworks(c.StatePath + ".frames.json")
 	if err != nil {
 		return nil, err
+	}
+	m.certs, err = openCertificateRuntime(c.StatePath + ".certificates.json")
+	if err != nil {
+		m.certs = nil
+		slog.Error("certificate store unavailable; identity and network remain active", "error", err)
 	}
 	m.ingresses, err = newIngressManager(m)
 	if err != nil {
@@ -395,6 +407,12 @@ func (m *ClientManager) Handler() http.Handler {
 	mux.HandleFunc("POST /api/bindings", protected(m.bindingAPI))
 	mux.HandleFunc("PUT /api/bindings/{id}", protected(m.bindingAPI))
 	mux.HandleFunc("DELETE /api/bindings/{id}", protected(m.bindingAPI))
+	for _, method := range []string{"GET", "POST", "PUT", "DELETE"} {
+		mux.HandleFunc(method+" /api/tls", protected(m.certificatesAPI))
+		mux.HandleFunc(method+" /api/tls/{id}", protected(m.certificatesAPI))
+		mux.HandleFunc(method+" /api/panel", protected(m.panelAPI))
+		mux.HandleFunc(method+" /api/panel/{id}", protected(m.panelAPI))
+	}
 	mux.HandleFunc("GET /api/system", protected(systemStatus))
 	mux.HandleFunc("GET /api/services", protected(m.localServices))
 	mux.HandleFunc("POST /api/services", protected(m.localServices))
@@ -601,11 +619,14 @@ func (m *ClientManager) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	listener, err := tls.Listen("tcp", c.Listen, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
+	if m.certs != nil {
+		go m.maintainCertificates(ctx)
+	}
+	listener, err := tls.Listen("tcp", c.Listen, m.panelTLS(certificate))
 	if err != nil {
 		return err
 	}
-	srv := httpx.Server(c.Listen, m.Handler())
+	srv := httpx.Server(c.Listen, m.panelGuard(m.Handler()))
 	go func() { <-ctx.Done(); _ = srv.Close(); _ = listener.Close() }()
 	slog.Info("node panel starting", "listen", c.Listen)
 	err = srv.Serve(listener)

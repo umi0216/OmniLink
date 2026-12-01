@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const resourceVersion = 6
+const resourceVersion = 7
 
 func (p *nodePlane) resourcePeerReady(ctx context.Context, id string, minimum ...int) error {
 	if id == p.config.ID {

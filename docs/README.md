@@ -67,3 +67,6 @@
 - [原生 WireGuard](guides/native-wireguard.md)、[QUIC](guides/quic-transport.md)、[IPsec](guides/ipsec-transport.md)。
 - [SSH](guides/ssh-transport.md)、[Shadowsocks](guides/shadowsocks-transport.md)。
 - [二层网络](guides/frame-networks.md)：TAP、可信 MAC/IP 与 VXLAN / QUIC。
+
+- [面板证书、共享与选择](guides/panel-certificates.md)：独立私钥签发、证书包授权、续期及回退。
+- [证书管理架构](architecture/certificate-management.md)：身份隔离、权威资源和本机执行器边界。
