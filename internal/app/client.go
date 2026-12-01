@@ -47,6 +47,8 @@ type ClientConfig struct {
 	StatePath              string            `json:"state_path"`
 	Certificate            string            `json:"certificate"`
 	PrivateKey             string            `json:"private_key"`
+	Username               string            `json:"username,omitempty"`
+	AccountPath            string            `json:"account_path,omitempty"`
 	PasswordSalt           string            `json:"password_salt"`
 	PasswordHash           string            `json:"password_hash"`
 }
@@ -110,8 +112,11 @@ func NewClientManager(c ClientConfig) (*ClientManager, error) {
 	if _, _, err := net.SplitHostPort(c.Listen); err != nil {
 		return nil, err
 	}
-	m := &ClientManager{config: c, auth: newConsoleAuth(GatewayConfig{PasswordSalt: c.PasswordSalt, PasswordHash: c.PasswordHash}), wake: make(chan struct{}, 1), message: "尚未加入集群", online: map[string]bool{}}
+	m := &ClientManager{config: c, auth: newConsoleAuth(GatewayConfig{Username: c.Username, PasswordSalt: c.PasswordSalt, PasswordHash: c.PasswordHash}), wake: make(chan struct{}, 1), message: "尚未加入集群", online: map[string]bool{}}
 	m.auth.cookieName = "st_client_session"
+	if err := m.auth.loadAccount(c.AccountPath, c.StatePath); err != nil {
+		return nil, err
+	}
 	data, err := os.ReadFile(c.StatePath)
 	if err == nil {
 		if err = json.Unmarshal(data, &m.identity); err != nil {
@@ -291,7 +296,7 @@ func (m *ClientManager) forget(w http.ResponseWriter, r *http.Request) {
 	m.joinMu.Lock()
 	defer m.joinMu.Unlock()
 	previous := m.snapshot()
-	next := clientIdentity{IdentityKey: previous.IdentityKey}
+	next := clientIdentity{IdentityKey: previous.IdentityKey, Name: previous.Name}
 	if err := storage.WriteJSON(m.config.StatePath, next); err != nil {
 		httpx.Error(w, 500, errors.New("清除接入信息失败"))
 		return
@@ -328,7 +333,7 @@ func (m *ClientManager) Handler() http.Handler {
 		r2.URL.Path = "/client.html"
 		http.FileServer(http.FS(web)).ServeHTTP(w, r2)
 	})
-	for _, prefix := range []string{"node", "shared", "vendor"} {
+	for _, prefix := range []string{"node", "shared", "vendor", "console"} {
 		mux.Handle("GET /"+prefix+"/", http.FileServer(http.FS(web)))
 	}
 	for _, file := range []string{"client.js", "client.css", "style.css", "ingresses.js"} {
@@ -361,21 +366,25 @@ func (m *ClientManager) Handler() http.Handler {
 			httpx.Error(w, 400, err)
 			return
 		}
-		if input.Username != "admin" || !m.auth.verifyPassword(input.Password) {
+		s, valid := m.auth.login(w, input.Username, input.Password)
+		if !valid {
 			httpx.Error(w, 401, errors.New("用户名或密码不正确"))
 			return
 		}
-		s := m.auth.create(w)
-		httpx.Reply(w, 200, map[string]string{"csrf_token": s.CSRF})
+		httpx.Reply(w, 200, map[string]string{"csrf_token": s.CSRF, "username": m.auth.user()})
 	})
 	mux.HandleFunc("GET /api/session", protected(func(w http.ResponseWriter, r *http.Request) {
 		s, _ := m.auth.get(r)
-		httpx.Reply(w, 200, map[string]string{"csrf_token": s.CSRF})
+		httpx.Reply(w, 200, map[string]string{"csrf_token": s.CSRF, "username": m.auth.user()})
 	}))
 	mux.HandleFunc("POST /api/logout", protected(func(w http.ResponseWriter, r *http.Request) {
 		m.auth.logout(w, r)
 		httpx.Reply(w, 200, map[string]bool{"ok": true})
 	}))
+	mux.HandleFunc("GET /api/account", protected(m.auth.accountAPI))
+	mux.HandleFunc("PUT /api/account", protected(m.auth.accountAPI))
+	mux.HandleFunc("GET /api/profile", protected(m.profileAPI))
+	mux.HandleFunc("PUT /api/profile", protected(m.profileAPI))
 	mux.HandleFunc("GET /api/state", protected(m.state))
 	mux.HandleFunc("GET /api/topology", protected(m.topologyAPI))
 	mux.HandleFunc("GET /api/frames", protected(m.framesAPI))

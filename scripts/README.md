@@ -6,6 +6,7 @@
 | --- | --- |
 | `build.sh`、`test.sh`、`check.sh` | 构建、本地回归、完整静态和竞态检查 |
 | `build/source_version.py`、`build/package_source.py` | 版本摘要、源码归档 |
+| `install.sh` | 新 Linux 节点的交互安装；已有部署拒绝覆盖 |
 | `deployment/deploy.py` | 根据显式/默认私有清单部署 |
 | `deployment/deploy_client.py` | 独立节点安装 |
 | `deployment/deploy_connectivity.py` | 连接内核部署 |

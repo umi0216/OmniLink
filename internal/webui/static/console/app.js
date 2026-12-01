@@ -213,7 +213,7 @@ document.addEventListener('click',e => {
 });
 $('#login-form').addEventListener('submit',async e => {
  e.preventDefault(); const f = e.currentTarget, button = $('button',f); button.disabled = true; $('#login-error').textContent = '';
- try { const data = await api('/login',{method:'POST',body:JSON.stringify({username:f.elements.username.value,password:f.elements.password.value})}); csrf = data.csrf_token; f.elements.password.value = ''; showApp(); await refresh(); }
+ try { const data = await api('/login',{method:'POST',body:JSON.stringify({username:f.elements.username.value,password:f.elements.password.value})}); csrf = data.csrf_token; $('#session-username').textContent=data.username; f.elements.password.value = ''; showApp(); await refresh(); }
  catch (err) { $('#login-error').textContent = err.message; } finally { button.disabled = false; }
 });
 $('#proxy-form').addEventListener('submit',async e => {
@@ -256,7 +256,9 @@ $('#nav').addEventListener('click',e=>{if(e.target.closest('a'))$('.sidebar').cl
 window.addEventListener('hashchange',() => { page = routePage(location.hash.slice(1)); if (loaded) render(); $('.sidebar').classList.remove('open'); });
 async function start() {
  page = routePage(location.hash.slice(1));
- try { const data = await api('/session'); csrf = data.csrf_token; showApp(); await refresh(); } catch { showLogin(); }
+ try { const data = await api('/session'); csrf = data.csrf_token; $('#session-username').textContent=data.username; showApp(); await refresh(); } catch { showLogin(); }
  setInterval(() => refresh(true),5000);
 }
 start();
+
+window.addEventListener('omnilink-account-changed',e=>{csrf='';showLogin();$('#login-form').elements.username.value=e.detail.username;$('#login-error').textContent='账号已更新，请重新登录';});

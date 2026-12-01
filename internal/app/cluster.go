@@ -97,7 +97,7 @@ func (g *Gateway) clusterGate(next http.Handler) http.Handler {
 			return
 		}
 		control := len(path) >= 10 && path[:10] == "/node-api/"
-		mutation := (r.Method != "GET" && r.Method != "HEAD" && r.Method != "OPTIONS") && path != "/api/login" && path != "/api/logout" && !stringsHasPrefix(path, "/api/local/")
+		mutation := (r.Method != "GET" && r.Method != "HEAD" && r.Method != "OPTIONS") && path != "/api/login" && path != "/api/logout" && path != "/api/account" && path != "/api/profile" && !stringsHasPrefix(path, "/api/local/")
 		if control || mutation || stringsHasPrefix(path, "/api/operations/") || stringsHasPrefix(path, "/api/managed/") {
 			if err := g.cluster.Quorum(); err != nil {
 				httpx.Reply(w, 503, map[string]any{"error": "协调节点不可写，请连接当前主节点；无多数派时停止授权", "leader": g.cluster.Leader()})

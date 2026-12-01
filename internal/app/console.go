@@ -32,13 +32,12 @@ func (g *Gateway) ConsoleHandler() http.Handler {
 			httpx.Error(w, 400, err)
 			return
 		}
-		valid := g.auth.verifyPassword(input.Password)
-		if input.Username != "admin" || !valid {
+		s, valid := g.auth.login(w, input.Username, input.Password)
+		if !valid {
 			httpx.Reply(w, 401, map[string]string{"error": "用户名或密码不正确"})
 			return
 		}
-		s := g.auth.create(w)
-		httpx.Reply(w, 200, map[string]string{"csrf_token": s.CSRF, "username": "admin"})
+		httpx.Reply(w, 200, map[string]string{"csrf_token": s.CSRF, "username": g.auth.user()})
 	})
 	protected := func(handler func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -62,7 +61,7 @@ func (g *Gateway) ConsoleHandler() http.Handler {
 	}
 	mux.HandleFunc("GET /api/session", protected(func(w http.ResponseWriter, r *http.Request) {
 		s, _ := g.auth.get(r)
-		httpx.Reply(w, 200, map[string]string{"csrf_token": s.CSRF, "username": "admin"})
+		httpx.Reply(w, 200, map[string]string{"csrf_token": s.CSRF, "username": g.auth.user()})
 	}))
 	mux.HandleFunc("POST /api/logout", protected(func(w http.ResponseWriter, r *http.Request) {
 		g.auth.logout(w, r)
@@ -174,6 +173,18 @@ func (g *Gateway) ConsoleHandler() http.Handler {
 	mux.HandleFunc("DELETE /api/peers/{id}", protected(g.deletePeerRule))
 	mux.HandleFunc("POST /node-api/peer-config", g.peerConfig)
 	mux.HandleFunc("GET /node-api/peer/{id}", g.connectPeer)
+	mux.HandleFunc("GET /api/account", protected(g.auth.accountAPI))
+	mux.HandleFunc("PUT /api/account", protected(g.auth.accountAPI))
+	for _, method := range []string{"GET", "PUT"} {
+		mux.HandleFunc(method+" /api/profile", protected(func(w http.ResponseWriter, r *http.Request) {
+			if g.local == nil {
+				httpx.Error(w, 409, errors.New("请先启用统一节点"))
+				return
+			}
+			g.local.profileAPI(w, r)
+		}))
+	}
+	mux.HandleFunc("PUT /node-api/profile", g.renameEnrolledNode)
 	mux.HandleFunc("GET /api/state", protected(g.consoleState))
 	mux.HandleFunc("GET /api/metrics", protected(g.performance))
 	mux.HandleFunc("GET /api/system", protected(g.systemStatus))

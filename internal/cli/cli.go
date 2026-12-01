@@ -16,6 +16,13 @@ import (
 )
 
 func Main(version string) {
+	if len(os.Args) > 1 && os.Args[1] == "init" {
+		if err := initCommand(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	role := flag.String("role", "", "node (unified), gateway, agent, client, tun or network-manager")
 	config := flag.String("config", "", "JSON configuration file")
 	showVersion := flag.Bool("version", false, "print build version")

@@ -180,6 +180,11 @@ func RunNode(ctx context.Context, c NodeConfig) error {
 		if err != nil {
 			return err
 		}
+		// Explicitly shared account files use one lock and session store. Legacy
+		// installations retain their separate listener credentials.
+		if c.Local.AccountPath != "" && c.Local.AccountPath == c.Coordinator.AccountPath {
+			g.auth = m.auth
+		}
 		g.local = m
 		m.gateway = g
 		m.panelListen = c.CoordinatorTLSListen

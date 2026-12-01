@@ -8,6 +8,10 @@
 
 当前功能、限制及后续顺序以[能力清单](docs/guides/capabilities.md)为准；节点服务操作使用[统一服务教程](docs/guides/resource-services.md)，控制配置使用[schema v2 指南](docs/guides/control-plane-v2.md)。下文静态 Gateway/Agent 安装命令保留兼容用途。
 
+## 首次初始化
+
+新 Linux 节点支持 Shell 交互安装：`sudo bash scripts/install.sh ./bin/omnilink`。设置用户名、密码与节点名称后才启动面板；登录后可在「账号与节点」修改。详细步骤、权限及升级边界见 [首次安装与账号设置](docs/guides/initial-setup.md)。复杂拓扑继续使用既有部署脚本。
+
 ## 开发与目录
 
 日常开发从 `make check`、`make build` 开始，`make package` 生成不含私有配置的源码包。需要 Go（版本要求见 `go.mod`）、Python 3.12+；JavaScript 语法检查使用 Node.js。构建脚本优先使用 PATH 中的 Go，也支持 `GO_BIN` 和本地 `.local/toolchain/go/bin/go`。

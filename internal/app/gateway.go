@@ -86,6 +86,10 @@ func NewGateway(c GatewayConfig) (*Gateway, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
+	auth := newConsoleAuth(c)
+	if err := auth.loadAccount(c.AccountPath, c.StatePath); err != nil {
+		return nil, err
+	}
 	store, err := openStore(c.StatePath)
 	if err != nil {
 		return nil, err
@@ -100,7 +104,7 @@ func NewGateway(c GatewayConfig) (*Gateway, error) {
 			return nil, err
 		}
 	}
-	return &Gateway{metrics: telemetry.New(), peering: newPeerGateway(), config: c, store: store, auth: newConsoleAuth(c), leases: map[string]Lease{}, probes: map[string]Probe{}, sequences: map[string]uint64{}, active: map[string]int{},
+	return &Gateway{metrics: telemetry.New(), peering: newPeerGateway(), config: c, store: store, auth: auth, leases: map[string]Lease{}, probes: map[string]Probe{}, sequences: map[string]uint64{}, active: map[string]int{},
 		client: &http.Client{Transport: httpx.Transport(), Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, probeWake: make(chan struct{}, 1), now: time.Now,
 		enrollLimiter: newConsoleAuth(c), reverse: map[string]*reverseNode{}, reverseTransports: map[string]*http.Transport{}, paths: map[string]*nodePath{}, pathPending: map[string]bool{}, pathCooldown: map[string]time.Time{}, pathErrors: map[string]string{}}, nil
 }

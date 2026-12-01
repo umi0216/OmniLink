@@ -1,5 +1,7 @@
 # OmniLink 文档
 
+- [首次安装与账号设置](guides/initial-setup.md)：Shell 初始化、节点命名、面板改密与升级兼容。
+
 ## 开发与架构
 
 - [工程结构、模块依赖与代码审查](architecture/engineering.md)：修改代码前先看这里。

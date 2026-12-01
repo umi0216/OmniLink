@@ -1,5 +1,7 @@
 # 公网端与内网客户端分别部署
 
+新 Linux 接入节点可使用 [Shell 首次初始化](initial-setup.md)，只需设置账号和节点名称。以下步骤用于需要自行组合协调、接入和网络组件的部署。
+
 本教程适用于**新装、独立用途的 Ubuntu 24.04 / 26.04 服务器，使用 systemd**。公网端安装 Gateway、Nginx、WireGuard 和证书组件；内网端只安装 Agent 与 WireGuard。两端可以分别操作，不需要部署时互相 SSH，也不需要服务器安装 Go。
 
 本文保留手工 WireGuard 部署方式。希望在公网面板生成入网码、内网面板注册加入时，请使用 [面板入网教程](node-enrollment.md)，不需要手工配置 WireGuard。

@@ -29,6 +29,8 @@ type GatewayConfig struct {
 	Nodes                 map[string]NodePolicy `json:"nodes"`
 	ConsoleListen         string                `json:"console_listen"`
 	StatePath             string                `json:"state_path"`
+	Username              string                `json:"username,omitempty"`
+	AccountPath           string                `json:"account_path,omitempty"`
 	PasswordSalt          string                `json:"password_salt"`
 	PasswordHash          string                `json:"password_hash"`
 	PublicIP              string                `json:"public_ip"`

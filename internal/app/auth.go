@@ -28,13 +28,24 @@ type consoleAuth struct {
 	salt       string
 	hash       string
 	cookieName string
+	username   string
+	path       string
 }
 
 func newConsoleAuth(c GatewayConfig) *consoleAuth {
-	return &consoleAuth{sessions: map[string]session{}, attempts: map[string]attempts{}, salt: c.PasswordSalt, hash: c.PasswordHash, cookieName: "st_session"}
+	username := c.Username
+	if username == "" {
+		username = "admin"
+	}
+	return &consoleAuth{username: username, sessions: map[string]session{}, attempts: map[string]attempts{}, salt: c.PasswordSalt, hash: c.PasswordHash, cookieName: "st_session"}
 }
 func sessionKey(raw string) string { h := sha256.Sum256([]byte(raw)); return hex.EncodeToString(h[:]) }
 func (a *consoleAuth) verifyPassword(password string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.verifyPasswordLocked(password)
+}
+func (a *consoleAuth) verifyPasswordLocked(password string) bool {
 	if len(password) > 256 {
 		return false
 	}
@@ -71,9 +82,13 @@ func (a *consoleAuth) allowLogin(r *http.Request) bool {
 	return v.Count <= 10
 }
 func (a *consoleAuth) create(w http.ResponseWriter) session {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.createLocked(w)
+}
+func (a *consoleAuth) createLocked(w http.ResponseWriter) session {
 	raw := security.RandomID()
 	s := session{CSRF: security.RandomID(), Expires: time.Now().Add(12 * time.Hour)}
-	a.mu.Lock()
 	for key, v := range a.sessions {
 		if time.Now().After(v.Expires) {
 			delete(a.sessions, key)
@@ -84,7 +99,6 @@ func (a *consoleAuth) create(w http.ResponseWriter) session {
 		a.sessions = map[string]session{}
 	}
 	a.sessions[sessionKey(raw)] = s
-	a.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: a.cookieName, Value: raw, Path: "/", Expires: s.Expires, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	return s
 }

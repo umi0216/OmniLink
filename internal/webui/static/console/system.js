@@ -1,5 +1,6 @@
 'use strict';
 window.SystemManagement=(()=>{
+ const account=AccountSettings.create();
  const panel=CertificateControl.create({panel:true});
  const network=NetworkManagement.create();
  const topology=TopologyControl.create();
@@ -7,12 +8,13 @@ window.SystemManagement=(()=>{
  const frames=FrameControl.create({admin:true});
  let mounted=false,busy=false,generation=0,api,tab='interfaces',snapshot=null,selectNavigation;
  const q=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- function unmount(){panel.unmount();network.unmount();mesh.unmount();frames.unmount();topology.unmount();mounted=false;generation++;}
+ function unmount(){account.unmount();panel.unmount();network.unmount();mesh.unmount();frames.unmount();topology.unmount();mounted=false;generation++;}
  function mount(container,request){api=request;if(mounted){topology.refresh();mesh.refresh();frames.refresh();network.refresh();refresh();return;}mounted=true;generation++;
   container.innerHTML=`<div class="subpage-layout">${SectionNavigation.html('system','系统管理分类',[
-   ['panel','面板访问'],['interfaces','接口'],['tun','TUN / TAP'],['topology','网络拓扑'],['mesh','Mesh 组网'],['frames','二层网络'],['routes','路由策略'],['dns','DNS'],['domains','域名路由'],['firewall','防火墙'],['modules','扩展模块']
-  ],'data-system-tab')}<div id="system-content" class="subpage-content" role="tabpanel"><p id="system-error" class="form-error" role="alert"></p><div id="system-panel" hidden></div><div id="system-topology" hidden></div><div id="system-mesh" hidden></div><div id="system-frames" hidden></div><div id="network-manager" hidden></div><div id="system-body"></div></div></div>`;
+   ['account','账号与节点'],['panel','面板访问'],['interfaces','接口'],['tun','TUN / TAP'],['topology','网络拓扑'],['mesh','Mesh 组网'],['frames','二层网络'],['routes','路由策略'],['dns','DNS'],['domains','域名路由'],['firewall','防火墙'],['modules','扩展模块']
+  ],'data-system-tab')}<div id="system-content" class="subpage-content" role="tabpanel"><p id="system-error" class="form-error" role="alert"></p><div id="system-account" hidden></div><div id="system-panel" hidden></div><div id="system-topology" hidden></div><div id="system-mesh" hidden></div><div id="system-frames" hidden></div><div id="network-manager" hidden></div><div id="system-body"></div></div></div>`;
   selectNavigation=SectionNavigation.bind(container.querySelector('[data-subpage-nav]'));
+  account.mount(container.querySelector('#system-account'),request);
   panel.mount(container.querySelector('#system-panel'),request);
  topology.mount(container.querySelector('#system-topology'),request);
   mesh.mount(container.querySelector('#system-mesh'),request);
@@ -25,7 +27,7 @@ window.SystemManagement=(()=>{
  function routes(result){if(!result?.available)return unavailable(result);return table(['目标','下一跳','接口','表 / Metric'],(result.data||[]).map(r=>`<tr><td class="mono">${esc(r.dst||'default')}</td><td class="mono">${esc(r.gateway||r.nexthops?.map(n=>(n.gateway||'直连')+' '+(n.dev||'')).join(' / ')||r.type||'直连')}</td><td>${esc(r.dev||'—')}</td><td>${esc(r.table||'main')} / ${esc(r.metric??'—')}</td></tr>`));}
  function rules(result){if(!result?.available)return unavailable(result);return table(['优先级','源 → 目标','表'],(result.data||[]).map(r=>`<tr><td>${esc(r.priority??'—')}</td><td class="mono">${esc(r.src||'all')} → ${esc(r.dst||'all')}</td><td>${esc(r.table||r.action||'—')}</td></tr>`));}
  function paint(){if(!mounted)return;selectNavigation(tab);const body=q('#system-body'),s=snapshot;
-  for(const key of ['panel','topology','mesh','frames'])q('#system-'+key).hidden=tab!==key;
+  for(const key of ['account','panel','topology','mesh','frames'])q('#system-'+key).hidden=tab!==key;
   const networkSection={tun:'interfaces',routes:'routes',dns:'dns',domains:'domains',firewall:'firewall'}[tab];
   q('#network-manager').hidden=!networkSection;if(networkSection)network.setSection(networkSection);
   const systemView=['interfaces','tun','routes','firewall','modules'].includes(tab);
