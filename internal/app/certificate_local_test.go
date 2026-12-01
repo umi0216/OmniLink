@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"io"
@@ -174,9 +175,19 @@ func TestPanelHotTLSIdentityIsolationAndRollback(t *testing.T) {
 	if c.ConnectionState().PeerCertificates[0].SerialNumber.Int64() != 10 {
 		t.Fatal("browser certificate mismatch")
 	}
-	stable := dial([]string{security.IdentityALPN})
+	stable := dial([]string{security.IdentityALPN, "http/1.1"})
 	if stable.ConnectionState().PeerCertificates[0].SerialNumber.Int64() != 90 {
 		t.Fatal("identity changed with browser certificate")
+	}
+	if stable.ConnectionState().NegotiatedProtocol != "http/1.1" {
+		t.Fatal("identity hint negotiated as a new HTTP protocol")
+	}
+	if _, e := io.WriteString(stable, "GET /node-api/test HTTP/1.1\r\nHost: panel.example.com\r\nConnection: close\r\n\r\n"); e != nil {
+		t.Fatal(e)
+	}
+	body, e := io.ReadAll(stable)
+	if e != nil || !bytes.Contains(body, []byte("200 OK")) {
+		t.Fatal("identity HTTP failed after TLS handshake", e, string(body))
 	}
 	stable.Close()
 	if e := m.certs.store.Update(func(d *certificates.Disk) error { d.Entries[0].Material = two; d.Entries[0].Generation++; return nil }); e != nil {
@@ -340,5 +351,80 @@ func TestCertificateStoreFailureDoesNotDisableNode(t *testing.T) {
 	got, e := restored.panelTLS(*identity).GetCertificate(&tls.ClientHelloInfo{ServerName: "panel.example.com"})
 	if e != nil || got.Leaf.SerialNumber.Int64() != 1 {
 		t.Fatal("identity fallback unavailable", e)
+	}
+}
+
+func TestCertificateControlFailureMatrix(t *testing.T) {
+	_, gateways, _, stop := replicatedCoordinators(t)
+	for _, g := range gateways {
+		g.config.ResourceContracts = true
+	}
+	owner, consumer := managerFixture(t), managerFixture(t)
+	a, grant, v := tlsAuthority(t, owner, consumer)
+	v.Network = "authority-fault-network"
+	a.Ref.Network = v.Network
+	grant.Ref.Network = v.Network
+	grant.Asset = a.Ref
+	v.TLSAssets[0] = a
+	v.TLSGrants[0] = grant
+	if e := gateways[0].store.update(func(d *DiskState) error {
+		d.Resources = v
+		d.Nodes = []EnrolledNode{{ID: a.Owner, Name: "owner", PublicKey: base64.RawURLEncoding.EncodeToString(a.OwnerKey), Token: security.RandomID()}, {ID: grant.Consumer, Name: "consumer", PublicKey: base64.RawURLEncoding.EncodeToString(grant.ConsumerKey), Token: testToken}}
+		return nil
+	}); e != nil {
+		t.Fatal(e)
+	}
+	owner.acceptResourceView(v, time.Now().Add(time.Minute))
+	gateways[0].local = owner
+	_ = owner.certs.store.Update(func(d *certificates.Disk) error {
+		d.Entries = []certificates.Entry{{ID: a.Ref.ID, Name: a.Name, Domains: a.Domains, Source: certificates.Source{Kind: "import"}, Material: tlsMaterial(t, a.Domains[0], 1), Published: &a.Ref, Generation: 1}}
+		return nil
+	})
+	request := func() int {
+		t.Helper()
+		req := certificates.Request{Grant: grant.Ref, Consumer: grant.Consumer, Usage: "panel", Domain: a.Domains[0]}
+		_, e := req.Sign(consumer.certificateIdentity())
+		if e != nil {
+			t.Fatal(e)
+		}
+		r := call(gateways[0].ConsoleHandler(), "POST", "/node-api/certificates/transfer/"+a.Owner, req, map[string]string{"Authorization": "Bearer " + testToken, "X-Node-ID": grant.Consumer})
+		return r.Code
+	}
+	if code := request(); code != 200 {
+		t.Fatal("initial transfer", code)
+	}
+	var leader *Gateway
+	for _, g := range gateways {
+		if g.cluster.Quorum() == nil {
+			leader = g
+		}
+	}
+	if leader == nil {
+		t.Fatal("missing leader")
+	}
+	target := "c"
+	if leader.cluster.Configuration().ID == target {
+		target = "b"
+	}
+	if e := leader.cluster.Transfer(target); e != nil {
+		t.Fatal(e)
+	}
+	if code := request(); code != 200 {
+		t.Fatal("leader transfer blocked TLS material", code)
+	}
+	stop(1)
+	stop(2)
+	waitFor(t, func() bool { return gateways[0].cluster.Quorum() != nil })
+	if code := request(); code != 200 {
+		t.Fatal("minority blocked authorized material", code)
+	}
+	cookie, csrf := login(t, gateways[0])
+	r := call(gateways[0].ConsoleHandler(), "POST", "/api/resources/certificates/grants", certificateGrantRequest{ID: security.RandomID(), Asset: a.Ref, Consumer: grant.Consumer, Domains: a.Domains, Usages: []string{"panel"}, SharePrivateKey: true, ExpiresAt: time.Now().Add(time.Hour)}, map[string]string{"Cookie": cookie, "X-CSRF-Token": csrf})
+	if r.Code < 400 {
+		t.Fatal("minority accepted authority write", r.Code)
+	}
+	owner.bindings.lease.Revoke()
+	if code := request(); code != 403 {
+		t.Fatal("expired authorization cache accepted", code)
 	}
 }

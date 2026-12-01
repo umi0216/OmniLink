@@ -98,7 +98,7 @@ func (m *ClientManager) certificateTransfer(w http.ResponseWriter, r *http.Reque
 	payload := certificatePayload{Asset: a.Ref, Generation: entry.Generation}
 	if a.Kind == "bundle" {
 		_, info, e := entry.Material.Parse(time.Now())
-		if e != nil || len(info.Domains) != len(a.Domains) || !certificates.Within(a.Domains, info.Domains) {
+		if e != nil || len(info.Domains) != len(a.Domains) || (!certificates.Within(a.Domains, info.Domains) || !certificates.Within(info.Domains, a.Domains)) {
 			httpx.Error(w, 409, errors.New("owner certificate invalid"))
 			return
 		}
@@ -239,7 +239,7 @@ func (m *ClientManager) refreshCertificates(ctx context.Context) {
 				}
 				_, next, err := payload.Material.Parse(time.Now())
 				e = err
-				if e == nil && (!certificates.Within(next.Domains, []string{item.Selection.Domain}) || !certificates.Within(a.Domains, next.Domains) || a.Kind == "bundle" && len(next.Domains) != len(a.Domains) || a.Kind == "issuer" && (len(next.Domains) != 1 || next.Domains[0] != item.Selection.Domain)) {
+				if e == nil && (!certificates.Within(next.Domains, []string{item.Selection.Domain}) || !certificates.Within(a.Domains, next.Domains) || a.Kind == "bundle" && (len(next.Domains) != len(a.Domains) || !certificates.Within(next.Domains, a.Domains)) || a.Kind == "issuer" && (len(next.Domains) != 1 || next.Domains[0] != item.Selection.Domain)) {
 					e = errors.New("certificate names exceed authorization")
 				}
 				if e == nil && a.Kind == "bundle" && (payload.Generation < item.Generation || payload.Generation == item.Generation && info.Version != "" && next.Version != info.Version) {

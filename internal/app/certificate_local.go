@@ -137,7 +137,7 @@ func (m *ClientManager) selectCertificate(s certificates.Selection) (*tls.Certif
 	return nil, certificates.Info{}, errors.New("没有已授权且匹配域名的有效证书")
 }
 func (m *ClientManager) panelTLS(identity tls.Certificate) *tls.Config {
-	return &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{security.IdentityALPN, "http/1.1"}, GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	return &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}, GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
 		if slices.Contains(h.SupportedProtos, security.IdentityALPN) || m.certs == nil {
 			return &identity, nil
 		}
@@ -157,7 +157,7 @@ func (m *ClientManager) panelGuard(next http.Handler) http.Handler {
 			if h, _, e := net.SplitHostPort(host); e == nil {
 				host = h
 			}
-			if p.Enabled && strings.EqualFold(host, p.Domain) && !(r.TLS != nil && r.TLS.NegotiatedProtocol == security.IdentityALPN && (strings.HasPrefix(r.URL.Path, "/node-api/") || strings.HasPrefix(r.URL.Path, "/internal/omnilink/") || r.URL.Path == "/cluster/transport")) {
+			if p.Enabled && strings.EqualFold(host, p.Domain) && !(strings.HasPrefix(r.URL.Path, "/node-api/") || strings.HasPrefix(r.URL.Path, "/internal/omnilink/") || r.URL.Path == "/cluster/transport") {
 				if _, _, e := m.selectCertificate(certificates.Selection{Asset: p.Asset, Domain: p.Domain, Usage: "panel"}); e != nil {
 					httpx.Error(w, 503, e)
 					return
@@ -351,6 +351,10 @@ func (m *ClientManager) certificatesAPI(w http.ResponseWriter, r *http.Request) 
 		m.receiveCertificateAPI(w, r)
 		return
 	}
+	if id != "" && !dnsJobPattern.MatchString(id) {
+		httpx.Error(w, 400, errors.New("invalid local certificate ID"))
+		return
+	}
 	var in struct {
 		Name     string                `json:"name"`
 		Material certificates.Material `json:"material"`
@@ -380,6 +384,17 @@ func (m *ClientManager) certificatesAPI(w http.ResponseWriter, r *http.Request) 
 		if !certificates.DomainsValid(in.Domains) || !certificates.ValidDomain(in.Source.Zone) || in.Source.Email == "" {
 			httpx.Error(w, 400, errors.New("issuer requires domains, DNS zone and ACME email"))
 			return
+		}
+		if strings.HasPrefix(in.Source.Zone, "*.") {
+			httpx.Error(w, 400, errors.New("DNS 区域不能使用通配符"))
+			return
+		}
+		for _, domain := range in.Domains {
+			base := strings.TrimPrefix(domain, "*.")
+			if base != in.Source.Zone && !strings.HasSuffix(base, "."+in.Source.Zone) {
+				httpx.Error(w, 400, errors.New("域名范围不属于 DNS 区域"))
+				return
+			}
 		}
 		in.Material = certificates.Material{}
 	} else {

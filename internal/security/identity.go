@@ -16,6 +16,8 @@ import (
 	"stunturn/internal/httpx"
 )
 
+// IdentityALPN is an offered certificate-selection hint. Servers negotiate
+// http/1.1, not this hint; node HTTP endpoints retain their own authentication.
 const IdentityALPN = "omnilink-identity-v1"
 
 func RandomID() string { return hex.EncodeToString(RandomBytes(24)) }
