@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -33,7 +34,7 @@ func TestHostDHCPSystemdNamespace(t *testing.T) {
 	}
 	ctx := context.Background()
 	ip, _ := exec.LookPath("ip")
-	l := &Linux{uid: 1000, ip: ip}
+	l := &Linux{uid: 1000, ip: ip, hostNamespacePath: "/proc/" + strconv.Itoa(os.Getpid()) + "/ns/net"}
 	if e := l.EnableKernelGuard(); e != nil {
 		t.Fatal(e)
 	}
@@ -209,4 +210,16 @@ func hostDHCPExchange(t *testing.T, fd int, source, destination string, mac net.
 	}
 	t.Fatalf("DHCP response %d not received", want)
 	return nil
+}
+
+// Read-only acceptance under the production helper capability bounding set.
+func TestHostDHCPNamespaceDiscovery(t *testing.T) {
+	if os.Getenv("OMNILINK_DHCP_NAMESPACE_QA") != "1" {
+		t.Skip("explicit host-namespace discovery acceptance")
+	}
+	l := &Linux{}
+	path, e := l.hostDHCPNamespace(context.Background())
+	if e != nil || path != "/proc/1/ns/net" {
+		t.Fatalf("namespace discovery: %s %v", path, e)
+	}
 }

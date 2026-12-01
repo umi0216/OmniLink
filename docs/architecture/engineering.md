@@ -42,6 +42,7 @@ internal/
   security/             身份辅助、随机令牌、固定证书校验、单调有界期限
   storage/              原子 JSON 持久化
   httpx/                HTTP 编解码与连接配置
+  observability/        有界本地日志、HTTP 访问记录和运行消息
   webui/static/
     console/            控制台页面和业务脚本
     node/               节点面板
@@ -86,7 +87,7 @@ flowchart TD
     APP --> ACCESS[access]
     APP --> OPS[operations]
     APP --> UI[webui]
-    APP --> BASE[model / security / storage / httpx / transport]
+    APP --> BASE[model / security / storage / httpx / transport / observability]
     CLUSTER --> BASE
     CONTROL --> BASE
     INGRESS --> BASE

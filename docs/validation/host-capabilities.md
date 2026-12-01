@@ -8,6 +8,7 @@
 | `TestHostNamespaceOwnershipAndRollback` | 私有 namespace 内 VLAN 创建、确认、父设备替换、外部地址保留、超时撤回、创建中断恢复、其他 nft 表不变 |
 | `TestHostVLANFilterAndNATTraffic` | 实际 VLAN 报文的允许/拒绝；Masquerade、SNAT、DNAT 地址/端口转换；精确连接映射清理 |
 | `TestHostDHCPSystemdNamespace` | 隔离 systemd DHCP DORA、静态租约、网关/DNS、租约持久化、助手重开账本、撤回清理 |
+| `TestHostDHCPNamespaceDiscovery` | 受限助手权限下核对 systemd 默认网络 namespace，避免助手重启使 DHCP 重启路径失效 |
 | `TestHostManagementBoundaryAndLogAuthentication` | 日志登录保护、翻译接口 CSRF、拒绝命令和混合资源越界 |
 | `internal/observability` | 日志脱敏、分页、轮转、重开、并发、写盘失败、HTTP 记录 |
 | `host-capabilities-qa.mjs` | 真实 DOM 中的预览失效、迟到响应、应用/确认/撤回、NAT/DHCP 提交、规则导入导出、日志分页导出、键盘与手机视图 |

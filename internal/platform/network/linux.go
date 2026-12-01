@@ -26,9 +26,10 @@ import (
 // explicit destination rules, with optional owned-interface kernel guards.
 // No shell, sysctl, user firewall, DNS or main-table writes.
 type Linux struct {
-	hostNetworks  bool
-	hostDirectory string
-	dnsmasq       string
+	hostNamespacePath string // internal isolated-test override; never supplied by API
+	hostNetworks      bool
+	hostDirectory     string
+	dnsmasq           string
 
 	uid         int
 	ip          string

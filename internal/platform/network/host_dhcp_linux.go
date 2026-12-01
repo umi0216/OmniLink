@@ -105,19 +105,9 @@ func (l *Linux) startHostDHCP(ctx context.Context, s HostSpec, token string) err
 	if closeErr != nil {
 		return closeErr
 	}
-	// On the host use PID 1's stable namespace path, so dnsmasq can restart
-	// after the helper process is replaced. Isolated QA stays in its own namespace.
-	namespace := "/proc/" + strconv.Itoa(os.Getpid()) + "/ns/net"
-	own, e := os.Readlink(namespace)
+	namespace, e := l.hostDHCPNamespace(ctx)
 	if e != nil {
 		return e
-	}
-	init, e := os.Readlink("/proc/1/ns/net")
-	if e != nil {
-		return e
-	}
-	if own == init {
-		namespace = "/proc/1/ns/net"
 	}
 	if _, e = hostCommand(ctx, l.dnsmasq, "--test", "--conf-file="+config); e != nil {
 		return e
@@ -136,6 +126,33 @@ func (l *Linux) startHostDHCP(ctx context.Context, s HostSpec, token string) err
 	case <-time.After(300 * time.Millisecond):
 	}
 	return l.inspectHostDHCP(ctx, s, token, true)
+}
+
+// The hardened helper cannot read PID 1's namespace symlink. Ask a fixed,
+// unprivileged systemd probe to identify the manager's default network namespace
+// and compare it to our own. No CAP_SYS_PTRACE or CAP_SYS_ADMIN is added. Only
+// the stable host namespace is supported for production DHCP; never silently
+// start it in a different namespace. The internal override is for isolated QA.
+func (l *Linux) hostDHCPNamespace(ctx context.Context) (string, error) {
+	if l.hostNamespacePath != "" {
+		return l.hostNamespacePath, nil
+	}
+	own, e := os.Readlink("/proc/self/ns/net")
+	if e != nil {
+		return "", e
+	}
+	readlink, e := exec.LookPath("readlink")
+	if e != nil {
+		return "", e
+	}
+	host, e := hostCommand(ctx, "systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--property=NoNewPrivileges=yes", "--property=CapabilityBoundingSet=", "--", readlink, "/proc/self/ns/net")
+	if e != nil {
+		return "", e
+	}
+	if host != own {
+		return "", errors.New("DHCP requires the helper to run in the host network namespace")
+	}
+	return "/proc/1/ns/net", nil
 }
 func (l *Linux) inspectHostDHCP(ctx context.Context, s HostSpec, token string, complete bool) error {
 	present, e := l.hostDHCPPresent(ctx, token)

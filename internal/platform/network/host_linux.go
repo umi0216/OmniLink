@@ -200,6 +200,11 @@ func (l *Linux) checkHost(ctx context.Context, r Request) error {
 		return e
 	}
 	s, _ := spec[HostSpec](r.Resources[0])
+	if s.DHCP != nil {
+		if _, e := l.hostDHCPNamespace(ctx); e != nil {
+			return e
+		}
+	}
 	if e := checkHostParent(s); e != nil {
 		return e
 	}

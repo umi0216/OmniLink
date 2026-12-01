@@ -4,7 +4,7 @@
 
 普通节点进程继续使用服务账号；网络资源由独立 root 助手管理。在助手配置中开启 `allow_kernel_guard` 和 `allow_host_networks`，使用同版二进制重启助手。依赖 Linux、`ip`、`nft`；DHCP 另需 systemd 与 `dnsmasq`。Debian/Ubuntu 可安装 `dnsmasq-base`，不需要启动系统全局 dnsmasq 服务。其他发行版安装提供该可执行文件的包并保留原有服务。
 
-未满足依赖时面板显示实际不可用状态。配置中 `service_uid`、`service_gid` 仍必须是本机真实服务账号，安装流程见[网络助手](network-manager.md)。
+DHCP 助手需运行在宿主网络 namespace；额外隔离 namespace 的生产助手会明确拒绝，不能把服务悄悄启动到另一个网络。未满足依赖时面板显示实际不可用状态。配置中 `service_uid`、`service_gid` 仍必须是本机真实服务账号，安装流程见[网络助手](network-manager.md)。
 
 ## VLAN、地址与区域
 
