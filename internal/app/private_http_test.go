@@ -493,3 +493,58 @@ func TestPrivateHTTPCertificateSelectionAndRevocation(t *testing.T) {
 		t.Fatal("revoked certificate served private request")
 	}
 }
+
+func TestPrivateHTTPWeightedBackendsIndependentServices(t *testing.T) {
+	backends := []*httptest.Server{}
+	for _, name := range []string{"one", "two"} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, name) }))
+		defer s.Close()
+		backends = append(backends, s)
+	}
+	m := managerFixture(t)
+	m.identity.NodeID = "provider"
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	clients := []*http.Client{}
+	for i := 0; i < 2; i++ {
+		s, b := privateFixture(t, strings.TrimPrefix(backends[0].URL, "http://"))
+		local := s.Services[0].Local
+		local.ID = fmt.Sprintf("service-%d", i)
+		local.Target = model.PrivateHTTPTarget(local.ID)
+		local.HTTP.Backends = append(local.HTTP.Backends, model.HTTPBackend{Target: strings.TrimPrefix(backends[1].URL, "http://"), Scheme: "http", Weight: 2})
+		def, e := publishedDefinition(s.Network, "provider", local)
+		if e != nil {
+			t.Fatal(e)
+		}
+		s.Services = []publishedService{{Definition: def, Local: local}}
+		s.Grants[0].Service = def.Ref
+		rule, e := resourceRule(resourceViewFor(s, b.Consumer), b)
+		if e != nil {
+			t.Fatal(e)
+		}
+		m.peering.services = append(m.peering.services, local)
+		m.peering.rules[rule.ID] = rule
+		tr := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return m.dialPeerTarget(ctx, rule, local.Target)
+		}}
+		defer tr.CloseIdleConnections()
+		clients = append(clients, &http.Client{Transport: tr, Timeout: 2 * time.Second})
+	}
+	counts := []map[string]int{{}, {}}
+	for round := 0; round < 12; round++ {
+		for i, client := range clients {
+			r, e := client.Get("http://private.test/app/test")
+			if e != nil {
+				t.Fatal(e)
+			}
+			b, _ := io.ReadAll(r.Body)
+			r.Body.Close()
+			counts[i][string(b)]++
+		}
+	}
+	for i, count := range counts {
+		if count["one"] != 4 || count["two"] != 8 {
+			t.Fatal("cross-service traffic distorted weights", i, count)
+		}
+	}
+}

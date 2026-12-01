@@ -19,7 +19,18 @@ import (
 
 const privateHTTPFeature = "private-http-v1"
 
-var privateHTTPSequence atomic.Uint64
+func (m *ClientManager) privateHTTPSequence(service string) *atomic.Uint64 {
+	p := m.peering
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.httpSequences == nil {
+		p.httpSequences = map[string]*atomic.Uint64{}
+	}
+	if p.httpSequences[service] == nil {
+		p.httpSequences[service] = &atomic.Uint64{}
+	}
+	return p.httpSequences[service]
+}
 
 // A private HTTP executor consumes an authenticated stream. It never binds an
 // OS port: possession of a route or a spoofed source header is not membership.
@@ -42,6 +53,7 @@ func (m *ClientManager) dialFixedTarget(lifetime, setup context.Context, rule Pe
 		}
 		certificate = c
 	}
+	sequence := m.privateHTTPSequence(rule.Service)
 	client, server := net.Pipe()
 	listener := &privateHTTPListener{conn: &privateHTTPConn{Conn: server, done: make(chan struct{})}}
 	transport := &http.Transport{Proxy: nil, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -80,7 +92,7 @@ func (m *ClientManager) dialFixedTarget(lifetime, setup context.Context, rule Pe
 		for _, b := range policy.Backends {
 			total += b.Weight
 		}
-		pick := int(privateHTTPSequence.Add(1)-1) % total
+		pick := int(sequence.Add(1)-1) % total
 		backend := policy.Backends[0]
 		for _, b := range policy.Backends {
 			if pick < b.Weight {

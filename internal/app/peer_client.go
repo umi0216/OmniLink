@@ -34,15 +34,16 @@ import (
 )
 
 type peerClient struct {
-	budgets   map[string]*budget.Pool
-	rules     map[string]PeerRule
-	leases    map[string]*authorization.Lease
-	leaseMode bool
-	mu        sync.Mutex
-	file      string
-	services  []TCPService
-	statuses  map[string]PeerStatus
-	wake      chan struct{}
+	httpSequences map[string]*atomic.Uint64
+	budgets       map[string]*budget.Pool
+	rules         map[string]PeerRule
+	leases        map[string]*authorization.Lease
+	leaseMode     bool
+	mu            sync.Mutex
+	file          string
+	services      []TCPService
+	statuses      map[string]PeerStatus
+	wake          chan struct{}
 }
 
 func newPeerClient(file string) (*peerClient, error) {
@@ -131,6 +132,7 @@ func (m *ClientManager) localServices(w http.ResponseWriter, r *http.Request) {
 	p.services = next
 	if r.Method == "DELETE" {
 		delete(p.budgets, r.PathValue("id"))
+		delete(p.httpSequences, r.PathValue("id"))
 	}
 	select {
 	case p.wake <- struct{}{}:
