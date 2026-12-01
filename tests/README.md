@@ -19,3 +19,5 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/.local/browsers" node tests/browser/workspace-qa.
 ```
 
 它不能替代后端鉴权测试或真实业务链路验收。
+
+`node tests/browser/system-navigation-qa.mjs` 验证系统分类互斥显示、只读路由表折叠、刷新保留分类，以及键盘和手机导航；子控制器使用无副作用的本地夹具。`node tests/browser/network-manager-qa.mjs` 同时覆盖分类筛选后的原始事务标识，以及 DNS 接管记录的撤回入口。

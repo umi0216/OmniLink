@@ -96,6 +96,21 @@ try{
  await page.getByRole('button',{name:'＋ 路由策略',exact:true}).click();await page.getByLabel('目标 IP / 网段 1',{exact:true}).fill('8.8.8.8');assert.equal(await page.locator('[data-route-family]').innerText(),'IPv4');await page.getByRole('button',{name:'关闭网络配置'}).click();
  await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'＋ 配置',exact:true}).click();await page.getByRole('checkbox',{name:/内核守卫/}).scrollIntoViewIfNeeded();await page.screenshot({path:fileURLToPath(new URL('.local/screenshots/network-manager-mobile.png',root)),fullPage:true,animations:'disabled'});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'mobile page overflow');
- await page.getByRole('button',{name:'关闭网络配置'}).click();await page.evaluate(async()=>{netStatus={available:false,transactions:[]};await panel.refresh();});assert.equal(await page.getByRole('button',{name:'＋ 配置',exact:true}).isDisabled(),true);
+ await page.getByRole('button',{name:'关闭网络配置'}).click();
+ // Filtering the view must keep the original transaction identity for actions.
+ await page.evaluate(async()=>{netStatus={available:true,transactions:[
+  {owner:{network:'n',node:'B',binding:'dns-only'},transaction:'dns-token',phase:'confirmed',owned:[{kind:'dns',spec:{}}]},
+  {owner:{network:'n',node:'B',binding:'route-only'},transaction:'route-token',phase:'confirmed',owned:[{kind:'route',spec:{destination:'198.18.0.0/24'}}]},
+  {owner:{network:'n',node:'B',binding:'interface-only'},transaction:'interface-token',phase:'confirmed',owned:[{kind:'tun',spec:{name:'ol-separate'}}]}
+ ]};await panel.refresh();panel.setSection('interfaces')});
+ assert.equal(await page.locator('[data-dns-management]').isVisible(),false);assert.equal(await page.locator('[data-domain-management]').isVisible(),false);
+ assert.equal(await page.locator('[data-net-list] tbody tr').count(),1);assert.match(await page.locator('[data-net-list]').innerText(),/ol-separate/);
+ await page.locator('[data-net-recover]').click();assert.equal(await page.evaluate(()=>calls.findLast(c=>c.path==='/network/recover').body.transaction),'interface-token');
+ await page.evaluate(()=>panel.setSection('dns'));assert.equal(await page.locator('[data-network-overview]').isVisible(),false);assert.equal(await page.locator('[data-dns-management]').isVisible(),true);assert.equal(await page.locator('[data-domain-management]').isVisible(),false);
+ await page.evaluate(async()=>{netStatus.transactions=[{owner:{network:'n',node:'B',binding:'dns-only'},transaction:'dns-token',phase:'confirmed',owned:[{kind:'dns',spec:{}}]},{owner:{network:'n',node:'B',binding:'route-only'},transaction:'route-token',phase:'confirmed',owned:[{kind:'route',spec:{}}]}];await panel.refresh()});
+ assert.equal(await page.locator('[data-network-overview]').isVisible(),true);assert.equal(await page.locator('[data-net-list] tbody tr').count(),1);assert.match(await page.locator('[data-net-list]').innerText(),/dns-only/);await page.locator('[data-net-recover]').click();assert.equal(await page.evaluate(()=>calls.findLast(c=>c.path==='/network/recover').body.transaction),'dns-token');
+ await page.evaluate(()=>panel.setSection('domains'));assert.equal(await page.locator('[data-dns-management]').isVisible(),false);assert.equal(await page.locator('[data-domain-management]').isVisible(),true);
+ await page.evaluate(()=>panel.setSection('all'));
+ await page.evaluate(async()=>{netStatus={available:false,transactions:[]};await panel.refresh();});assert.equal(await page.getByRole('button',{name:'＋ 配置',exact:true}).isDisabled(),true);
  assert.deepEqual(errors,[]);console.log('network-manager browser flow passed');
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

@@ -1,0 +1,23 @@
+.subpage-layout{display:grid;grid-template-columns:168px minmax(0,1fr);gap:26px;align-items:start}
+.subpage-content{min-width:0}
+.subpage-content>[hidden],.subpage-content [data-network-overview][hidden]{display:none!important}
+.subpage-nav{position:sticky;top:24px;min-width:0}
+.subpage-nav .vertical-tabs{display:flex;flex-direction:column;gap:5px;padding:0 12px 0 0;margin:0;border:0;border-right:1px solid var(--line,#e1eae7);overflow-x:hidden;overflow-y:auto;max-height:calc(100vh - 80px)}
+.subpage-nav .vertical-tabs button{display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left;width:100%;min-height:42px;padding:11px 12px;border:0;border-radius:8px;background:transparent;color:var(--muted,#647a77);font:inherit;font-size:13px;line-height:1.4;white-space:normal;cursor:pointer;transition:background .15s,color .15s}
+.subpage-nav .vertical-tabs button:hover{background:#eaf2ee;color:var(--ink,#193e36)}
+.subpage-nav .vertical-tabs button.selected{background:var(--teal-light,#e1f0e9);color:var(--teal,#087f70);font-weight:600;box-shadow:inset 3px 0 var(--teal,#087f70)}
+.subpage-nav .vertical-tabs button:focus-visible,.subpage-toggle:focus-visible{outline:2px solid var(--teal,#087f70);outline-offset:-2px}
+.subpage-nav small{font-size:10px;font-weight:400;color:var(--muted,#647a77)}
+.subpage-toggle{display:none}
+.subpage-content>.card:first-child{margin-top:0}
+.subpage-content .service-grid{grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr))}
+@media(max-width:1100px) and (min-width:761px){.subpage-layout{grid-template-columns:140px minmax(0,1fr);gap:18px}.subpage-nav .vertical-tabs button{padding:10px}}
+@media(max-width:760px){
+ .subpage-layout{grid-template-columns:minmax(0,1fr);gap:18px}
+ .subpage-nav{position:relative;top:auto;background:#fff;border:1px solid var(--line,#e1eae7);border-radius:10px;overflow:hidden}
+ .subpage-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:14px 16px;border:0;background:#fff;color:var(--teal,#087f70);font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+ .subpage-nav .vertical-tabs{display:none;border:0;margin:0;padding:0 8px 8px;max-height:55vh}
+ .subpage-nav.expanded .vertical-tabs{display:flex}
+ .subpage-nav .vertical-tabs button{min-height:44px}
+ .subpage-content .service-grid{grid-template-columns:minmax(0,1fr)}
+}
