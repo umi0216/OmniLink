@@ -23,6 +23,7 @@ import (
 )
 
 type Backend struct {
+	Target       string `json:"target,omitempty"`
 	Peer         string `json:"peer,omitempty"`
 	LocalService string `json:"local_service,omitempty"`
 	Scheme       string `json:"scheme"`
@@ -104,7 +105,21 @@ func validateIngress(r Rule) error {
 		return errors.New("需要 1–16 个后端")
 	}
 	for _, b := range r.Backends {
-		if (b.Peer == "") == (b.LocalService == "") || (b.Scheme != "http" && b.Scheme != "https") || b.Weight < 1 || b.Weight > 100 || len(b.TLSName) > 253 {
+		count := 0
+		for _, v := range []string{b.Target, b.Peer, b.LocalService} {
+			if v != "" {
+				count++
+			}
+		}
+		if b.Target != "" {
+			h, p, e := net.SplitHostPort(b.Target)
+			ip := net.ParseIP(h)
+			n, ne := strconv.Atoi(p)
+			if e != nil || ne != nil || n < 1 || n > 65535 || ip == nil || ip.IsUnspecified() || (!ip.IsPrivate() && !ip.IsLoopback()) {
+				return errors.New("后端需要明确的内网或回环 IP:端口")
+			}
+		}
+		if count != 1 || (b.Scheme != "http" && b.Scheme != "https") || b.Weight < 1 || b.Weight > 100 || len(b.TLSName) > 253 {
 			return errors.New("请选择已授权 TCP 互访或本机服务、HTTP(S) 协议和有效权重")
 		}
 	}

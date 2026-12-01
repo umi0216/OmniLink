@@ -32,6 +32,8 @@ type resourceReceipt struct {
 	Ref  model.ResourceRef `json:"ref"`
 }
 type resourceState struct {
+	// ViewFor marks an authenticated node projection; it is never authoritative state.
+	ViewFor       string                    `json:"view_for,omitempty"`
 	TLSAssets     []certificates.Asset      `json:"tls_assets,omitempty"`
 	TLSGrants     []certificates.Grant      `json:"tls_grants,omitempty"`
 	BridgeDomains []model.BridgeDomain      `json:"bridge_domains,omitempty"`
@@ -87,6 +89,9 @@ func (s *resourceState) validate() error {
 	}
 	seen := map[model.ResourceRef]bool{}
 	for _, v := range s.Services {
+		if v.Local.HTTP != nil && s.Schema < 8 {
+			return errors.New("private HTTP requires schema 8")
+		}
 		if len(v.Local.Families) > 0 && s.Schema < 3 {
 			return errors.New("explicit service families require resource schema 3")
 		}
@@ -111,6 +116,13 @@ func (s *resourceState) validate() error {
 		service, ok := s.service(g.Service)
 		if !ok || (g.Schema != 1 && g.Schema != 2 && g.Schema != 3) || g.Ref.Network != s.Network || !validResourceRef(g.Ref) || ids[g.Ref.ID] || g.Consumer == "" || g.Provider != service.Definition.Owner || !validGrantLimits(g.Limits) {
 			return errors.New("invalid resource grant")
+		}
+		if g.Audience != "" {
+			if g.Audience != "members" || s.Schema < 8 || service.Definition.Kind != "private-http" || g.Schema != 1 || g.Scope != nil || (g.Consumer != "*" && g.Consumer != s.ViewFor) {
+				return errors.New("invalid membership grant")
+			}
+		} else if g.Consumer == "*" {
+			return errors.New("wildcard requires an explicit audience")
 		}
 		ids[g.Ref.ID] = true
 		if service.Definition.Frame != nil {
@@ -137,7 +149,7 @@ func (s *resourceState) validate() error {
 		} else if g.Schema == 2 || service.Definition.Network != nil {
 			return errors.New("source grant missing address policy")
 		}
-		if ((service.Definition.Kind == "egress" || service.Definition.Kind == "network" || service.Definition.Kind == "frame") && !serviceScopeWithin(service.Definition, g.Scope)) || (service.Definition.Kind == "port" && g.Scope != nil) {
+		if ((service.Definition.Kind == "egress" || service.Definition.Kind == "network" || service.Definition.Kind == "frame") && !serviceScopeWithin(service.Definition, g.Scope)) || (model.FixedStreamKind(service.Definition.Kind) && g.Scope != nil) {
 			return errors.New("invalid grant traffic scope")
 		}
 	}
@@ -181,6 +193,9 @@ type resourceEnvelope struct {
 }
 
 func (d DiskState) MarshalJSON() ([]byte, error) {
+	if d.Resources != nil && d.Resources.ViewFor != "" {
+		return nil, errors.New("node projection cannot be persisted as authority")
+	}
 	a := diskAlias(d)
 	if d.Resources == nil {
 		return json.Marshal(a)
@@ -217,6 +232,9 @@ func (d *DiskState) UnmarshalJSON(raw []byte) error {
 	if envelope.Schema != 2 || envelope.Resources == nil {
 		return errors.New("unsupported authority resource envelope")
 	}
+	if envelope.Resources.ViewFor != "" {
+		return errors.New("node projection is not authority")
+	}
 	if err := envelope.Resources.validate(); err != nil {
 		return err
 	}
@@ -236,6 +254,9 @@ func (d *DiskState) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 func resourceTransition(before, after *resourceState) error {
+	if after != nil && after.ViewFor != "" {
+		return errors.New("cannot promote node projection")
+	}
 	if before != nil && (after == nil || before.Network != after.Network) {
 		return errors.New("resource state cannot be downgraded or change networks")
 	}

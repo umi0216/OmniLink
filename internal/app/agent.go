@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"strings"
@@ -18,10 +19,11 @@ import (
 )
 
 type Agent struct {
-	managed    http.Handler
-	operations *operations.Node
-	config     AgentConfig
-	client     *http.Client
+	targetAllowed func(string) bool
+	managed       http.Handler
+	operations    *operations.Node
+	config        AgentConfig
+	client        *http.Client
 }
 
 func NewAgent(c AgentConfig) (*Agent, error) {
@@ -59,6 +61,17 @@ func (a *Agent) Handler() http.Handler {
 		target, err := backendTarget(r.Header.Get(targetHeader))
 		if err != nil {
 			httpx.Reply(w, 400, map[string]string{"error": "invalid target"})
+			return
+		}
+		port := target.Port()
+		if port == "" {
+			port = "80"
+			if target.Scheme == "https" {
+				port = "443"
+			}
+		}
+		if a.targetAllowed != nil && !a.targetAllowed(net.JoinHostPort(target.Hostname(), port)) {
+			httpx.Reply(w, 403, map[string]string{"error": "private binding cannot be published"})
 			return
 		}
 		host := r.Header.Get(originHostHeader)

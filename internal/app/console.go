@@ -147,6 +147,9 @@ func (g *Gateway) ConsoleHandler() http.Handler {
 	mux.HandleFunc("DELETE /api/resources/grants/{id}", protected(g.revokeResourceGrant))
 	mux.HandleFunc("POST /api/resources/services/revoke", protected(g.revokePublishedService))
 	mux.HandleFunc("POST /node-api/resources/services", g.publishService)
+	mux.HandleFunc("POST /node-api/resources/private-access", g.privateAccess)
+	mux.HandleFunc("GET /node-api/private-members", g.privateMembers)
+	mux.HandleFunc("POST /api/resources/private-http/activate", protected(g.activatePrivateHTTP))
 	mux.HandleFunc("GET /api/peers", protected(g.peerState))
 	mux.HandleFunc("GET /api/authority/requests/{id}", protected(func(w http.ResponseWriter, r *http.Request) {
 		if g.plane != nil && g.plane.active {

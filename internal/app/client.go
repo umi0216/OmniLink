@@ -409,6 +409,9 @@ func (m *ClientManager) Handler() http.Handler {
 		mux.HandleFunc(method+" /api/ingresses/{id}", protected(m.ingressAPI))
 	}
 	mux.HandleFunc("POST /api/services/{id}/publish", protected(m.publishLocalService))
+	mux.HandleFunc("PUT /api/services/{id}", protected(m.updatePrivateService))
+	mux.HandleFunc("GET /api/private-access", protected(m.privateAccessAPI))
+	mux.HandleFunc("POST /api/private-access", protected(m.privateAccessAPI))
 	mux.HandleFunc("GET /api/bindings/options", protected(m.bindingOptions))
 	mux.HandleFunc("POST /api/bindings/plan", protected(m.planBinding))
 	mux.HandleFunc("POST /api/bindings/import", protected(m.importResourceBinding))
@@ -434,7 +437,7 @@ func (m *ClientManager) Handler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		if !m.roles.Has("agent") && (stringsHasPrefix(r.URL.Path, "/api/bindings") || stringsHasPrefix(r.URL.Path, "/api/services") || stringsHasPrefix(r.URL.Path, "/api/ingresses") || r.URL.Path == "/api/join" || r.URL.Path == "/api/reconnect" || r.URL.Path == "/api/forget") {
+		if !m.roles.Has("agent") && (stringsHasPrefix(r.URL.Path, "/api/private-access") || stringsHasPrefix(r.URL.Path, "/api/bindings") || stringsHasPrefix(r.URL.Path, "/api/services") || stringsHasPrefix(r.URL.Path, "/api/ingresses") || r.URL.Path == "/api/join" || r.URL.Path == "/api/reconnect" || r.URL.Path == "/api/forget") {
 			http.NotFound(w, r)
 			return
 		}

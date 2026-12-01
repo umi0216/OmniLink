@@ -81,6 +81,9 @@ func (g *Gateway) bindExecution(p *PeerRule) error {
 	if !ok {
 		return errors.New("service unavailable")
 	}
+	if s.HTTP != nil {
+		return errors.New("private HTTP requires authoritative resource grants")
+	}
 	plan, err := serviceExecution(s, *p)
 	if err != nil {
 		return err

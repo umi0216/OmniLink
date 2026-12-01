@@ -37,7 +37,7 @@ func resourceRule(state *resourceState, b model.AccessBinding) (PeerRule, error)
 	if p.Name == "" {
 		p.Name = service.Definition.Name
 	}
-	if service.Definition.Kind == "port" {
+	if model.FixedStreamKind(service.Definition.Kind) {
 		if b.Access.Mode != "port" || b.Access.Protocol != "tcp" || b.Access.NetworkPlan != "" || len(b.Access.Adapters) != 0 || len(b.Access.Networks) != 0 || len(b.Access.Families) != 0 {
 			return p, errors.New("unsupported fixed-port access")
 		}
@@ -158,6 +158,7 @@ func (g *Gateway) runtimePeerRules() []PeerRule {
 		if !hasFeature(r, resourceFeature) || !resourceNodeKnown(d, id) {
 			continue
 		}
+		view := resourceViewFor(d.Resources, id)
 		bindings := append([]model.AccessBinding(nil), r.Bindings...)
 		sort.Slice(bindings, func(i, j int) bool { return bindings[i].Ref.ID < bindings[j].Ref.ID })
 		for _, b := range bindings {
@@ -173,12 +174,12 @@ func (g *Gateway) runtimePeerRules() []PeerRule {
 			if waiting {
 				continue
 			}
-			p, err := resourceRule(d.Resources, b)
+			p, err := resourceRule(view, b)
 			if err != nil || !resourceNodeKnown(d, p.Provider) {
 				continue
 			}
 			provider, ok := reports[p.Provider]
-			if !ok || !hasFeature(provider, resourceFeature) {
+			if !ok || !hasFeature(provider, resourceFeature) || p.ServicePolicy.HTTP != nil && (!hasFeature(provider, privateHTTPFeature) || !hasFeature(r, privateHTTPFeature)) {
 				continue
 			}
 			compatible := func(report peerReport) bool {
@@ -231,11 +232,16 @@ func (g *Gateway) reconcileResourcePairs() {
 }
 
 // Resource views are cached authorization, not a write-back copy of the control state.
+// resourceViewFor is only called for a trusted identity. Admission and current
+// membership are checked by the caller before projecting any member audience.
 func resourceViewFor(s *resourceState, node string) *resourceState {
 	if s == nil {
 		return nil
 	}
 	out := &resourceState{Schema: s.Schema, Network: s.Network}
+	if s.Schema >= 8 {
+		out.ViewFor = node
+	}
 	tlsRefs := map[string]bool{}
 	tlsOwned := map[string]bool{}
 	for _, a := range s.TLSAssets {
@@ -257,6 +263,9 @@ func resourceViewFor(s *resourceState, node string) *resourceState {
 	}
 	refs := map[model.ResourceRef]bool{}
 	for _, g := range s.Grants {
+		if g.Audience == "members" && g.Consumer == "*" && node != "" && g.Provider != node {
+			g.Consumer = node
+		}
 		if g.Provider == node || g.Consumer == node {
 			out.Grants = append(out.Grants, g)
 			refs[g.Service] = true

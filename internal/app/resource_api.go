@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const resourceVersion = 7
+const resourceVersion = 8
 
 func (p *nodePlane) resourcePeerReady(ctx context.Context, id string, minimum ...int) error {
 	if id == p.config.ID {
@@ -131,6 +131,9 @@ func (g *Gateway) publishService(w http.ResponseWriter, r *http.Request) {
 		if s == nil {
 			return errors.New("resource state missing")
 		}
+		if in.Service.HTTP != nil && s.Schema < 8 {
+			return errors.New("activate private proxy resources first")
+		}
 		if len(in.Service.Families) > 0 && s.Schema < 3 {
 			return errors.New("activate dual-stack resource schema first")
 		}
@@ -162,6 +165,18 @@ func (g *Gateway) publishService(w http.ResponseWriter, r *http.Request) {
 				return errors.New("service version revoked or belongs to another node")
 			}
 		} else {
+			if in.Service.HTTP != nil {
+				for i, v := range s.Services {
+					if v.Definition.Owner == node.ID && v.Local.ID == in.Service.ID {
+						s.Services[i].Revoked = true
+						for j := range s.Grants {
+							if s.Grants[j].Service == v.Definition.Ref {
+								s.Grants[j].Enabled = false
+							}
+						}
+					}
+				}
+			}
 			s.Services = append(s.Services, publishedService{Definition: def, Local: in.Service})
 		}
 		audit(d, "service.publish", node.ID+"/"+in.Service.ID)
@@ -183,6 +198,7 @@ func resourceNodeKnown(d DiskState, id string) bool {
 }
 
 type grantRequest struct {
+	Audience     string                     `json:"audience,omitempty"`
 	FrameSources *model.FrameAuthorization  `json:"frame_sources,omitempty"`
 	Sources      *model.SourceAuthorization `json:"sources,omitempty"`
 	ID           string                     `json:"request_id"`
@@ -199,6 +215,9 @@ func createResourceGrant(s *resourceState, in grantRequest) (model.AccessGrant, 
 	v, ok := s.service(in.Service)
 	if !ok || v.Revoked {
 		return model.AccessGrant{}, errors.New("published service unavailable")
+	}
+	if in.Audience != "" && (in.Audience != "members" || in.Consumer != "*" || s.Schema < 8 || v.Definition.Kind != "private-http") || in.Audience == "" && in.Consumer == "*" {
+		return model.AccessGrant{}, errors.New("invalid grant audience")
 	}
 	limits := in.Limits
 	if limits.Sessions == 0 && len(limits.ByPayload) == 0 {
@@ -265,7 +284,7 @@ func createResourceGrant(s *resourceState, in grantRequest) (model.AccessGrant, 
 		}
 		schema = 2
 	}
-	return model.AccessGrant{FrameSources: in.FrameSources, Sources: in.Sources, Schema: schema, Ref: ref, Service: in.Service, Provider: v.Definition.Owner, Consumer: in.Consumer, Enabled: true, Limits: limits, Scope: scope, Provenance: "published"}, nil
+	return model.AccessGrant{Audience: in.Audience, FrameSources: in.FrameSources, Sources: in.Sources, Schema: schema, Ref: ref, Service: in.Service, Provider: v.Definition.Owner, Consumer: in.Consumer, Enabled: true, Limits: limits, Scope: scope, Provenance: "published"}, nil
 }
 func (g *Gateway) grantResources(w http.ResponseWriter, r *http.Request) {
 	if err := g.resourceWrites(); err != nil {

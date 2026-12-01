@@ -69,7 +69,7 @@ func validateTCPService(s TCPService) error {
 	if _, err := model.NormalizeLegacyService("", "", s); err != nil {
 		return err
 	}
-	if s.Kind == "network" || s.Kind == "frame" {
+	if s.Kind == "network" || s.Kind == "frame" || s.Kind == "private-http" {
 		return nil
 	}
 	if s.Kind == "network-exit" {

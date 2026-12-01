@@ -2,6 +2,7 @@ package model
 
 // Service is a persisted declaration of a local service or an authorized exit.
 type Service struct {
+	HTTP     *PrivateHTTP   `json:"private_http,omitempty"`
 	Frame    *FramePolicy   `json:"frame_service,omitempty"`
 	Network  *NetworkPolicy `json:"network_service,omitempty"`
 	Families []string       `json:"families,omitempty"`

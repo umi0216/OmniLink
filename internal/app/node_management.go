@@ -70,5 +70,5 @@ func (g *Gateway) managedNode(w http.ResponseWriter, r *http.Request) {
 
 // Both HTTPS and WireGuard paths expose the same authenticated node services.
 func (m *ClientManager) localAgent(state clientIdentity) *Agent {
-	return &Agent{managed: m.managedHandler(), operations: m.operations, config: AgentConfig{NodeID: state.NodeID, Token: state.Token}, client: &http.Client{Transport: httpx.Transport()}}
+	return &Agent{targetAllowed: m.publicTargetAllowed, managed: m.managedHandler(), operations: m.operations, config: AgentConfig{NodeID: state.NodeID, Token: state.Token}, client: &http.Client{Transport: httpx.Transport()}}
 }

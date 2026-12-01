@@ -22,10 +22,13 @@ func (m *ClientManager) ingressAPI(w http.ResponseWriter, r *http.Request) {
 	m.ingresses.ServeHTTP(w, r)
 }
 func (m *ClientManager) ingressTarget(b IngressBackend) (string, bool) {
+	if b.Target != "" {
+		return b.Target, m.publicTargetAllowed(b.Target)
+	}
 	if b.LocalService != "" {
 		for _, s := range m.peerReport().Services {
 			if s.ID == b.LocalService && s.Enabled && (s.Kind == "" || s.Kind == "tcp") {
-				return s.Target, true
+				return s.Target, m.publicTargetAllowed(s.Target)
 			}
 		}
 		return "", false
@@ -40,7 +43,7 @@ func (m *ClientManager) ingressTarget(b IngressBackend) (string, bool) {
 			return "", false
 		}
 	}
-	if !ok || !rule.Enabled || (rule.Protocol != "" && rule.Protocol != "tcp") || rule.Consumer != nodeID {
+	if !ok || !rule.Enabled || (rule.Protocol != "" && rule.Protocol != "tcp") || rule.Consumer != nodeID || rule.ServicePolicy != nil && rule.ServicePolicy.HTTP != nil {
 		return "", false
 	}
 	return rule.Listen, true

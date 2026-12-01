@@ -85,6 +85,7 @@ func (m *ClientManager) localServices(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	defer func() { p.mu.Unlock(); m.ingresses.ReconcileAuthorizations() }()
 	next := append([]TCPService{}, p.services...)
+	createdID := ""
 	if r.Method == "POST" {
 		var s TCPService
 		if err := httpx.Decode(w, r, &s); err != nil {
@@ -92,6 +93,10 @@ func (m *ClientManager) localServices(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.ID = security.RandomID()
+		createdID = s.ID
+		if s.Kind == "private-http" {
+			s.Target = model.PrivateHTTPTarget(s.ID)
+		}
 		if !m.serviceEnabled(s) {
 			httpx.Error(w, 403, errors.New("本节点未启用此能力"))
 			return
@@ -131,7 +136,7 @@ func (m *ClientManager) localServices(w http.ResponseWriter, r *http.Request) {
 	case p.wake <- struct{}{}:
 	default:
 	}
-	httpx.Reply(w, 200, map[string]bool{"ok": true})
+	httpx.Reply(w, 200, map[string]any{"ok": true, "id": createdID, "services": next})
 }
 
 type peerWorker struct {
@@ -852,7 +857,7 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 					}
 					defer release()
 				}
-				outgoing, err = (&net.Dialer{}).DialContext(dial, "tcp", target)
+				outgoing, err = m.dialFixedTarget(ctx, dial, rule, target)
 				if err == nil {
 					if err = m.checkFixedService(rule, target); err != nil {
 						outgoing.Close()

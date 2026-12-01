@@ -57,6 +57,7 @@ type PortSpec struct {
 // The envelope is shared by all service types. Type-specific policy is not
 // inferred from the consumer's access mode. Unsupported specs fail closed.
 type ServiceDefinition struct {
+	HTTP    *PrivateHTTP   `json:"private_http,omitempty"`
 	Frame   *FramePolicy   `json:"frame_service,omitempty"`
 	Network *NetworkPolicy `json:"network_service,omitempty"`
 	Schema  int            `json:"schema"`
@@ -73,6 +74,7 @@ type ResourceLimits struct {
 	ByPayload map[Payload]int `json:"by_payload,omitempty"`
 }
 type AccessGrant struct {
+	Audience     string               `json:"audience,omitempty"`
 	FrameSources *FrameAuthorization  `json:"frame_sources,omitempty"`
 	Sources      *SourceAuthorization `json:"sources,omitempty"`
 	Scope        *FlowScope           `json:"scope,omitempty"`
@@ -147,7 +149,19 @@ func NormalizeLegacyService(network, owner string, s Service) (ServiceDefinition
 	if s.Kind != "network" && s.Network != nil {
 		return d, errors.New("unexpected network policy")
 	}
+	if s.Kind != "private-http" && s.HTTP != nil {
+		return d, errors.New("unexpected HTTP policy")
+	}
 	switch s.Kind {
+	case "private-http":
+		if s.HTTP == nil || s.Target != PrivateHTTPTarget(s.ID) || len(s.Hosts) > 0 || len(s.Ports) > 0 || s.Name == "" || len(s.Name) > 100 || len(s.ID) > 64 {
+			return d, errors.New("invalid private HTTP service")
+		}
+		if e := s.HTTP.Validate(); e != nil {
+			return d, e
+		}
+		d.Kind = "private-http"
+		d.HTTP = s.HTTP
 	case "frame":
 		if s.Frame == nil || s.Network != nil || s.Target != "" || len(s.Hosts) > 0 || len(s.Ports) > 0 || len(s.Families) > 0 || s.Name == "" || len(s.Name) > 100 || len(s.ID) > 64 {
 			return d, errors.New("invalid frame service")

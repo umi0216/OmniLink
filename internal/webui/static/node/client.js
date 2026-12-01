@@ -28,6 +28,7 @@ async function refresh(){
   nodeMesh.mount($('#node-mesh'),nodeResourceAPI);
  nodeFrames.mount($('#node-frames'),nodeResourceAPI);
   nodeNetwork.mount($('#node-network'),api);
+  NodeIngress.mount($('#node-ingresses'),[],api);
   nodeServices.mount($('#node-services'),{local_node:{available:true,joined:s.joined,id:s.node_id,name:s.name},nodes:[]},nodeResourceAPI);
  }catch(e){$('#client-action-error').textContent=e.message;}
 }

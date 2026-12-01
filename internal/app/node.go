@@ -64,7 +64,7 @@ func (m *ClientManager) serviceEnabled(s TCPService) bool {
 func (m *ClientManager) peerReport() peerReport {
 	r := m.peering.report()
 	r.Bindings = m.bindingReport()
-	r.Features = []string{"tcp-services-v1", "application-exit-v1", "node-ingress-v1", "network-exit-v1", executionFeature, accessFeature, resourceFeature}
+	r.Features = []string{"tcp-services-v1", "application-exit-v1", "node-ingress-v1", "network-exit-v1", executionFeature, accessFeature, resourceFeature, privateHTTPFeature}
 	for _, protocol := range []string{"tcp", "http"} {
 		_, capability, _ := connectivity.LegacyCapability(protocol)
 		r.ExecutionCapabilities = append(r.ExecutionCapabilities, capability)

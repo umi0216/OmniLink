@@ -35,13 +35,14 @@ type bindingDisk struct {
 	Receipts []bindingReceipt      `json:"receipts,omitempty"`
 }
 type bindingStore struct {
-	mu          sync.Mutex
-	migrationMu sync.Mutex
-	path        string
-	disk        bindingDisk
-	view        *resourceState
-	until       time.Time
-	lease       authorization.Lease
+	privateBindings map[string]bool
+	mu              sync.Mutex
+	migrationMu     sync.Mutex
+	path            string
+	disk            bindingDisk
+	view            *resourceState
+	until           time.Time
+	lease           authorization.Lease
 }
 
 func openBindings(path string) (*bindingStore, error) {
@@ -91,17 +92,31 @@ func (m *ClientManager) bindingReport() []model.AccessBinding {
 	return append([]model.AccessBinding(nil), m.bindings.disk.Bindings...)
 }
 func (m *ClientManager) acceptResourceView(view *resourceState, until time.Time) {
+	identity := m.snapshot()
 	if m.bindings == nil {
 		return
 	}
 	m.bindings.mu.Lock()
 	defer m.bindings.mu.Unlock()
 	now := time.Now()
-	if view == nil || view.validate() != nil || m.bindings.lease.Confirm(0, now, until, now, 10*time.Minute) != nil {
+	if view == nil || view.Schema >= 8 && view.ViewFor != identity.NodeID || view.validate() != nil || m.bindings.lease.Confirm(0, now, until, now, 10*time.Minute) != nil {
 		m.bindings.view = nil
 		m.bindings.until = time.Time{}
 		m.bindings.lease.Revoke()
 		return
+	}
+	if m.bindings.privateBindings == nil {
+		m.bindings.privateBindings = map[string]bool{}
+	}
+	for _, b := range m.bindings.disk.Bindings {
+		g, ok := view.grant(b.Grant)
+		if !ok {
+			continue
+		}
+		s, ok := view.service(g.Service)
+		if ok && s.Local.HTTP != nil {
+			m.bindings.privateBindings[b.Ref.ID] = true
+		}
 	}
 	m.bindings.view = view
 	m.bindings.until = until

@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"time"
 
+	"stunturn/internal/certificates"
 	"stunturn/internal/egress"
 	"stunturn/internal/model"
 	"stunturn/internal/transport/budget"
@@ -29,6 +30,9 @@ func (m *ClientManager) authorizedPeerService(rule PeerRule) (model.Service, err
 	for _, service := range p.services {
 		if service.ID != rule.Service || !service.Enabled || !m.serviceEnabled(service) {
 			continue
+		}
+		if service.HTTP != nil && (rule.ResourceGrant == nil || rule.ServicePolicy == nil || model.Digest(service) != model.Digest(*rule.ServicePolicy)) {
+			return model.Service{}, errors.New("private service policy changed")
 		}
 		if _, err := serviceExecution(service, rule); err != nil {
 			return model.Service{}, err
@@ -77,8 +81,12 @@ func (m *ClientManager) checkFixedService(rule PeerRule, target string) error {
 	if err != nil {
 		return err
 	}
-	if service.Target != target || (service.Kind != "" && service.Kind != "tcp") || (rule.ServicePolicy != nil && rule.ServicePolicy.Target != target) {
+	if service.Target != target || (service.Kind != "" && service.Kind != "tcp" && service.Kind != "private-http") || (rule.ServicePolicy != nil && rule.ServicePolicy.Target != target) {
 		return errors.New("fixed service target changed")
+	}
+	if service.HTTP != nil && service.HTTP.TLS {
+		_, _, err := m.selectCertificate(certificates.Selection{Asset: service.HTTP.CertificateAsset, Domain: service.HTTP.Domain, Usage: "ingress"})
+		return err
 	}
 	return nil
 }

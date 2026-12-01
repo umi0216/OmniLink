@@ -50,7 +50,7 @@ func (m *ClientManager) dialPeerTarget(ctx context.Context, p PeerRule, address 
 	}
 	setup, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	c, err := (&net.Dialer{}).DialContext(setup, "tcp", address)
+	c, err := m.dialFixedTarget(ctx, setup, p, address)
 	if err != nil {
 		release()
 		return nil, err

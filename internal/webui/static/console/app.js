@@ -28,7 +28,7 @@ const pages = {
  operations:['远程服务','远程服务','REMOTE',''],
  system:['系统管理','系统管理','SYSTEM',''],
 };
-function routePage(hash){return ({cluster:'overview',peers:'services',ingresses:'services'}[hash] || (pages[hash]?hash:'overview'));}
+function routePage(hash){return ({cluster:'overview',peers:'services',ingresses:'proxies'}[hash] || (pages[hash]?hash:'overview'));}
 const onlinePeers=()=>state.nodes.filter(n=>n.online&&n.id!==state.local_node?.id);
 let state = {nodes:[],rules:[],certificates:[],events:[],probes:{},requests:0};
 let csrf = '', page = 'overview', loaded = false, toastTimer, refreshBusy = false;
@@ -72,8 +72,9 @@ function render() {
  const p=pages[page];renderNav();
  $('#breadcrumb-title').textContent=p[0];$('#page-title').textContent=p[1];$('#page-eyebrow').textContent=p[2];$('#page-description').hidden=true;
  $('#gateway-address').textContent=state.local_node?.name||state.public_ip||'';
- $('#page-actions').innerHTML=page==='certificates'?actionButton('申请证书','new-cert','','button primary'):page==='nodes'?actionButton('添加节点','new-invite','','button primary'):page==='proxies'?actionButton('新建代理','new-proxy','','button primary'):'';
+ $('#page-actions').innerHTML=page==='certificates'?actionButton('申请证书','new-cert','','button primary'):page==='nodes'?actionButton('添加节点','new-invite','','button primary'):'';
  if(renderedPage!==page){certificateAssets.unmount();PerformanceDashboard.unmount();SystemManagement.unmount();NodeServices.unmount();NodeIngress.unmount();ClusterView.unmount();RemoteOperations.unmount();$('#content').replaceChildren();renderedPage=page;}
+ if(page==='proxies'){NodeIngress.mount($('#content'),[{id:'',name:(state.local_node?.name||'本节点')+' · 本机',online:true},...onlinePeers()],(path,opts)=>api(path.startsWith('/managed/')||path==='/peers'?path:'/local'+path,opts),{standard:()=>document.dispatchEvent(new CustomEvent('omnilink-standard-proxy')),rows:()=>state.rules.map(r=>`<tr><td>${esc(r.name)}</td><td>${entryHTML(r)}<div class="cell-sub">80 / 443${r.ip_port?' · '+r.ip_port:''}</div></td><td>${r.backends.length} 个后端 · ${r.algorithm==='least_conn'?'最少连接':'加权轮询'}</td><td>${badge(r.enabled?'启用':'停用',r.enabled?'good':'')}</td><td>${actionButton('编辑','edit-proxy',r.id)}${actionButton(r.enabled?'停用':'启用','toggle-proxy',r.id)}${actionButton('删除','delete-proxy',r.id,'text-button danger')}</td></tr>`).join('')});return;}
  if(page==='services'){NodeServices.mount($('#content'),state,api);return;}
  if(page==='operations'){RemoteOperations.mount($('#content'),onlinePeers(),api,csrf);return;}
  if(page==='overview'){PerformanceDashboard.mount($('#content'),state,api);return;}
@@ -88,6 +89,7 @@ function render() {
  if(page==='audit'){$('#log-search').value=search;filterLogs();}
 }
 function nodesPage(){const nodes=onlinePeers();return `<section class="card"><div class="card-heading"><h2>在线节点 <span class="pill outline">${nodes.length}</span></h2><span class="live-label"><i></i>实时</span></div>${nodes.length?`<div class="node-grid">${nodes.map(n=>`<button class="node-tile" data-action="node" data-id="${esc(n.id)}"><span class="node-tile-top"><span class="node-box">${icon('nodes')}</span><span class="pill good">在线</span></span><strong>${esc(n.name)}</strong><span class="mono">${esc(n.address?.replace('http://','')||n.id)}</span><span class="node-tile-bottom">${esc(n.connection||'WireGuard')}<span aria-hidden="true">↗</span></span></button>`).join('')}</div>`:empty('nodes','暂无在线节点','',actionButton('添加节点','new-invite','','button secondary small'))}</section>`;}
+document.addEventListener('omnilink-standard-proxy',()=>{const b=document.createElement('button');b.dataset.action='new-proxy';b.hidden=true;document.body.append(b);b.click();b.remove();});
 function proxiesPage() {
  const body = state.rules.length ? `<div class="table-wrap"><table><thead><tr><th>规则 / 访问入口</th><th>状态</th><th>负载均衡</th><th>后端</th><th>操作</th></tr></thead><tbody>${state.rules.map(r => {
   const healthy = r.backends.filter(b => backendHealthy(b,r)).length;

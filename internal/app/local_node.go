@@ -22,7 +22,7 @@ func (g *Gateway) localNodeAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := r.PathValue("action")
-	if !g.local.roles.Has("agent") && (action == "services" || action == "bindings" || action == "publish-service" || action == "import-binding" || action == "binding-options" || action == "binding-plan") {
+	if !g.local.roles.Has("agent") && (action == "private-access" || action == "services" || action == "bindings" || action == "publish-service" || action == "import-binding" || action == "binding-options" || action == "binding-plan") {
 		http.NotFound(w, r)
 		return
 	}
@@ -75,7 +75,16 @@ func (g *Gateway) localNodeAPI(w http.ResponseWriter, r *http.Request) {
 			g.local.bindingAPI(w, r)
 			return
 		}
+	case "private-access":
+		if r.Method == "GET" || r.Method == "POST" {
+			g.local.privateAccessAPI(w, r)
+			return
+		}
 	case "services":
+		if r.Method == "PUT" && r.PathValue("id") != "" {
+			g.local.updatePrivateService(w, r)
+			return
+		}
 		if r.Method == "GET" || r.Method == "POST" || r.Method == "DELETE" && r.PathValue("id") != "" {
 			g.local.localServices(w, r)
 			return

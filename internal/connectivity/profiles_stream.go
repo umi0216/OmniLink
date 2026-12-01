@@ -11,7 +11,7 @@ func RequiresStreamPath(profile string) bool {
 }
 
 func streamAccessCapability(s model.ServiceDefinition, a model.AccessSpec, adapt func(ExecutionCapability) ExecutionCapability) (string, Requirement, ExecutionCapability, error) {
-	if s.Enabled && s.Kind == "port" && a.Mode == "port" && a.Protocol == "tcp" && a.NetworkPlan == "" && a.DNS == nil && len(a.Networks) == 0 && len(a.Families) == 0 && len(a.Adapters) == 0 {
+	if s.Enabled && model.FixedStreamKind(s.Kind) && a.Mode == "port" && a.Protocol == "tcp" && a.NetworkPlan == "" && a.DNS == nil && len(a.Networks) == 0 && len(a.Families) == 0 && len(a.Adapters) == 0 {
 		req, c, _ := LegacyCapability("http")
 		// Target is fixed by the service. Domain support is a transport ability,
 		// never permission to select a different provider-side endpoint.
