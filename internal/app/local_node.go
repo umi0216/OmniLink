@@ -50,6 +50,9 @@ func (g *Gateway) localNodeAPI(w http.ResponseWriter, r *http.Request) {
 			g.local.meshAPI(w, r)
 			return
 		}
+	case "mesh-domains":
+		g.local.meshDomainsAPI(w, r)
+		return
 	case "publish-service":
 		if r.Method == "POST" && r.PathValue("id") != "" {
 			g.local.publishLocalService(w, r)

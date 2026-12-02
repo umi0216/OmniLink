@@ -20,6 +20,8 @@ import (
 	"stunturn/internal/httpx"
 	"stunturn/internal/mesh"
 	"stunturn/internal/model"
+	"stunturn/internal/platform/netdomain"
+	"stunturn/internal/platform/netns"
 	"stunturn/internal/platform/network"
 	"stunturn/internal/platform/tun"
 	"stunturn/internal/storage"
@@ -28,6 +30,8 @@ import (
 )
 
 type meshConfig struct {
+	Isolated         bool                      `json:"isolated,omitempty"`
+	LocalNode        string                    `json:"local_node,omitempty"`
 	ErrorFeedback    bool                      `json:"error_feedback,omitempty"`
 	Standbys         []meshStandby             `json:"standbys,omitempty"`
 	PathSelection    pathquality.Config        `json:"path_selection,omitempty"`
@@ -49,6 +53,7 @@ type meshConfig struct {
 	DNS              string                    `json:"dns,omitempty"`
 }
 type nativeMesh struct {
+	editMu         sync.Mutex
 	mu             sync.Mutex
 	file           string
 	Config         meshConfig
@@ -57,6 +62,7 @@ type nativeMesh struct {
 	error          string
 	status         string
 	dnsError       string
+	domain         *netns.Ref
 }
 
 func openNativeMesh(file string) (*nativeMesh, error) {
@@ -90,6 +96,9 @@ func (n *nativeMesh) config() meshConfig {
 	return c
 }
 func meshOwner(c meshConfig, node string) network.Owner {
+	if c.Isolated && c.LocalNode != "" {
+		node = c.LocalNode
+	}
 	return network.Owner{Network: c.Network, Node: node, Binding: "mesh-" + c.Ownership.RoutingDomain}
 }
 func meshBindingID(network, consumer string, grant model.ResourceRef) string {
@@ -99,6 +108,12 @@ func (m *ClientManager) meshService(c meshConfig) model.Service {
 	return model.Service{ID: resourceRefID(c.Network, "mesh-local", m.snapshot().NodeID+"\x00"+c.Ownership.RoutingDomain), Name: "Mesh " + c.Ownership.RoutingDomain, Kind: "network", Enabled: true, Network: &model.NetworkPolicy{Targets: c.Ownership, Networks: c.Networks, Ports: c.Ports}}
 }
 func validateMeshConfig(c meshConfig, state *resourceState, node string, now time.Time) error {
+	if c.Isolated && c.LocalNode != "" && c.LocalNode != node {
+		return errors.New("隔离网络属于之前的节点身份，请停用并重新配置")
+	}
+	if c.Isolated && (c.Forward || len(c.Attachments) != 0) {
+		return errors.New("隔离网络不隐式接管宿主接口或跨域转发")
+	}
 	if err := validateMeshStandbys(c); err != nil {
 		return err
 	}
@@ -151,10 +166,15 @@ func validateMeshConfig(c meshConfig, state *resourceState, node string, now tim
 	return validateMeshDNS(c.DNS)
 }
 func (m *ClientManager) meshAPI(w http.ResponseWriter, r *http.Request) {
+	m.meshAPIFor(w, r, m.native)
+}
+func (m *ClientManager) meshAPIFor(w http.ResponseWriter, r *http.Request, n *nativeMesh) {
 	if r.Method == "GET" {
-		n := m.native
 		n.mu.Lock()
 		view := map[string]any{"config": n.Config, "state": n.status, "error": n.error, "revision": n.activeRevision, "links": 0, "dns_error": n.dnsError}
+		if n.domain != nil {
+			view["namespace"] = *n.domain
+		}
 		if n.router != nil {
 			view["links"] = n.router.Links()
 			view["traffic"] = n.router.Metrics()
@@ -164,13 +184,30 @@ func (m *ClientManager) meshAPI(w http.ResponseWriter, r *http.Request) {
 		m.meshSessionState(view)
 		view["ipsec_available"] = m.ipsecAvailable.Load()
 		view["node_id"] = m.snapshot().NodeID
-		view["names"] = m.meshNames()
+		view["names"] = m.meshNamesFor(n.config())
 		httpx.Reply(w, 200, view)
 		return
 	}
+	n.editMu.Lock()
+	defer n.editMu.Unlock()
 	var c meshConfig
 	if err := httpx.Decode(w, r, &c); err != nil {
 		httpx.Error(w, 400, err)
+		return
+	}
+	if n != m.native {
+		owner := n.config().LocalNode
+		if owner == "" {
+			owner = m.snapshot().NodeID
+		}
+		if c.LocalNode != "" && c.LocalNode != owner {
+			httpx.Error(w, 409, errors.New("不可更换隔离网络的本机身份"))
+			return
+		}
+		c.LocalNode = owner
+	}
+	if err := m.validateMeshPlacement(n, c); err != nil {
+		httpx.Error(w, 409, err)
 		return
 	}
 	if m.config.NetworkSocket == "" || !m.roles.Has("router") {
@@ -178,6 +215,12 @@ func (m *ClientManager) meshAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.Enabled {
+		if c.Isolated {
+			if err := netdomain.Manage(r.Context(), m.config.NetworkSocket, "list", nil, nil); err != nil {
+				httpx.Error(w, 409, err)
+				return
+			}
+		}
 		needsIPsec := c.Profile == connectivity.NativeIPsecProfile
 		for _, p := range c.Standbys {
 			needsIPsec = needsIPsec || p.Profile == connectivity.NativeIPsecProfile
@@ -209,11 +252,12 @@ func (m *ClientManager) meshAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		if r.PathValue("operation") == "plan" {
 			rebuild := false
-			if err == nil {
+			pendingEnvironment := c.Isolated && n.domainRef() == nil
+			if err == nil && !pendingEnvironment {
 				var status struct {
 					Transactions []network.Status `json:"transactions"`
 				}
-				if e := m.meshHelper(r.Context(), "status", nil, &status); e != nil {
+				if e := m.meshRuntimeHelper(r.Context(), n, "status", nil, &status); e != nil {
 					httpx.Error(w, 409, e)
 					return
 				}
@@ -233,13 +277,13 @@ func (m *ClientManager) meshAPI(w http.ResponseWriter, r *http.Request) {
 				// after releasing old owned resources, before any replacement.
 				if !active {
 					var plan network.Plan
-					if e := m.meshHelper(r.Context(), "plan", req, &plan); e != nil {
+					if e := m.meshRuntimeHelper(r.Context(), n, "plan", req, &plan); e != nil {
 						httpx.Error(w, 409, e)
 						return
 					}
 				}
 			}
-			httpx.Reply(w, 200, map[string]any{"config": c, "request": req, "preview_only": true, "reconcile_required": rebuild, "waiting_for_peers": err != nil, "return_routes": meshLANReturns(req)})
+			httpx.Reply(w, 200, map[string]any{"config": c, "request": req, "preview_only": true, "reconcile_required": rebuild, "waiting_for_peers": err != nil, "network_environment_pending": pendingEnvironment, "return_routes": meshLANReturns(req)})
 			return
 		}
 	}
@@ -251,16 +295,7 @@ func (m *ClientManager) meshAPI(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 404, errors.New("unknown Mesh operation"))
 		return
 	}
-	n := m.native
-	n.mu.Lock()
-	err := storage.WriteJSON(n.file, struct {
-		Schema int        `json:"schema"`
-		Config meshConfig `json:"config"`
-	}{1, c})
-	if err == nil {
-		n.Config = c
-	}
-	n.mu.Unlock()
+	err := m.saveMeshConfig(n, c)
 	if err != nil {
 		httpx.Error(w, 500, err)
 		return
@@ -504,8 +539,8 @@ func (m *ClientManager) maintainMeshRuntime(ctx context.Context, n *nativeMesh) 
 			return nil
 		}
 		ref := network.TransactionRef{Owner: active.Owner, Transaction: active.Transaction}
-		_ = m.meshHelper(context.WithoutCancel(ctx), "lease", network.GuardLease{TransactionRef: ref}, nil)
-		if err := m.meshHelper(context.WithoutCancel(ctx), "recover", ref, nil); err != nil {
+		_ = m.meshRuntimeHelper(context.WithoutCancel(ctx), n, "lease", network.GuardLease{TransactionRef: ref}, nil)
+		if err := m.meshRuntimeHelper(context.WithoutCancel(ctx), n, "recover", ref, nil); err != nil {
 			return err
 		}
 		active = network.Status{}
@@ -516,6 +551,16 @@ func (m *ClientManager) maintainMeshRuntime(ctx context.Context, n *nativeMesh) 
 	defer tick.Stop()
 	for {
 		c := n.config()
+		// Retained intents keep their original local identity after forgetting
+		// enrollment. Discover only that exact scope for safe cleanup, never
+		// create resources under a new or missing identity.
+		if c.Isolated && n.domainRef() == nil {
+			if ref, e := m.findManagedDomain(ctx, c); e == nil && ref != nil {
+				n.mu.Lock()
+				n.domain = ref
+				n.mu.Unlock()
+			}
+		}
 		if router != nil {
 			_ = router.SetPreferences(c.RoutePreferences)
 			_ = router.SetSelection(c.PathSelection)
@@ -527,12 +572,28 @@ func (m *ClientManager) maintainMeshRuntime(ctx context.Context, n *nativeMesh) 
 		if err == nil {
 			err = m.meshBindings(c)
 		}
+		if c.Isolated && err == nil {
+			var ref *netns.Ref
+			ref, err = m.ensureMeshDomain(ctx, c)
+			if err == nil {
+				old := n.domainRef()
+				if old != nil && (ref == nil || *old != *ref) {
+					// A changed generation is issued only after proven removal or
+					// reboot. Old transaction tokens must not reach the new worker.
+					closeRouter()
+					active = network.Status{}
+				}
+				n.mu.Lock()
+				n.domain = ref
+				n.mu.Unlock()
+			}
+		}
 		// A persistent journal may outlive this process; reconcile before attaching.
 		if active.Transaction == "" {
 			var view struct {
 				Transactions []network.Status `json:"transactions"`
 			}
-			if e := m.meshHelper(ctx, "status", nil, &view); e != nil {
+			if e := m.meshRuntimeHelper(ctx, n, "status", nil, &view); e != nil {
 				err = e
 			} else {
 				for _, s := range view.Transactions {
@@ -572,21 +633,32 @@ func (m *ClientManager) maintainMeshRuntime(ctx context.Context, n *nativeMesh) 
 			}
 			if err == nil && active.Transaction == "" {
 				var p network.Plan
-				err = m.meshHelper(ctx, "plan", request, &p)
+				err = m.meshRuntimeHelper(ctx, n, "plan", request, &p)
 				if err == nil {
-					err = m.meshHelper(ctx, "apply", p, &active)
+					err = m.meshRuntimeHelper(ctx, n, "apply", p, &active)
 				}
 			}
 			if err == nil {
 				ref := network.TransactionRef{Owner: active.Owner, Transaction: active.Transaction}
-				err = m.meshHelper(ctx, "lease", network.GuardLease{TransactionRef: ref, Until: until}, nil)
+				err = m.meshRuntimeHelper(ctx, n, "lease", network.GuardLease{TransactionRef: ref, Until: until}, nil)
 				if err == nil && router == nil {
 					var dev interface {
 						ReadPacket() ([]byte, error)
 						WritePacket([]byte) error
 						Close() error
 					}
-					dev, err = tun.Open(c.Interface)
+					if c.Isolated {
+						ns := n.domainRef()
+						if ns == nil {
+							err = errors.New("隔离网络实例不可用")
+						} else {
+							setup, cancel := context.WithTimeout(ctx, 10*time.Second)
+							dev, err = (netdomain.Client{Socket: m.config.NetworkSocket, Reference: *ns, ViaManager: true}).Attach(ctx, setup, netdomain.AttachRequest{TransactionRef: ref, Interface: c.Interface})
+							cancel()
+						}
+					} else {
+						dev, err = tun.Open(c.Interface)
+					}
 					if err == nil {
 						router, err = mesh.NewWithQoS(dev, c.QoS)
 						if err == nil {
@@ -608,7 +680,10 @@ func (m *ClientManager) maintainMeshRuntime(ctx context.Context, n *nativeMesh) 
 					}
 				}
 				if err == nil && active.Phase == "pending" {
-					err = m.meshHelper(ctx, "confirm", ref, &active)
+					err = m.meshRuntimeHelper(ctx, n, "confirm", ref, &active)
+				}
+				if err == nil && c.Isolated {
+					m.meshDomainDNS(ctx, n, c, active, until)
 				}
 			}
 			if err != nil {

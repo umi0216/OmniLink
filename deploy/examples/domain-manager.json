@@ -1,0 +1,5 @@
+{
+  "socket": "/run/omnilink-domains/control.sock",
+  "state_directory": "/var/lib/omnilink-domains",
+  "confirm_seconds": 60
+}

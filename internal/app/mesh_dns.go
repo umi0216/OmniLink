@@ -59,6 +59,9 @@ func (m *ClientManager) meshNamesFor(c meshConfig) map[string][]string {
 }
 func (m *ClientManager) maintainMeshDNS(ctx context.Context) { m.maintainMeshDNSRuntime(ctx, m.native) }
 func (m *ClientManager) maintainMeshDNSRuntime(ctx context.Context, n *nativeMesh) {
+	if n.config().Isolated {
+		return
+	}
 	var address string
 	var cancel context.CancelFunc
 	var done chan error

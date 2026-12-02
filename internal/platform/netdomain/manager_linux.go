@@ -140,6 +140,32 @@ func (m *domainManager) handler() http.Handler {
 			httpx.Error(w, 400, err)
 			return
 		}
+		// Removal journals its intent after the worker has stopped and all
+		// transactions are gone. Resume that stage without requiring a live pin
+		// or recreating a worker in a half-removed namespace.
+		for _, entry := range m.registry.Entries() {
+			if entry.Reference == ref && entry.Phase == "removing" {
+				m.mu.Lock()
+				e := m.workers[ref.Scope.Key()+":"+ref.Generation]
+				m.mu.Unlock()
+				if e != nil {
+					e.mu.Lock()
+					defer e.mu.Unlock()
+				}
+				if err := m.registry.Remove(ref); err != nil {
+					httpx.Error(w, 409, err)
+					return
+				}
+				if e != nil {
+					e.removed = true
+				}
+				m.mu.Lock()
+				delete(m.workers, ref.Scope.Key()+":"+ref.Generation)
+				m.mu.Unlock()
+				httpx.Reply(w, 200, map[string]bool{"ok": true})
+				return
+			}
+		}
 		e, err := m.entry(ref)
 		if err != nil {
 			httpx.Error(w, 409, err)

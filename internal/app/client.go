@@ -162,6 +162,9 @@ func NewClientManager(c ClientConfig) (*ClientManager, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err = m.openMeshDomains(); err != nil {
+		return nil, err
+	}
 	m.frames, err = openFrameNetworks(c.StatePath + ".frames.json")
 	if err != nil {
 		return nil, err
@@ -399,6 +402,10 @@ func (m *ClientManager) Handler() http.Handler {
 	mux.HandleFunc("GET /api/mesh", protected(m.meshAPI))
 	mux.HandleFunc("POST /api/mesh", protected(m.meshAPI))
 	mux.HandleFunc("POST /api/mesh/{operation}", protected(m.meshAPI))
+	for _, method := range []string{"GET", "POST", "DELETE"} {
+		mux.HandleFunc(method+" /api/mesh-domains", protected(m.meshDomainsAPI))
+		mux.HandleFunc(method+" /api/mesh-domains/{id}", protected(m.meshDomainsAPI))
+	}
 	mux.HandleFunc("GET /api/network", protected(m.networkAPI))
 	mux.HandleFunc("POST /api/network/{operation}", protected(m.networkAPI))
 	mux.HandleFunc("GET /api/cluster", protected(func(w http.ResponseWriter, r *http.Request) {

@@ -12,7 +12,7 @@ try{
  await page.goto('http://127.0.0.1:'+server.address().port);
  await page.evaluate(()=>{
   const child=label=>({create:()=>{let root;return{mount:r=>{root=r;r.textContent=label},unmount(){},refresh(){},setSection:value=>{root.textContent=label+' '+value}}}});
-  window.ServerFirewallControl=child('server');window.HostNetworkControl=child('host');window.AccountSettings=child('account');window.CertificateControl=child('panel');window.NetworkManagement=child('network');window.TopologyControl=child('topology');window.MeshControl=child('mesh');window.FrameControl=child('frames');
+  window.ServerFirewallControl=child('server');window.HostNetworkControl=child('host');window.AccountSettings=child('account');window.CertificateControl=child('panel');window.NetworkManagement=child('network');window.TopologyControl=child('topology');window.MeshDomainsControl=child('mesh');window.FrameControl=child('frames');
   window.api=async()=>({interfaces:[{name:'eth0',kind:'物理接口',up:true,addresses:['192.0.2.1/24']}],tun_device:true,routes4:{available:true,data:[]},routes6:{available:true,data:[]},rules4:{available:true,data:[]},rules6:{available:true,data:[]},firewall:{available:true,data:{nftables:[]}}});
  });
  await page.addScriptTag({url:'/console/system.js'});await page.evaluate(()=>SystemManagement.mount(document.querySelector('#panel'),api));await page.locator('#system-body table').waitFor();

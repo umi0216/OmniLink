@@ -8,7 +8,10 @@ if [ -n "$unformatted" ]; then
     exit 1
 fi
 "$go_bin" vet ./...
-"$go_bin" test -race -timeout 20m ./...
+# The application suite includes sequential real kernel/network fault tests and
+# expensive credential checks under the race detector. Keep a finite deadline
+# with enough headroom for the full suite on shared development machines.
+"$go_bin" test -race -timeout 35m ./...
 python3 -m unittest discover -s tests/python -p 'test_*.py'
 if command -v node >/dev/null 2>&1; then
     while IFS= read -r file; do node --check "$file"; done < <(find internal/webui/static tests/browser -type f \( -name '*.js' -o -name '*.mjs' \) -not -path '*/vendor/*')

@@ -32,7 +32,7 @@
 
 ## 已接入的增量
 
-- [多网络隔离执行边界](network-isolation.md)：每域运行对象、持久 namespace pin、独立事务 worker、报文与 DNS 接口、root 管理代理及代次校验已完成专项测试；主程序、多域配置与面板接线继续实施。
+- [多网络隔离执行边界](network-isolation.md)：每域运行对象、持久 namespace pin、独立事务 worker、root 管理代理、主程序报文/DNS 接入、多域配置及面板已完成本地专项测试；双域重叠地址经真实 WireGuard 通过双栈 TCP/UDP 与逐域撤权验收。现场发布及故障矩阵继续推进。
 
 - [Mesh 调度与发送预算](mesh-qos.md)：FIFO / 公平队列、逐链路限速、发送前撤权检查与配置界面。内核快路径及现场性能验收仍待完成，不能视为第七项全部完成。
 - [通用 Datagram 接入](datagram-services.md)：固定 UDP 端口与 SOCKS5 UDP、显式可靠流适配、关联绑定和配额；已通过本地业务及控制面故障验收，跨设备发布待执行。

@@ -6,7 +6,7 @@ window.SystemManagement=(()=>{
  const hostNetwork=HostNetworkControl.create();
  const serverFirewall=ServerFirewallControl.create();
  const topology=TopologyControl.create();
- const mesh=MeshControl.create({admin:true});
+ const mesh=MeshDomainsControl.create({admin:true});
  const frames=FrameControl.create({admin:true});
  let mounted=false,busy=false,generation=0,api,tab='interfaces',firewallView='server',snapshot=null,selectNavigation;
  const q=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

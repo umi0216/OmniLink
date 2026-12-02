@@ -12,12 +12,31 @@ import (
 	"stunturn/internal/authorization"
 	"stunturn/internal/connectivity"
 	"stunturn/internal/platform/ipsec"
+	"stunturn/internal/platform/netdomain"
+	"stunturn/internal/platform/netns"
 	"sync"
 	"testing"
 	"time"
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 2 && os.Args[1] == "-role" && (os.Args[2] == "network-domain-seed" || os.Args[2] == "network-domain-worker") {
+		var err error
+		switch os.Args[2] {
+		case "network-domain-seed":
+			err = netns.RunSeed()
+		case "network-domain-worker":
+			err = netdomain.RunWorker(context.Background())
+		}
+		if err != nil {
+			os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if runDomainBusinessChild() {
+		return
+	}
 	if len(os.Args) > 2 && os.Args[1] == "-role" && os.Args[2] == "ipsec-worker" {
 		if e := ipsec.RunWorker(context.Background()); e != nil {
 			os.Stderr.WriteString(e.Error() + "\n")

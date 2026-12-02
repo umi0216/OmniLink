@@ -98,6 +98,19 @@ func TestDomainManagerNamespace(t *testing.T) {
 	if err = client.Call(ctx, "recover", txn, nil); err != nil {
 		t.Fatal(err)
 	}
+	foreign := filepath.Join(c.StateDirectory, "pins", ref.Scope.Key(), "external-note")
+	if err = os.WriteFile(foreign, []byte("preserve"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = Manage(ctx, c.Socket, "remove", ref, nil); err == nil {
+		t.Fatal("removed unknown namespace-directory contents")
+	}
+	if _, err = os.Stat(foreign); err != nil {
+		t.Fatal("foreign file removed", err)
+	}
+	if err = os.Remove(foreign); err != nil {
+		t.Fatal(err)
+	}
 	if err = Manage(ctx, c.Socket, "remove", ref, nil); err != nil {
 		t.Fatal(err)
 	}
