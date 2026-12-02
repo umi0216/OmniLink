@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 
 	"stunturn/internal/connectivity"
 )
@@ -22,7 +23,11 @@ func (m *ClientManager) serveNativeWireGuard(ctx, setup context.Context, setupDo
 	if provider {
 		local, remote = remote, local
 	}
-	w, err := connectivity.NewPacketWireGuard(carrier, key, remoteKey, local, remote)
+	var options []connectivity.PacketWireGuardOptions
+	if slices.Contains(p.Execution.Pipeline.Features, connectivity.AdaptiveDatagramMTU) {
+		options = append(options, connectivity.PacketWireGuardOptions{Context: ctx, Session: p.Revision, Authorize: func() error { return m.nativeCurrent(p) }})
+	}
+	w, err := connectivity.NewPacketWireGuard(carrier, key, remoteKey, local, remote, options...)
 	if err != nil {
 		return &peerLocalFailure{err}
 	}
@@ -34,5 +39,13 @@ func (m *ClientManager) serveNativeWireGuard(ctx, setup context.Context, setupDo
 	if err = w.WaitHandshake(setup); err != nil {
 		return fmt.Errorf("原生 WireGuard 握手失败: %w", err)
 	}
-	return m.serveNativePacketSession(run, setup, setupDone, p, provider, w, observe)
+	return m.serveNativePacketSession(run, setup, setupDone, p, provider, w, func() *connectivity.Path {
+		base := observe()
+		if base == nil {
+			return nil
+		}
+		out := *base
+		out.MTU = w.AdaptiveMTU()
+		return &out
+	})
 }

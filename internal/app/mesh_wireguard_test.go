@@ -71,6 +71,9 @@ func testNativePacketBusinessPacketsRevocationAndSharedRouter(t *testing.T, prof
 	if len(feedback) > 1 && feedback[1] {
 		b.Access.PacketFeatures = append(b.Access.PacketFeatures, connectivity.IPv6BoundedOptions)
 	}
+	if len(feedback) > 2 && feedback[2] {
+		b.Access.PacketFeatures = append(b.Access.PacketFeatures, connectivity.AdaptiveDatagramMTU)
+	}
 	b.Profile = profile
 	b.Access.Adapters = nil
 	p, err := resourceRule(s, b)
@@ -296,6 +299,9 @@ func testNativePacketBusinessPacketsRevocationAndSharedRouter(t *testing.T, prof
 			status := m.peering.statuses[p.ID]
 			m.peering.mu.Unlock()
 			security := "QUIC/TLS1.3"
+			if profile == connectivity.NativeWireGuardProfile {
+				security = "WireGuard"
+			}
 			if profile == connectivity.NativeIPsecProfile {
 				security = "IPsec/IKEv2"
 			}
@@ -402,4 +408,8 @@ func TestNativeWireGuardIPv6OptionsBusinessAndRevocation(t *testing.T) {
 }
 func TestNativeQUICIPv6OptionsBusinessAndRevocation(t *testing.T) {
 	testNativePacketBusinessPacketsRevocationAndSharedRouter(t, connectivity.NativeQUICProfile, false, false, true)
+}
+
+func TestNativeWireGuardAdaptiveMTUBusinessAndRevocation(t *testing.T) {
+	testNativePacketBusinessPacketsRevocationAndSharedRouter(t, connectivity.NativeWireGuardProfile, true, true, true, true)
 }

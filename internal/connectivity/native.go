@@ -8,10 +8,13 @@ import (
 
 const EndpointICMPFeedback = "endpoint-icmp-feedback-v1"
 const IPv6BoundedOptions = "ipv6-bounded-options-v1"
+const AdaptiveDatagramMTU = "authenticated-mtu-fragments-v1"
 
-func knownPacketFeature(f string) bool { return f == EndpointICMPFeedback || f == IPv6BoundedOptions }
+func knownPacketFeature(f string) bool {
+	return f == EndpointICMPFeedback || f == IPv6BoundedOptions || f == AdaptiveDatagramMTU
+}
 func ValidPacketFeatures(a model.AccessSpec) bool {
-	if len(a.PacketFeatures) > 2 || len(a.PacketFeatures) > 0 && a.Mode != "mesh" {
+	if len(a.PacketFeatures) > 3 || len(a.PacketFeatures) > 0 && a.Mode != "mesh" {
 		return false
 	}
 	for i, f := range a.PacketFeatures {

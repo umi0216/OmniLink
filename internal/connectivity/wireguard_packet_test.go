@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -247,5 +248,112 @@ func TestPacketWireGuardHandshakeDoesNotProveFullSizePath(t *testing.T) {
 	}
 	if len(wa.packets.inbound) != 0 || len(wb.packets.inbound) != 0 {
 		t.Fatal("control packets exposed")
+	}
+}
+
+// dropCarrier changes delivery size without an ICMP error, as a silent path
+// black hole does. It leaves WireGuard authentication and IP bytes untouched.
+type dropCarrier struct {
+	net.PacketConn
+	peer  net.Addr
+	limit atomic.Int64
+}
+
+func (c *dropCarrier) Read(b []byte) (int, error) { n, _, e := c.ReadFrom(b); return n, e }
+func (c *dropCarrier) Write(b []byte) (int, error) {
+	if len(b) > int(c.limit.Load()) {
+		return len(b), nil
+	}
+	return c.WriteTo(b, c.peer)
+}
+func TestPacketWireGuardAdaptiveMTUBlackHoleAndRevocation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	a, e := net.ListenPacket("udp4", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	b, e := net.ListenPacket("udp4", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer b.Close()
+	ca, cb := &dropCarrier{PacketConn: a, peer: b.LocalAddr()}, &dropCarrier{PacketConn: b, peer: a.LocalAddr()}
+	ca.limit.Store(1400)
+	cb.limit.Store(1400)
+	ka, _ := NewKey()
+	kb, _ := NewKey()
+	var denied atomic.Bool
+	auth := func() error {
+		if denied.Load() {
+			return errors.New("revoked")
+		}
+		return nil
+	}
+	options := PacketWireGuardOptions{Context: ctx, Session: "authenticated-plan-revision", Authorize: auth}
+	as, bs := []string{"10.60.1.0/24", "fd42:60:1::/64"}, []string{"10.60.2.0/24", "fd42:60:2::/64"}
+	wa, e := NewPacketWireGuard(ca, ka, kb.Public(), as, bs, options)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer wa.Close()
+	wb, e := NewPacketWireGuard(cb, kb, ka.Public(), bs, as, options)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer wb.Close()
+	stop := context.AfterFunc(ctx, func() { wa.Close(); wb.Close() })
+	defer stop()
+	if e = wa.WaitHandshake(ctx); e != nil {
+		t.Fatal(e)
+	}
+	if e = wb.WaitHandshake(ctx); e != nil {
+		t.Fatal(e)
+	}
+	wait := func(f func() bool) {
+		t.Helper()
+		for !f() {
+			select {
+			case <-ctx.Done():
+				t.Fatal("MTU failed to converge")
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}
+	wait(func() bool { return wa.AdaptiveMTU().PayloadMTU == 1400 && wb.AdaptiveMTU().PayloadMTU == 1400 })
+	ca.limit.Store(600)
+	cb.limit.Store(600)
+	wait(func() bool { return wa.AdaptiveMTU().PayloadMTU <= 600 && wb.AdaptiveMTU().PayloadMTU <= 600 })
+	for _, pair := range [][2]string{{"10.60.1.8", "10.60.2.9"}, {"fd42:60:1::8", "fd42:60:2::9"}} {
+		p := rawBusinessPacket(pair[0], pair[1], 1280)
+		if e = wa.WritePacket(p); e != nil {
+			t.Fatal(e)
+		}
+		got, e := wb.ReadPacket()
+		if e != nil || !bytes.Equal(got, p) {
+			t.Fatal("changed inner packet", e)
+		}
+		p = rawBusinessPacket(pair[1], pair[0], 1280)
+		if e = wb.WritePacket(p); e != nil {
+			t.Fatal(e)
+		}
+		got, e = wa.ReadPacket()
+		if e != nil || !bytes.Equal(got, p) {
+			t.Fatal("changed return packet", e)
+		}
+	}
+	if wa.AdaptiveMTU().Recoveries == 0 || wb.AdaptiveMTU().Recoveries == 0 {
+		t.Fatal("missing black-hole observation")
+	}
+	if _, e = wa.Probe(ctx); e != nil {
+		t.Fatal("full inner size no longer admitted", e)
+	}
+	denied.Store(true)
+	// Revocation closes the authenticated carrier, including probes, independently
+	// of the higher-level session cancellation and per-packet guard.
+	wait(func() bool { return wa.adaptive.Snapshot().Recoveries > 0 })
+	if _, e = wa.adaptive.Write([]byte("denied")); e == nil {
+		t.Fatal("revoked carrier write")
 	}
 }

@@ -97,8 +97,15 @@ func (m *ClientManager) peerReport() peerReport {
 	for _, c := range r.ExecutionCapabilities {
 		if slices.Contains(c.Features, connectivity.IPv6BoundedOptions) {
 			base := c
-			base.Features = slices.DeleteFunc(slices.Clone(c.Features), func(f string) bool { return f == connectivity.IPv6BoundedOptions })
+			base.Features = slices.DeleteFunc(slices.Clone(c.Features), func(f string) bool {
+				return f == connectivity.IPv6BoundedOptions || f == connectivity.AdaptiveDatagramMTU
+			})
 			compatible = append(compatible, base)
+		}
+		if slices.Contains(c.Features, connectivity.AdaptiveDatagramMTU) {
+			mid := c
+			mid.Features = slices.DeleteFunc(slices.Clone(c.Features), func(f string) bool { return f == connectivity.AdaptiveDatagramMTU })
+			compatible = append(compatible, mid)
 		}
 		compatible = append(compatible, c)
 	}

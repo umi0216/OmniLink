@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"stunturn/internal/connectivity"
 	"stunturn/internal/model"
 	"stunturn/internal/platform/netdomain"
@@ -18,6 +19,7 @@ import (
 	"stunturn/internal/platform/network"
 	"stunturn/internal/security"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -27,7 +29,7 @@ func runDomainBusinessChild() bool {
 		return false
 	}
 	if os.Args[1] == "-domain-app-server" {
-		label := os.Args[2]
+		label := strings.Repeat(os.Args[2], 250)
 		for _, host := range []string{"10.247.0.1", "fd42:247::1"} {
 			address := net.JoinHostPort(host, "8080")
 			tcp, err := net.Listen("tcp", address)
@@ -43,7 +45,7 @@ func runDomainBusinessChild() bool {
 				panic(err)
 			}
 			go func() {
-				b := make([]byte, 512)
+				b := make([]byte, 1400)
 				for {
 					_, peer, err := udp.ReadFrom(b)
 					if err != nil {
@@ -82,14 +84,14 @@ func runDomainBusinessChild() bool {
 				conn.SetDeadline(time.Now().Add(2 * time.Second))
 				_, err = conn.Write([]byte("identical-tuple"))
 				if err == nil {
-					b := make([]byte, 128)
+					b := make([]byte, 1400)
 					var n int
 					n, err = conn.Read(b)
 					body = b[:n]
 				}
 			}
 		}
-		if err != nil || string(body) != label {
+		if err != nil || string(body) != strings.Repeat(label, 250) {
 			fmt.Fprintln(os.Stderr, "domain query", err, string(body))
 			os.Exit(1)
 		}
@@ -191,7 +193,7 @@ func TestIsolatedMeshWireGuardBusinessAndRevocation(t *testing.T) {
 			a := testSourceAllocation(s.Network, m.snapshot().NodeID, []string{"10.247.0.1/32", "10.247.0.2/32"}[i], []string{"fd42:247::1/128", "fd42:247::2/128"}[i])
 			a.RoutingDomain = domain
 			s.Addresses = append(s.Addresses, a)
-			c := meshConfig{Isolated: true, Enabled: true, AutoConnect: true, Network: s.Network, Ownership: model.SourceAuthorization{RoutingDomain: domain, Allocations: []model.ResourceRef{a.Ref}, Prefixes: a.Prefixes}, Addresses: a.Prefixes, Interface: "ol-mesh", Table: 24500, Profile: connectivity.NativeWireGuardProfile, Path: "direct", Networks: []string{"tcp", "udp", "icmp"}, Ports: model.PortSet{All: true}, DNS: "127.0.0.1:1053"}
+			c := meshConfig{AdaptiveMTU: true, Isolated: true, Enabled: true, AutoConnect: true, Network: s.Network, Ownership: model.SourceAuthorization{RoutingDomain: domain, Allocations: []model.ResourceRef{a.Ref}, Prefixes: a.Prefixes}, Addresses: a.Prefixes, Interface: "ol-mesh", Table: 24500, Profile: connectivity.NativeWireGuardProfile, Path: "direct", Networks: []string{"tcp", "udp", "icmp"}, Ports: model.PortSet{All: true}, DNS: "127.0.0.1:1053"}
 			n := &nativeMesh{Config: c, status: "stopped"}
 			m.meshDomains[meshDomainKey(s.Network, domain)] = n
 			service := m.meshService(c)
@@ -251,6 +253,7 @@ func TestIsolatedMeshWireGuardBusinessAndRevocation(t *testing.T) {
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
+	var carriers []*domainMTUCarrier
 	for _, grant := range s.Grants {
 		id := meshBindingID(s.Network, "consumer", grant.Ref)
 		nodes[1].bindings.mu.Lock()
@@ -277,7 +280,10 @@ func TestIsolatedMeshWireGuardBusinessAndRevocation(t *testing.T) {
 		defer b.Close()
 		ka, _ := connectivity.NewKey()
 		kb, _ := connectivity.NewKey()
-		for i, wire := range []*nativeTestDatagrams{{a, b.LocalAddr()}, {b, a.LocalAddr()}} {
+		for i, raw := range []*nativeTestDatagrams{{a, b.LocalAddr()}, {b, a.LocalAddr()}} {
+			wire := &domainMTUCarrier{nativeTestDatagrams: raw}
+			wire.limit.Store(1400)
+			carriers = append(carriers, wire)
 			m := nodes[i]
 			m.peering.mu.Lock()
 			m.peering.rules[p.ID] = p
@@ -363,6 +369,50 @@ func TestIsolatedMeshWireGuardBusinessAndRevocation(t *testing.T) {
 			}
 		}
 	}
+
+	waitMTU := func(shrunk bool) {
+		t.Helper()
+		until := time.Now().Add(15 * time.Second)
+		for {
+			ready := true
+			for _, m := range nodes {
+				m.peering.mu.Lock()
+				for _, p := range m.peering.rules {
+					status := m.peering.statuses[p.ID]
+					ready = ready && status.Path != nil && status.Path.MTU != nil
+					if status.Path != nil && status.Path.MTU != nil {
+						if shrunk {
+							ready = ready && status.Path.MTU.PayloadMTU <= 600 && status.Path.MTU.Recoveries > 0
+						} else {
+							ready = ready && status.Path.MTU.PayloadMTU >= 1200
+						}
+					}
+				}
+				m.peering.mu.Unlock()
+			}
+			if ready {
+				return
+			}
+			if time.Now().After(until) {
+				t.Fatal("business MTU did not converge", shrunk)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	waitMTU(false)
+	for _, c := range carriers {
+		c.limit.Store(600)
+	}
+	waitMTU(true)
+	for _, domain := range []string{"red", "blue"} {
+		for _, target := range []string{"10.247.0.1", "fd42:247::1"} {
+			for _, protocol := range []string{"tcp", "udp"} {
+				if e := query(domain, target, protocol); e != nil {
+					t.Fatal("MTU black-hole business recovery", domain, target, protocol, e)
+				}
+			}
+		}
+	}
 	s.Grants[0].Enabled = false
 	for _, m := range nodes {
 		m.acceptResourceView(s, time.Now().Add(90*time.Second))
@@ -377,4 +427,16 @@ func TestIsolatedMeshWireGuardBusinessAndRevocation(t *testing.T) {
 		t.Fatal("other IPv6 domain interrupted", err)
 	}
 	t.Log("real dual-stack TCP/UDP over WireGuard with overlapping namespace addresses and per-domain revocation passed")
+}
+
+type domainMTUCarrier struct {
+	*nativeTestDatagrams
+	limit atomic.Int64
+}
+
+func (c *domainMTUCarrier) Write(b []byte) (int, error) {
+	if len(b) > int(c.limit.Load()) {
+		return len(b), nil
+	}
+	return c.nativeTestDatagrams.Write(b)
 }

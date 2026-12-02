@@ -30,6 +30,7 @@ import (
 )
 
 type meshConfig struct {
+	AdaptiveMTU      bool                      `json:"adaptive_mtu,omitempty"`
 	IPv6Options      bool                      `json:"ipv6_options,omitempty"`
 	Isolated         bool                      `json:"isolated,omitempty"`
 	LocalNode        string                    `json:"local_node,omitempty"`
@@ -337,6 +338,9 @@ func (m *ClientManager) meshBindings(c meshConfig) error {
 				}
 				if c.IPv6Options {
 					b.Access.PacketFeatures = append(b.Access.PacketFeatures, connectivity.IPv6BoundedOptions)
+				}
+				if c.AdaptiveMTU && choice.Profile == connectivity.NativeWireGuardProfile {
+					b.Access.PacketFeatures = append(b.Access.PacketFeatures, connectivity.AdaptiveDatagramMTU)
 				}
 				if connectivity.IsNativePacketProfile(choice.Profile) {
 					b.Profile = choice.Profile

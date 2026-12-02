@@ -61,7 +61,7 @@ func (c ExecutionCapability) valid() bool {
 		return false
 	}
 	for i, f := range c.Features {
-		if !knownPacketFeature(f) || c.Input != Packet || c.AddressMode != "preserve" || slices.Contains(c.Features[:i], f) {
+		if !knownPacketFeature(f) || f == AdaptiveDatagramMTU && c.Profile != NativeWireGuardProfile || c.Input != Packet || c.AddressMode != "preserve" || slices.Contains(c.Features[:i], f) {
 			return false
 		}
 	}
@@ -109,6 +109,9 @@ func Negotiate(req Requirement, local, remote []ExecutionCapability) CapabilityP
 				if slices.Contains(c.Features, IPv6BoundedOptions) {
 					c.Limitations = slices.DeleteFunc(c.Limitations, func(v string) bool { return v == "no-ipv6-extensions" })
 					c.Limitations = append(c.Limitations, "ipv6-options-max-128-bytes", "ipv6-immutable-skip-options-only", "no-ipv6-routing-header")
+				}
+				if slices.Contains(c.Features, AdaptiveDatagramMTU) {
+					c.Limitations = append(c.Limitations, "authenticated-carrier-fragments", "datagram-mtu-512-to-1400")
 				}
 				slices.Sort(c.Limitations)
 				c.Limitations = slices.Compact(c.Limitations)

@@ -120,7 +120,7 @@ func TestMeshOptionsBindingAndRollingAdvertisement(t *testing.T) {
 	m.identity.NodeID = "consumer"
 	m.config.NetworkSocket = "/test/unused"
 	m.acceptResourceView(s, time.Now().Add(time.Minute))
-	c := meshConfig{Enabled: true, AutoConnect: true, IPv6Options: true, ErrorFeedback: true, Network: s.Network, Ownership: *s.Grants[0].Sources, Addresses: s.Addresses[1].Prefixes, Interface: "ol-mesh", Table: 24000, Profile: connectivity.NativeWireGuardProfile, Path: "auto", Networks: []string{"tcp", "udp", "icmp"}, Ports: model.PortSet{All: true}}
+	c := meshConfig{Enabled: true, AutoConnect: true, IPv6Options: true, AdaptiveMTU: true, ErrorFeedback: true, Network: s.Network, Ownership: *s.Grants[0].Sources, Addresses: s.Addresses[1].Prefixes, Interface: "ol-mesh", Table: 24000, Profile: connectivity.NativeWireGuardProfile, Path: "auto", Networks: []string{"tcp", "udp", "icmp"}, Ports: model.PortSet{All: true}}
 	m.native.Config = c
 	if err := m.meshBindings(c); err != nil {
 		t.Fatal(err)
@@ -128,6 +128,9 @@ func TestMeshOptionsBindingAndRollingAdvertisement(t *testing.T) {
 	b := m.bindingReport()[0]
 	if !slices.Contains(b.Access.PacketFeatures, connectivity.IPv6BoundedOptions) {
 		t.Fatal("option intent lost")
+	}
+	if !slices.Contains(b.Access.PacketFeatures, connectivity.AdaptiveDatagramMTU) {
+		t.Fatal("adaptive MTU intent lost")
 	}
 	p, err := resourceRule(s, b)
 	if err != nil || !slices.Contains(p.Execution.Pipeline.Features, connectivity.IPv6BoundedOptions) {
@@ -137,9 +140,12 @@ func TestMeshOptionsBindingAndRollingAdvertisement(t *testing.T) {
 	if len(caps) > 32 {
 		t.Fatal("capability budget exceeded")
 	}
-	baseline, extended := false, false
+	baseline, extended, adaptive := false, false, false
 	for _, cap := range caps {
 		if cap.Profile == connectivity.NativeWireGuardProfile {
+			if slices.Contains(cap.Features, connectivity.AdaptiveDatagramMTU) {
+				adaptive = true
+			}
 			if slices.Contains(cap.Features, connectivity.IPv6BoundedOptions) {
 				extended = true
 			} else {
@@ -147,7 +153,7 @@ func TestMeshOptionsBindingAndRollingAdvertisement(t *testing.T) {
 			}
 		}
 	}
-	if !baseline || !extended {
+	if !baseline || !extended || !adaptive {
 		t.Fatal("rolling upgrade advertisements missing")
 	}
 }

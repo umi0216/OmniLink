@@ -3,6 +3,8 @@ package connectivity
 import (
 	"context"
 	"crypto/ecdh"
+	"crypto/hkdf"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -16,6 +18,7 @@ import (
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
 	"stunturn/internal/model"
+	"stunturn/internal/transport/mtu"
 )
 
 // PacketWireGuard carries original IP packets without a userspace TCP stack or
@@ -25,6 +28,7 @@ import (
 // The session handler must admit the full-size path before attaching this
 // endpoint, and keep authorization and path health checks active afterwards.
 type PacketWireGuard struct {
+	adaptive  *mtu.Carrier
 	device    *device.Device
 	packets   *packetTUN
 	once      sync.Once
@@ -110,7 +114,16 @@ func (t *packetTUN) Write(bufs [][]byte, offset int) (int, error) {
 
 // The caller owns c until argument validation succeeds. Afterwards Close owns
 // both the encrypted datagram carrier and bounded packet queues.
-func NewPacketWireGuard(c io.ReadWriteCloser, key *Key, remoteKey string, localPrefixes, remotePrefixes []string) (*PacketWireGuard, error) {
+type PacketWireGuardOptions struct {
+	Context   context.Context
+	Session   string
+	Authorize func() error
+}
+
+func NewPacketWireGuard(c io.ReadWriteCloser, key *Key, remoteKey string, localPrefixes, remotePrefixes []string, adaptive ...PacketWireGuardOptions) (*PacketWireGuard, error) {
+	if len(adaptive) > 1 {
+		return nil, errors.New("one MTU contract required")
+	}
 	if c == nil || key == nil || key.private == nil {
 		return nil, errors.New("packet WireGuard requires transport and identity")
 	}
@@ -133,12 +146,41 @@ func NewPacketWireGuard(c io.ReadWriteCloser, key *Key, remoteKey string, localP
 	if err != nil {
 		return nil, err
 	}
-	if _, err = key.private.ECDH(remote); err != nil {
+	remoteKey = hex.EncodeToString(pub)
+	shared, err := key.private.ECDH(remote)
+	if err != nil {
 		return nil, errors.New("invalid packet WireGuard peer key")
+	}
+	defer clear(shared)
+	var adapted *mtu.Carrier
+	if len(adaptive) == 1 {
+		o := adaptive[0]
+		if o.Session == "" || len(o.Session) > 256 || o.Context == nil || o.Authorize == nil {
+			return nil, errors.New("MTU requires the authenticated session plan")
+		}
+		derive := func(sender, receiver string) ([32]byte, error) {
+			b, e := hkdf.Key(sha256.New, shared, []byte("omnilink-auth-mtu-v1"), o.Session+"\x00"+sender+receiver, 32)
+			var out [32]byte
+			copy(out[:], b)
+			return out, e
+		}
+		send, e := derive(key.Public(), remoteKey)
+		if e != nil {
+			return nil, e
+		}
+		receive, e := derive(remoteKey, key.Public())
+		if e != nil {
+			return nil, e
+		}
+		adapted, err = mtu.New(o.Context, c, send, receive, o.Authorize)
+		if err != nil {
+			return nil, err
+		}
+		c = adapted
 	}
 	t := newPacketTUN(local, remoteSet)
 	d := device.NewDevice(t, &datagramBind{conn: c}, device.NewLogger(device.LogLevelSilent, ""))
-	w := &PacketWireGuard{device: d, packets: t, initiator: key.Public() < remoteKey}
+	w := &PacketWireGuard{adaptive: adapted, device: d, packets: t, initiator: key.Public() < remoteKey}
 	// One deterministic startup initiator avoids simultaneous keepalive/probe
 	// handshakes. Peer identity is already pinned by authenticated signaling.
 	keepalive := 0
@@ -189,6 +231,14 @@ func (w *PacketWireGuard) WritePacket(p []byte) error {
 	}
 }
 func (w *PacketWireGuard) Close() error { w.once.Do(func() { w.device.Close() }); return nil }
+
+func (w *PacketWireGuard) AdaptiveMTU() *mtu.Status {
+	if w.adaptive == nil {
+		return nil
+	}
+	s := w.adaptive.Snapshot()
+	return &s
+}
 
 // LastHandshake exposes only a timestamp; UAPI secret fields never escape the
 // driver or enter a log/status response. A handshake alone does not prove MTU.
