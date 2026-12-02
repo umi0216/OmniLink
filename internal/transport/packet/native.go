@@ -14,6 +14,8 @@ type NativeFlow struct {
 	Network      string
 	EchoReply    bool
 	EchoSequence uint16
+	Error        bool
+	Quoted       Flow
 }
 
 func ParseNative(b []byte) (NativeFlow, bool) {
@@ -49,6 +51,9 @@ func ParseNative(b []byte) (NativeFlow, bool) {
 		return NativeFlow{}, false
 	}
 	body := b[f.HeaderLength:]
+	if result, ok := parseNativeError(b, f); ok {
+		return result, true
+	}
 	reply := false
 	if body[1] != 0 {
 		return NativeFlow{}, false
@@ -74,14 +79,23 @@ type echoKey struct {
 	id, sequence   uint16
 }
 type NativeGuard struct {
-	check func(NativeFlow) error
-	flows *EgressGuard
-	mu    sync.Mutex
-	echo  map[echoKey]time.Time
+	check    func(NativeFlow) error
+	flows    *EgressGuard
+	mu       sync.Mutex
+	echo     map[echoKey]time.Time
+	feedback *feedbackHistory
 }
 
 func NewNativeGuard(check func(NativeFlow) error) *NativeGuard {
 	return &NativeGuard{check: check, flows: NewEgressGuard(nil), echo: map[echoKey]time.Time{}}
+}
+
+// Feedback is enabled only by a capability negotiated by both peers. Legacy
+// peers keep their echo-only semantics even when the local parser is upgraded.
+func NewNativeGuardWithFeedback(check func(NativeFlow) error) *NativeGuard {
+	g := NewNativeGuard(check)
+	g.feedback = newFeedbackHistory()
+	return g
 }
 
 // request means traffic initiated by the granted consumer. Replies are checked
@@ -101,6 +115,9 @@ func (g *NativeGuard) inspect(b []byte, request, commit bool) bool {
 	if !ok || g == nil || g.check == nil {
 		return false
 	}
+	if f.Error {
+		return !request && g.feedback != nil && g.allowFeedback(b, f)
+	}
 	policy := f
 	if !request {
 		policy.Source, policy.Destination = policy.Destination, policy.Source
@@ -110,7 +127,11 @@ func (g *NativeGuard) inspect(b []byte, request, commit bool) bool {
 		return false
 	}
 	if f.Network != "icmp" {
-		return g.flows.inspectFlow(f.Flow, request, commit)
+		allowed := g.flows.inspectFlow(f.Flow, request, commit)
+		if allowed && request && commit && g.feedback != nil {
+			g.feedback.record(b, f.Flow)
+		}
+		return allowed
 	}
 	if request == f.EchoReply {
 		return false

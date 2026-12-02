@@ -62,8 +62,11 @@ func TestNativeQUICBusinessPacketsRevocationAndSharedRouter(t *testing.T) {
 func TestNativeQUICSignalingBusinessAndRevocation(t *testing.T) {
 	testNativePacketBusinessPacketsRevocationAndSharedRouter(t, connectivity.NativeQUICProfile, true)
 }
-func testNativePacketBusinessPacketsRevocationAndSharedRouter(t *testing.T, profile string, signaling bool) {
+func testNativePacketBusinessPacketsRevocationAndSharedRouter(t *testing.T, profile string, signaling bool, feedback ...bool) {
 	s, b := nativeFixture(t)
+	if len(feedback) > 0 && feedback[0] {
+		b.Access.PacketFeatures = []string{connectivity.EndpointICMPFeedback}
+	}
 	b.Profile = profile
 	b.Access.Adapters = nil
 	p, err := resourceRule(s, b)
@@ -231,6 +234,32 @@ func testNativePacketBusinessPacketsRevocationAndSharedRouter(t *testing.T, prof
 		}
 		if err != nil || !bytes.Equal(got, expected) {
 			t.Fatal("native business packet changed", err)
+		}
+	}
+	if len(feedback) > 0 && feedback[0] {
+		for _, v6 := range []bool{false, true} {
+			original := request
+			if v6 {
+				original = nativeFeedbackIPv6Request()
+			}
+			hosts[1].SetWriteDeadline(time.Now().Add(2 * time.Second))
+			hosts[0].SetReadDeadline(time.Now().Add(2 * time.Second))
+			if err := packet.Write(hosts[1], original); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := packet.Read(hosts[0]); err != nil {
+				t.Fatal(err)
+			}
+			response := nativeFeedbackError(original)
+			hosts[0].SetWriteDeadline(time.Now().Add(2 * time.Second))
+			hosts[1].SetReadDeadline(time.Now().Add(2 * time.Second))
+			if err := packet.Write(hosts[0], response); err != nil {
+				t.Fatal(err)
+			}
+			got, err := packet.Read(hosts[1])
+			if err != nil || !bytes.Equal(got, response) {
+				t.Fatal("feedback did not traverse authenticated Mesh", v6, err)
+			}
 		}
 	}
 	if signaling {

@@ -187,7 +187,7 @@ func (g *Gateway) runtimePeerRules() []PeerRule {
 					return false
 				}
 				want := p.Execution.Pipeline
-				req := connectivity.Requirement{AddressMode: want.AddressMode, SourcePolicy: want.SourcePolicy, Input: want.Input, Networks: want.Networks, Families: want.Families, DomainTarget: want.DomainTarget, AllowedAdapters: want.Adapters}
+				req := connectivity.Requirement{Features: want.Features, AddressMode: want.AddressMode, SourcePolicy: want.SourcePolicy, Input: want.Input, Networks: want.Networks, Families: want.Families, DomainTarget: want.DomainTarget, AllowedAdapters: want.Adapters}
 				for _, c := range report.ExecutionCapabilities {
 					if c.Encoding != want.Encoding || c.Profile != want.Profile || c.Input != want.Input {
 						continue

@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ import (
 )
 
 type meshConfig struct {
+	ErrorFeedback    bool                      `json:"error_feedback,omitempty"`
 	Standbys         []meshStandby             `json:"standbys,omitempty"`
 	PathSelection    pathquality.Config        `json:"path_selection,omitempty"`
 	RoutePreferences []mesh.Preference         `json:"route_preferences,omitempty"`
@@ -293,6 +295,9 @@ func (m *ClientManager) meshBindings(c meshConfig) error {
 					id = meshStandbyBindingID(c.Network, node, g.Ref, choice)
 				}
 				b := model.AccessBinding{Schema: 1, Name: service.Definition.Name, Ref: model.ResourceRef{Network: c.Network, ID: id}, Grant: g.Ref, Consumer: node, Access: model.AccessSpec{Mode: "mesh", Protocol: "ip-native", Networks: g.Scope.Networks, Families: g.Scope.Families, Adapters: []string{connectivity.NativePacketAdapter}}, Profile: "omnilink-wireguard-v1", PathPolicy: choice.Path, Enabled: true}
+				if c.ErrorFeedback {
+					b.Access.PacketFeatures = []string{connectivity.EndpointICMPFeedback}
+				}
 				if connectivity.IsNativePacketProfile(choice.Profile) {
 					b.Profile = choice.Profile
 					b.Access.Adapters = nil
@@ -383,7 +388,7 @@ func (m *ClientManager) meshRequest(c meshConfig) (network.Request, time.Time, e
 		for _, prefix := range prefixes {
 			remote[prefix] = true
 		}
-		guard.Policies = append(guard.Policies, network.GuardSpec{Direction: direction, Sources: p.Sources.Prefixes, Destinations: p.Targets.Prefixes, Networks: p.Execution.Pipeline.Networks, Ports: p.ServicePolicy.Network.Ports.Values})
+		guard.Policies = append(guard.Policies, network.GuardSpec{ErrorFeedback: slices.Contains(p.Execution.Pipeline.Features, connectivity.EndpointICMPFeedback), Direction: direction, Sources: p.Sources.Prefixes, Destinations: p.Targets.Prefixes, Networks: p.Execution.Pipeline.Networks, Ports: p.ServicePolicy.Network.Ports.Values})
 	}
 	// Canonical semantic order: binding IDs and connection path revisions do
 	// not change an otherwise identical kernel policy.

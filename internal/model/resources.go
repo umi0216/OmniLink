@@ -95,14 +95,15 @@ type FlowScope struct {
 	DomainTarget bool     `json:"domain_target"`
 }
 type AccessSpec struct {
-	DNS         *DNSAccess `json:"dns,omitempty"`
-	Networks    []string   `json:"networks,omitempty"`
-	Families    []string   `json:"families,omitempty"`
-	Adapters    []string   `json:"adapters,omitempty"`
-	Mode        string     `json:"mode"`
-	Protocol    string     `json:"protocol,omitempty"`
-	Listen      string     `json:"listen,omitempty"`
-	NetworkPlan string     `json:"network_plan,omitempty"`
+	PacketFeatures []string   `json:"packet_features,omitempty"`
+	DNS            *DNSAccess `json:"dns,omitempty"`
+	Networks       []string   `json:"networks,omitempty"`
+	Families       []string   `json:"families,omitempty"`
+	Adapters       []string   `json:"adapters,omitempty"`
+	Mode           string     `json:"mode"`
+	Protocol       string     `json:"protocol,omitempty"`
+	Listen         string     `json:"listen,omitempty"`
+	NetworkPlan    string     `json:"network_plan,omitempty"`
 }
 type AccessBinding struct {
 	Name       string      `json:"name,omitempty"`

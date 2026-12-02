@@ -146,6 +146,11 @@ func guardObjects(s GuardSpec, token string, serviceUID ...int) []nftObject {
 				if reply {
 					src, dst = dst, src
 				}
+				if reply && scope.ErrorFeedback {
+					for _, expr := range feedbackRules(scope, iface, ipv6) {
+						rule(direction, expr)
+					}
+				}
 				for _, protocol := range scope.Networks {
 					expr := []any{nftMatch(nftMeta(iface), "@live", "==")}
 					if reply {

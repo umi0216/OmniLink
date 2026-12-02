@@ -21,9 +21,12 @@ func TestNativeMeshControlFaultPolicyAndKernelLease(t *testing.T) {
 func TestNativeWireGuardControlFaultPolicyAndKernelLease(t *testing.T) {
 	testNativeControlFault(t, connectivity.NativeWireGuardProfile)
 }
-func testNativeControlFault(t *testing.T, profile string) {
+func testNativeControlFault(t *testing.T, profile string, feedback ...bool) {
 	ctx, gs, _, stop := replicatedCoordinators(t)
 	s, b := nativeFixture(t, "authority-fault-network")
+	if len(feedback) > 0 && feedback[0] {
+		b.Access.PacketFeatures = []string{connectivity.EndpointICMPFeedback}
+	}
 	b.Profile = profile
 	if connectivity.IsNativePacketProfile(profile) {
 		b.Access.Adapters = nil
@@ -75,6 +78,9 @@ func testNativeControlFault(t *testing.T, profile string) {
 			if !guards[i].Allow(request, true) || !guards[i].Allow(reply, false) {
 				t.Fatal("valid native packet denied", i)
 			}
+			if len(feedback) > 0 && feedback[0] && !guards[i].Allow(nativeFeedbackError(request), false) {
+				t.Fatal("valid feedback denied during control failure")
+			}
 			if profile == connectivity.NativeIPsecProfile {
 				d, e := m.ipsecLease(p)
 				if e != nil || d.After(until) || time.Until(d) > ipsec.MaxLease {
@@ -109,7 +115,7 @@ func testNativeControlFault(t *testing.T, profile string) {
 	// An established return must become unavailable when its authority expires.
 	time.Sleep(max(0, time.Until(until)) + 20*time.Millisecond)
 	for i, m := range managers {
-		if guards[i].Allow(request, true) || guards[i].Allow(reply, false) {
+		if guards[i].Allow(request, true) || guards[i].Allow(reply, false) || guards[i].Allow(nativeFeedbackError(request), false) {
 			t.Fatal("expired native authorization accepted", i)
 		}
 		if profile == connectivity.NativeIPsecProfile {

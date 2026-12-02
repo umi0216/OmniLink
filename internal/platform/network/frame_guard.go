@@ -15,7 +15,7 @@ type FrameGate struct {
 
 func validateFrameGate(s GuardSpec) error {
 	f := s.Frame
-	if f == nil || s.Interface == "" || s.Capture != nil || s.PublicOnly || s.PostDNAT || s.Forwarding != nil || s.Direction != "" || len(s.Policies)+len(s.Sources)+len(s.Destinations)+len(s.Networks)+len(s.Ports) != 0 || len(f.RemoteMACs) == 0 || len(f.RemoteMACs) > 32 {
+	if s.ErrorFeedback || f == nil || s.Interface == "" || s.Capture != nil || s.PublicOnly || s.PostDNAT || s.Forwarding != nil || s.Direction != "" || len(s.Policies)+len(s.Sources)+len(s.Destinations)+len(s.Networks)+len(s.Ports) != 0 || len(f.RemoteMACs) == 0 || len(f.RemoteMACs) > 32 {
 		return errors.New("invalid frame kernel gate")
 	}
 	if _, e := model.CanonicalMAC(f.LocalMAC); e != nil {

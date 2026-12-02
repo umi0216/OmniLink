@@ -30,8 +30,10 @@ type ExecutionCapability struct {
 	Families     []string `json:"families"`
 	DomainTarget bool     `json:"domain_target"`
 	Limitations  []string `json:"limitations,omitempty"`
+	Features     []string `json:"features,omitempty"`
 }
 type Requirement struct {
+	Features        []string
 	AddressMode     string
 	SourcePolicy    string
 	Input           Payload
@@ -55,6 +57,14 @@ func includes[T comparable](have, want []T) bool {
 	return true
 }
 func (c ExecutionCapability) valid() bool {
+	if len(c.Features) > 16 {
+		return false
+	}
+	for i, f := range c.Features {
+		if f != EndpointICMPFeedback || c.Input != Packet || c.AddressMode != "preserve" || slices.Contains(c.Features[:i], f) {
+			return false
+		}
+	}
 	if c.Profile == "" || c.Version < 1 || c.Encoding == "" || !validPayload(c.Input) || !validPayload(c.Carrier) || len(c.Networks) == 0 || len(c.Families) == 0 {
 		return false
 	}
@@ -69,17 +79,17 @@ func (c ExecutionCapability) valid() bool {
 func validPayload(p Payload) bool { return p == Stream || p == Datagram || p == Packet || p == Frame }
 func Negotiate(req Requirement, local, remote []ExecutionCapability) CapabilityPlan {
 	no := CapabilityPlan{Support: Unsupported, Code: "capability_mismatch"}
-	if !validPayload(req.Input) || len(req.Networks) == 0 || len(req.Families) == 0 || len(local) > 32 || len(remote) > 32 {
+	if !validPayload(req.Input) || len(req.Networks) == 0 || len(req.Families) == 0 || len(local) > 32 || len(remote) > 32 || len(req.Features) > 16 {
 		no.Code = "invalid_capability_request"
 		return no
 	}
 	for _, level := range []Support{Native, Adapted} {
 		for _, l := range local {
-			if !l.valid() || l.Support != level || l.Input != req.Input || l.AddressMode != req.AddressMode || l.SourcePolicy != req.SourcePolicy || !includes(l.Networks, req.Networks) || !includes(l.Families, req.Families) || req.DomainTarget && !l.DomainTarget || !includes(req.AllowedAdapters, l.Adapters) {
+			if !l.valid() || !includes(l.Features, req.Features) || l.Support != level || l.Input != req.Input || l.AddressMode != req.AddressMode || l.SourcePolicy != req.SourcePolicy || !includes(l.Networks, req.Networks) || !includes(l.Families, req.Families) || req.DomainTarget && !l.DomainTarget || !includes(req.AllowedAdapters, l.Adapters) {
 				continue
 			}
 			for _, r := range remote {
-				if !r.valid() || r.Profile != l.Profile || r.Version != l.Version || r.Encoding != l.Encoding || r.Input != l.Input || r.AddressMode != l.AddressMode || r.SourcePolicy != l.SourcePolicy || r.Carrier != l.Carrier || r.Support != l.Support || !slices.Equal(r.Adapters, l.Adapters) || !includes(r.Networks, req.Networks) || !includes(r.Families, req.Families) || req.DomainTarget && !r.DomainTarget {
+				if !r.valid() || !includes(r.Features, req.Features) || r.Profile != l.Profile || r.Version != l.Version || r.Encoding != l.Encoding || r.Input != l.Input || r.AddressMode != l.AddressMode || r.SourcePolicy != l.SourcePolicy || r.Carrier != l.Carrier || r.Support != l.Support || !slices.Equal(r.Adapters, l.Adapters) || !includes(r.Networks, req.Networks) || !includes(r.Families, req.Families) || req.DomainTarget && !r.DomainTarget {
 					continue
 				}
 				// Only negotiated semantics, never the union of either side's claims.
@@ -88,7 +98,14 @@ func Negotiate(req Requirement, local, remote []ExecutionCapability) CapabilityP
 				c.Families = append([]string(nil), req.Families...)
 				c.DomainTarget = req.DomainTarget
 				c.Adapters = append([]string(nil), l.Adapters...)
+				c.Features = slices.Clone(req.Features)
+				slices.Sort(c.Features)
+				c.Features = slices.Compact(c.Features)
 				c.Limitations = append(append([]string(nil), l.Limitations...), r.Limitations...)
+				if slices.Contains(c.Features, EndpointICMPFeedback) {
+					c.Limitations = slices.DeleteFunc(c.Limitations, func(v string) bool { return v == "icmp-echo-only" })
+					c.Limitations = append(c.Limitations, "icmp-errors-endpoint-origin-only")
+				}
 				slices.Sort(c.Limitations)
 				c.Limitations = slices.Compact(c.Limitations)
 				return CapabilityPlan{Support: level, Pipeline: &c}

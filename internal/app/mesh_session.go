@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"stunturn/internal/connectivity"
 	"stunturn/internal/mesh"
 	"stunturn/internal/model"
 	"stunturn/internal/transport/budget"
@@ -18,7 +19,11 @@ import (
 func (m *ClientManager) nativeGuard(p PeerRule) *packet.NativeGuard {
 	sources, _ := model.ParseSourceSet(p.Sources.Prefixes)
 	targets, _ := model.ParseSourceSet(p.Targets.Prefixes)
-	return packet.NewNativeGuard(func(f packet.NativeFlow) error {
+	newGuard := packet.NewNativeGuard
+	if slices.Contains(p.Execution.Pipeline.Features, connectivity.EndpointICMPFeedback) {
+		newGuard = packet.NewNativeGuardWithFeedback
+	}
+	return newGuard(func(f packet.NativeFlow) error {
 		if err := m.nativeCurrent(p); err != nil {
 			return err
 		}
