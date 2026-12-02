@@ -21,7 +21,9 @@ StateDirectory=omnilink-domains
 StateDirectoryMode=0700
 NoNewPrivileges=true
 # The broker pins namespaces; each worker drops all but NET_ADMIN/NET_RAW before exec.
-CapabilityBoundingSet=CAP_SYS_ADMIN CAP_NET_ADMIN CAP_NET_RAW CAP_SETPCAP
+# SYS_PTRACE permits the /proc/1/ns/mnt identity check under Linux ptrace access
+# rules; a reduced root capability set otherwise cannot inspect PID 1's link.
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_PTRACE CAP_NET_ADMIN CAP_NET_RAW CAP_SETPCAP
 RestrictNamespaces=net
 RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
 LockPersonality=true

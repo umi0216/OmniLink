@@ -114,7 +114,13 @@ func StartWorker(ctx context.Context, registry *netns.Registry, c WorkerConfig, 
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, "nsenter", "--net=/proc/self/fd/3", "--", setpriv, "--bounding-set=-all,+net_admin,+net_raw", "--no-new-privs", "--", exe, "-role", "network-domain-worker")
+	// Bounding-set reduction alone does not drop an already permitted capability
+	// when the broker inherited NoNewPrivileges. Disable root's implicit exec
+	// capabilities and carry only the two explicit ambient capabilities instead.
+	cmd := exec.CommandContext(ctx, "nsenter", "--net=/proc/self/fd/3", "--", setpriv,
+		"--bounding-set=-all,+net_admin,+net_raw", "--inh-caps=-all,+net_admin,+net_raw",
+		"--ambient-caps=-all,+net_admin,+net_raw", "--securebits=+noroot,+noroot_locked",
+		"--no-new-privs", "--", exe, "-role", "network-domain-worker")
 	cmd.ExtraFiles = []*os.File{ns, parent, f}
 	cmd.Stdin = bytes.NewReader(data)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}

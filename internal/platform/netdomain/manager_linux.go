@@ -293,7 +293,10 @@ func RunManager(ctx context.Context, c ManagerConfig) error {
 		return err
 	}
 	init, err := os.Stat("/proc/1/ns/mnt")
-	if err != nil || !os.SameFile(self, init) {
+	if err != nil {
+		return fmt.Errorf("cannot verify persistent host mount namespace: %w", err)
+	}
+	if !os.SameFile(self, init) {
 		return errors.New("namespace manager requires a persistent host mount namespace")
 	}
 	for _, path := range []string{c.StateDirectory, filepath.Dir(c.Socket)} {

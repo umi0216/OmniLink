@@ -139,7 +139,10 @@ func TestDomainWorkerNamespace(t *testing.T) {
 			}
 		}
 		exe, _ := os.Executable()
-		c := exec.Command("unshare", "-Urnm", exe, "-test.run=^TestDomainWorkerNamespace$", "-test.v")
+		// Match the broker's systemd NoNewPrivileges setting. Without it a
+		// bounding-only launcher can appear correct while retaining privileges
+		// when used by the actual service.
+		c := exec.Command("unshare", "-Urnm", "setpriv", "--no-new-privs", "--", exe, "-test.run=^TestDomainWorkerNamespace$", "-test.v")
 		c.Env = append(os.Environ(), "OMNILINK_DOMAIN_WORKER_TEST=1")
 		b, err := c.CombinedOutput()
 		if err != nil {

@@ -15,6 +15,8 @@
 
 隔离管理进程只有本机 root Unix 入口；现有网络助手核验服务账号，再转发固定的类型化操作。不要增加 `PrivateMounts`、`PrivateTmp`、`ProtectSystem` 等会建立临时 mount namespace 的选项：持久 namespace pin 必须与 PID 1 共享挂载环境，程序会检查这一点。每域 worker 在进入正确 namespace 后、启动 Go 运行时前收窄权限。
 
+隔离管理进程的 `CAP_SYS_PTRACE` 用于读取 `/proc/1/ns/mnt` 并验证持久挂载环境；Linux 会对该链接执行 ptrace 访问检查，收窄后的 root 权限集仍可能被拒绝。该能力仅在本机 root 管理服务中，不赋予主程序或每域 worker；worker 的能力上限仍只有 `NET_ADMIN`、`NET_RAW`。平台若阻止读取 PID 1 信息，应保留拒绝启动行为，不能跳过环境验证。
+
 ## 面板
 
 进入 **系统管理 → Mesh 组网**：
