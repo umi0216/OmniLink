@@ -48,6 +48,12 @@ func DNSReply(query []byte, lookup Resolver) []byte {
 	return b
 }
 func ServeDNS(ctx context.Context, address string, lookup Resolver) error {
+	return ServeDNSReady(ctx, address, lookup, nil)
+}
+
+// ServeDNSReady announces readiness only after both UDP and TCP listeners are
+// bound. The callback must not block; listener failures are returned normally.
+func ServeDNSReady(ctx context.Context, address string, lookup Resolver, ready func()) error {
 	h, _, err := net.SplitHostPort(address)
 	if err != nil || h != "127.0.0.1" && h != "::1" {
 		return errors.New("Mesh DNS must bind loopback")
@@ -62,6 +68,9 @@ func ServeDNS(ctx context.Context, address string, lookup Resolver) error {
 		return err
 	}
 	defer tcp.Close()
+	if ready != nil {
+		ready()
+	}
 	stop := context.AfterFunc(ctx, func() { udp.Close(); tcp.Close() })
 	defer stop()
 	var workers sync.WaitGroup

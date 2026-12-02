@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -38,6 +39,38 @@ type Registry struct {
 	lock            *os.File
 	closed          bool
 	fault           error
+}
+
+type Entry struct {
+	Reference Ref    `json:"reference"`
+	Phase     string `json:"phase"`
+	Error     string `json:"error,omitempty"`
+}
+
+// Entries is an observation, not authorization to adopt or recreate a pin.
+// Every operation still revalidates the exact generation and kernel instance.
+func (r *Registry) Entries() []Entry {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]Entry, 0, len(r.records))
+	for _, record := range r.records {
+		entry := Entry{Reference: record.Ref, Phase: record.Phase}
+		if r.closed {
+			entry.Error = "namespace registry closed"
+		} else if r.fault != nil {
+			entry.Error = r.fault.Error()
+		} else {
+			f, err := r.verify(record)
+			if err != nil {
+				entry.Error = err.Error()
+			} else {
+				f.Close()
+			}
+		}
+		out = append(out, entry)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Reference.Scope.Key() < out[j].Reference.Scope.Key() })
+	return out
 }
 
 // Open locks a root-private registry. Existing pins survive manager restarts.

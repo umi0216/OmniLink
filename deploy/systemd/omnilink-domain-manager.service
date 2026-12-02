@@ -1,0 +1,37 @@
+[Unit]
+Description=OmniLink persistent network domain manager
+After=local-fs.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/local/lib/omnilink/omnilink -role network-domain-manager -config /etc/omnilink/domain-manager.json
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=30
+KillMode=control-group
+LimitCORE=0
+TasksMax=512
+MemoryMax=512M
+UMask=0077
+RuntimeDirectory=omnilink-domains
+RuntimeDirectoryMode=0700
+StateDirectory=omnilink-domains
+StateDirectoryMode=0700
+NoNewPrivileges=true
+# The broker pins namespaces; each worker drops all but NET_ADMIN/NET_RAW before exec.
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_NET_ADMIN CAP_NET_RAW CAP_SETPCAP
+RestrictNamespaces=net
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+LockPersonality=true
+# Pins must survive service restarts in the host mount namespace. Filesystem
+# sandbox options that imply a private mount namespace must not be added here.
+PrivateMounts=false
+PrivateTmp=false
+PrivateDevices=false
+ProtectSystem=false
+ProtectHome=false
+
+[Install]
+WantedBy=multi-user.target

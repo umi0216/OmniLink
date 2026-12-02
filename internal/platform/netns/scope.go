@@ -37,6 +37,16 @@ type Ref struct {
 	Generation string `json:"generation"`
 }
 
+func (r Ref) Validate() error {
+	if err := r.Scope.Validate(); err != nil {
+		return err
+	}
+	if !validToken(r.Generation) {
+		return errors.New("invalid network namespace generation")
+	}
+	return nil
+}
+
 func validToken(s string) bool {
 	b, err := hex.DecodeString(s)
 	return err == nil && len(b) == 24 && strings.ToLower(s) == s

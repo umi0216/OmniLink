@@ -12,6 +12,7 @@ type HelperConfig struct {
 	FirewallConfirmSeconds int    `json:"firewall_confirm_seconds,omitempty"`
 	AllowHostNetworks      bool   `json:"allow_host_networks,omitempty"`
 	IPsecSocket            string `json:"ipsec_socket,omitempty"`
+	DomainSocket           string `json:"domain_socket,omitempty"`
 	AllowDNSCapture        bool   `json:"allow_dns_capture,omitempty"`
 	AllowDefaultCapture    bool   `json:"allow_default_capture,omitempty"`
 	AllowSiteNAT           bool   `json:"allow_site_nat,omitempty"`

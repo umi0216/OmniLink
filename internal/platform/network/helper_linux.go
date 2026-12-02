@@ -22,6 +22,7 @@ type HelperConfig struct {
 	FirewallConfirmSeconds int    `json:"firewall_confirm_seconds,omitempty"`
 	AllowHostNetworks      bool   `json:"allow_host_networks,omitempty"`
 	IPsecSocket            string `json:"ipsec_socket,omitempty"`
+	DomainSocket           string `json:"domain_socket,omitempty"`
 	AllowDNSCapture        bool   `json:"allow_dns_capture,omitempty"`
 	AllowDefaultCapture    bool   `json:"allow_default_capture,omitempty"`
 	AllowSiteNAT           bool   `json:"allow_site_nat,omitempty"`
@@ -64,6 +65,9 @@ func RunHelper(ctx context.Context, c HelperConfig) error {
 	}
 	if c.IPsecSocket != "" && !filepath.IsAbs(c.IPsecSocket) {
 		return errors.New("IPsec socket must be absolute")
+	}
+	if c.DomainSocket != "" && !filepath.IsAbs(c.DomainSocket) {
+		return errors.New("namespace manager socket must be absolute")
 	}
 	driver, err := NewLinux(c.ServiceUID)
 	if err != nil {
@@ -228,6 +232,8 @@ func RunHelper(ctx context.Context, c HelperConfig) error {
 	}
 	handler, closeProxy := ipsecProxy(ctx, c.IPsecSocket, ServerFirewallHandler(serverFirewall, c.AllowServerFirewall, Handler(manager)))
 	defer closeProxy()
+	handler, closeDomains := domainProxy(ctx, c.DomainSocket, handler)
+	defer closeDomains()
 	server := httpx.Server("", handler)
 	server.ReadTimeout = 30 * time.Second
 	server.WriteTimeout = 40 * time.Second
