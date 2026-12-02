@@ -55,14 +55,15 @@ type ClientConfig struct {
 	PasswordHash           string            `json:"password_hash"`
 }
 type clientIdentity struct {
-	ActiveActive bool                  `json:"active_active,omitempty"`
-	Coordinators []CoordinatorEndpoint `json:"coordinators,omitempty"`
-	IdentityKey  []byte                `json:"identity_key"`
-	GatewayURL   string                `json:"gateway_url,omitempty"`
-	Pin          string                `json:"pin,omitempty"`
-	NodeID       string                `json:"node_id,omitempty"`
-	Name         string                `json:"name,omitempty"`
-	Token        string                `json:"token,omitempty"`
+	localRendezvous bool                  // Freshly negotiated, process-local capability; never a persisted authorization.
+	ActiveActive    bool                  `json:"active_active,omitempty"`
+	Coordinators    []CoordinatorEndpoint `json:"coordinators,omitempty"`
+	IdentityKey     []byte                `json:"identity_key"`
+	GatewayURL      string                `json:"gateway_url,omitempty"`
+	Pin             string                `json:"pin,omitempty"`
+	NodeID          string                `json:"node_id,omitempty"`
+	Name            string                `json:"name,omitempty"`
+	Token           string                `json:"token,omitempty"`
 }
 type ClientManager struct {
 	raftMemberID       string // immutable local configuration; never assigned by ordinary enrollment

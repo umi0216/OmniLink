@@ -22,6 +22,9 @@ import (
 )
 
 func activePair(t *testing.T) (context.Context, []*Gateway, []*httptest.Server) {
+	return activePairOptions(t, false, false)
+}
+func activePairOptions(t *testing.T, discovery, blockRendezvous bool) (context.Context, []*Gateway, []*httptest.Server) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -38,6 +41,10 @@ func activePair(t *testing.T) (context.Context, []*Gateway, []*httptest.Server) 
 			t.Fatal(err)
 		}
 		s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if blockRendezvous && r.URL.Path == control.InternalPrefix+"peer" {
+				http.Error(w, "injected unreachable internal rendezvous", http.StatusServiceUnavailable)
+				return
+			}
 			if strings.HasPrefix(r.URL.Path, control.InternalPrefix) {
 				g.plane.ServeHTTP(w, r)
 				return
@@ -54,6 +61,10 @@ func activePair(t *testing.T) (context.Context, []*Gateway, []*httptest.Server) 
 			roles = append(roles, "controller")
 		}
 		peers = append(peers, control.Peer{ID: id, URL: s.URL, Pin: hex.EncodeToString(sum[:]), PublicKey: base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey)), Roles: roles})
+		if discovery {
+			peers[len(peers)-1].DiscoverURL = s.URL
+			peers[len(peers)-1].DiscoverPin = hex.EncodeToString(sum[:])
+		}
 		keys = append(keys, key)
 		gs = append(gs, g)
 		servers = append(servers, s)
@@ -87,7 +98,13 @@ func activePair(t *testing.T) (context.Context, []*Gateway, []*httptest.Server) 
 }
 
 func TestActiveCrossCoordinatorPeerAndAuthority(t *testing.T) {
-	ctx, gs, servers := activePair(t)
+	testCrossCoordinatorPeer(t, false)
+}
+func TestPeerRendezvousSurvivesUnavailableInternalForward(t *testing.T) {
+	testCrossCoordinatorPeer(t, true)
+}
+func testCrossCoordinatorPeer(t *testing.T, blocked bool) {
+	ctx, gs, servers := activePairOptions(t, blocked, blocked)
 	clients := []*ClientManager{managerFixture(t), managerFixture(t)}
 	for i, m := range clients {
 		m.config.CoordinatorConnections = 1
@@ -140,6 +157,14 @@ func TestActiveCrossCoordinatorPeerAndAuthority(t *testing.T) {
 		t.Fatal(rec.Code, rec.Body.String())
 	}
 	json.Unmarshal(rec.Body.Bytes(), &rule)
+	if blocked {
+		for _, g := range gs {
+			denied := call(g.ConsoleHandler(), "GET", "/node-api/peer/"+rule.ID+"?revision="+rule.Revision, nil, map[string]string{localRendezvousHeader: "local"})
+			if denied.Code != 401 && denied.Code != 403 {
+				t.Fatal("local rendezvous bypassed identity", denied.Code)
+			}
+		}
+	}
 	deadline := time.Now().Add(25 * time.Second)
 	ready := false
 	for time.Now().Before(deadline) {

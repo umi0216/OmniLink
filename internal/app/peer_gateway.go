@@ -377,7 +377,7 @@ func (g *Gateway) connectPeer(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 403, errors.New("此节点未获得当前服务授权"))
 		return
 	}
-	if g.plane != nil && g.plane.active && r.Context().Value(forwardedPeerKey{}) == nil {
+	if g.plane != nil && g.plane.active && r.Context().Value(forwardedPeerKey{}) == nil && r.Header.Get(localRendezvousHeader) != "local" {
 		g.enrollMu.Unlock()
 		if g.plane.forwardPeer(w, r, node.ID, rule) {
 			return

@@ -127,7 +127,7 @@ func (g *Gateway) activeGate(next http.Handler) http.Handler {
 				return
 			}
 			endpoints := g.plane.coordinatorEndpoints()
-			httpx.Reply(w, 200, map[string]any{"active_active": true, "endpoints": endpoints, "authorization_until": g.plane.until()})
+			httpx.Reply(w, 200, map[string]any{"active_active": true, "peer_rendezvous_local": len(endpoints) > 0, "endpoints": endpoints, "authorization_until": g.plane.until()})
 			return
 		}
 		if (stringsHasPrefix(path, "/node-api/") && path != "/node-api/enroll") || path == "/v1/register" {

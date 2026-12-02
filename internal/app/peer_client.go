@@ -338,12 +338,10 @@ func (m *ClientManager) runPeer(ctx context.Context, state clientIdentity, clien
 	lastError := ""
 	var relayUntil time.Time
 	var retry pathquality.Backoff
+	var rendezvousFailures uint64
 	for ctx.Err() == nil {
 		if state.ActiveActive {
-			m.mu.RLock()
-			generation := m.generation
-			m.mu.RUnlock()
-			state = m.selectCoordinator(ctx, state, generation)
+			state = m.selectPeerCoordinator(ctx, state, rule.ID, rendezvousFailures)
 			if next, err := security.PinnedClient(state.GatewayURL, state.Pin); err == nil {
 				client = next
 			}
@@ -353,6 +351,12 @@ func (m *ClientManager) runPeer(ctx context.Context, state clientIdentity, clien
 		tracePeer(attempt, "attempt_started", nil)
 		err := m.servePeer(attempt, state, client, headers, rule, target, time.Now().Before(relayUntil))
 		tracePeer(attempt, "attempt_ended", err, "context_canceled", ctx.Err() != nil)
+		var negotiation *peerRendezvousError
+		if errors.As(err, &negotiation) {
+			rendezvousFailures++
+		} else {
+			rendezvousFailures = 0
+		}
 		if routeHealth(attempt).Snapshot(time.Now(), pathquality.Config{}.Normalized()).Ready {
 			retry.Reset()
 		}
@@ -369,6 +373,9 @@ func (m *ClientManager) runPeer(ctx context.Context, state clientIdentity, clien
 		message := "连接中断，正在重新协商"
 		if err != nil {
 			message = err.Error()
+			if len(message) > 280 {
+				message = strings.ToValidUTF8(message[:280], "�")
+			}
 		}
 		lastError = message
 		m.peering.status(PeerStatus{Execution: rule.Execution, Name: rule.Name, Listen: rule.Listen, Role: peerRole(rule, state.NodeID), Rule: rule.ID, Revision: rule.Revision, State: "retrying", Error: message})
@@ -433,10 +440,14 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 	parent = withRouteHealth(parent, rule)
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	headers = headers.Clone()
+	if state.localRendezvous {
+		headers.Set(localRendezvousHeader, "local")
+	}
 	ws, _, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(state.GatewayURL, "https")+"/node-api/peer/"+url.PathEscape(rule.ID)+"?revision="+url.QueryEscape(rule.Revision), &websocket.DialOptions{HTTPClient: client, HTTPHeader: headers})
 	if err != nil {
 		tracePeer(parent, "signaling_dial_failed", err)
-		return errors.New("等待对端上线或当前授权生效")
+		return &peerRendezvousError{cause: err}
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(128 << 10)
@@ -449,7 +460,7 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 	}
 	if err := wsjson.Read(setup, ws, &hello); err != nil {
 		tracePeer(parent, "greeting_failed", err)
-		return errors.New("等待对端连接超时")
+		return &peerRendezvousError{cause: err}
 	}
 	tracePeer(parent, "greeting_received", nil)
 	provider := state.NodeID == rule.Provider

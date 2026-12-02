@@ -14,6 +14,10 @@ import (
 
 // Discover only through an enrolled, pinned coordinator. Never trust a redirect.
 func (m *ClientManager) selectCoordinator(ctx context.Context, state clientIdentity, generation uint64) clientIdentity {
+	return m.discoverCoordinator(ctx, state, generation, true)
+}
+func (m *ClientManager) discoverCoordinator(ctx context.Context, state clientIdentity, generation uint64, persist bool) clientIdentity {
+	state.localRendezvous = false
 	endpoints := append([]CoordinatorEndpoint{{URL: state.GatewayURL, Pin: state.Pin}}, state.Coordinators...)
 	seen := map[string]bool{}
 	for _, endpoint := range endpoints {
@@ -41,9 +45,10 @@ func (m *ClientManager) selectCoordinator(ctx context.Context, state clientIdent
 			continue
 		}
 		var result struct {
-			ActiveActive bool                  `json:"active_active"`
-			Leader       CoordinatorEndpoint   `json:"leader"`
-			Endpoints    []CoordinatorEndpoint `json:"endpoints"`
+			ActiveActive    bool                  `json:"active_active"`
+			LocalRendezvous bool                  `json:"peer_rendezvous_local"`
+			Leader          CoordinatorEndpoint   `json:"leader"`
+			Endpoints       []CoordinatorEndpoint `json:"endpoints"`
 		}
 		err = json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&result)
 		response.Body.Close()
@@ -74,6 +79,10 @@ func (m *ClientManager) selectCoordinator(ctx context.Context, state clientIdent
 			state.Pin = result.Leader.Pin
 		}
 		state.Coordinators = result.Endpoints
+		state.localRendezvous = result.ActiveActive && result.LocalRendezvous && slices.Contains(result.Endpoints, endpoint)
+		if !persist {
+			return state
+		}
 		m.joinMu.Lock()
 		m.mu.Lock()
 		if m.generation == generation && m.identity.Token == state.Token {
