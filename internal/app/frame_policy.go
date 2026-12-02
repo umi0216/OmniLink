@@ -46,7 +46,7 @@ func (m *ClientManager) frameBindings(configs []frameConfig) error {
 			b.Access.Families = slices.DeleteFunc(b.Access.Families, func(v string) bool { return !slices.Contains(c.Families, v) })
 			b.Ref.Revision = model.Digest([]any{b.Grant, b.Access, b.Profile, b.PathPolicy})
 
-			p, e := resourceRule(s.view, b)
+			p, e := s.plan(b)
 			if e == nil && frameLocalScope(c, p, node) == nil {
 				wanted[b.Ref.ID] = b
 			}
@@ -114,7 +114,7 @@ func (m *ClientManager) framePolicySnapshot(c frameConfig) (model.FrameSourcePol
 		if !b.Enabled || b.Access.Mode != "frame" {
 			return
 		}
-		p, e := resourceRule(s.view, b)
+		p, e := s.plan(b)
 		if e == nil && frameLocalScope(c, p, node) == nil {
 			rules = append(rules, p)
 			for _, end := range []time.Time{p.FrameSources.ExpiresAt, p.FrameTargets.ExpiresAt} {

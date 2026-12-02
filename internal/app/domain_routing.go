@@ -28,7 +28,7 @@ func validateDomainBindings(s *bindingStore, b model.AccessBinding) error {
 			if target.Ref != selector.Binding || target.Consumer != b.Consumer || !target.Enabled || target.Access.Mode != "packet-listener" {
 				continue
 			}
-			p, err := resourceRule(s.view, target)
+			p, err := s.plan(target)
 			if err == nil && p.Sources != nil {
 				found = true
 				break
@@ -71,7 +71,7 @@ func (m *ClientManager) currentDomainBinding(parent PeerRule, target model.Resou
 		if b.Ref != target || b.Consumer != parent.Consumer || !b.Enabled || b.Access.Mode != "packet-listener" {
 			continue
 		}
-		if rule, err := resourceRule(m.bindings.view, b); err != nil || rule.Sources == nil {
+		if rule, err := m.bindings.plan(b); err != nil || rule.Sources == nil {
 			return model.AccessBinding{}, errors.New("域名出口授权已失效")
 		}
 		return b, nil

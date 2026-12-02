@@ -205,6 +205,14 @@ func testNativePacketBusinessPacketsRevocationAndSharedRouter(t *testing.T, prof
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	if signaling {
+		for _, router := range routers {
+			routes := router.Routes()
+			if len(routes) == 0 || routes[0].Health.Samples < 1 || routes[0].Health.RTTMS <= 0 {
+				t.Fatal("authenticated probe was not attached to its business session", routes)
+			}
+		}
+	}
 	request := nativeFaultUDP("10.247.0.2", "10.247.0.1", 42000, 8080)
 	reply := nativeFaultUDP("10.247.0.1", "10.247.0.2", 8080, 42000)
 	for _, direction := range []struct {

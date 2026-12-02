@@ -48,7 +48,7 @@ func (m *ClientManager) prepareKernelGuard(r network.Request, fill bool) (networ
 	if !found {
 		return r, time.Time{}, errors.New("包接入不可用")
 	}
-	rule, e := resourceRule(m.bindings.view, b)
+	rule, e := m.bindings.plan(b)
 	if e != nil {
 		return r, time.Time{}, e
 	}

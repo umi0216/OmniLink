@@ -86,7 +86,7 @@ func (m *ClientManager) maintainNetwork(ctx context.Context) {
 				if valid {
 					for _, b := range m.bindings.disk.Bindings {
 						if b.Consumer == node {
-							if _, err := resourceRule(m.bindings.view, b); err == nil {
+							if _, err := m.bindings.plan(b); err == nil {
 								allowed = append(allowed, b)
 							}
 						}

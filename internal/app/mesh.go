@@ -22,10 +22,13 @@ import (
 	"stunturn/internal/platform/network"
 	"stunturn/internal/platform/tun"
 	"stunturn/internal/storage"
+	"stunturn/internal/transport/pathquality"
 	"stunturn/internal/transport/qos"
 )
 
 type meshConfig struct {
+	Standbys         []meshStandby             `json:"standbys,omitempty"`
+	PathSelection    pathquality.Config        `json:"path_selection,omitempty"`
 	RoutePreferences []mesh.Preference         `json:"route_preferences,omitempty"`
 	QoS              qos.Config                `json:"qos,omitempty"`
 	Profile          string                    `json:"profile,omitempty"`
@@ -94,6 +97,12 @@ func (m *ClientManager) meshService(c meshConfig) model.Service {
 	return model.Service{ID: resourceRefID(c.Network, "mesh-local", m.snapshot().NodeID+"\x00"+c.Ownership.RoutingDomain), Name: "Mesh " + c.Ownership.RoutingDomain, Kind: "network", Enabled: true, Network: &model.NetworkPolicy{Targets: c.Ownership, Networks: c.Networks, Ports: c.Ports}}
 }
 func validateMeshConfig(c meshConfig, state *resourceState, node string, now time.Time) error {
+	if err := validateMeshStandbys(c); err != nil {
+		return err
+	}
+	if err := c.PathSelection.Validate(); err != nil {
+		return err
+	}
 	if err := mesh.ValidatePreferences(c.RoutePreferences); err != nil {
 		return err
 	}
@@ -167,7 +176,11 @@ func (m *ClientManager) meshAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.Enabled {
-		if c.Profile == connectivity.NativeIPsecProfile && !m.ipsecAvailable.Load() {
+		needsIPsec := c.Profile == connectivity.NativeIPsecProfile
+		for _, p := range c.Standbys {
+			needsIPsec = needsIPsec || p.Profile == connectivity.NativeIPsecProfile
+		}
+		if needsIPsec && !m.ipsecAvailable.Load() {
 			httpx.Error(w, 409, errors.New("本机 IPsec 执行器未启用"))
 			return
 		}
@@ -256,6 +269,9 @@ func (m *ClientManager) meshAPI(w http.ResponseWriter, r *http.Request) {
 // Reconcile local intent to ordinary ServiceDefinition/AccessBinding resources.
 // It cannot manufacture grants. Automatic connections only consume valid grants.
 func (m *ClientManager) meshBindings(c meshConfig) error {
+	if err := validateMeshStandbys(c); err != nil {
+		return err
+	}
 	s := m.bindings
 	node := m.snapshot().NodeID
 	s.mu.Lock()
@@ -270,30 +286,40 @@ func (m *ClientManager) meshBindings(c meshConfig) error {
 			if !ok || service.Definition.Network == nil || g.Consumer != node || service.Definition.Network.Targets.RoutingDomain != c.Ownership.RoutingDomain || g.Scope == nil {
 				continue
 			}
-			id := meshBindingID(c.Network, node, g.Ref)
-			b := model.AccessBinding{Schema: 1, Name: service.Definition.Name, Ref: model.ResourceRef{Network: c.Network, ID: id}, Grant: g.Ref, Consumer: node, Access: model.AccessSpec{Mode: "mesh", Protocol: "ip-native", Networks: g.Scope.Networks, Families: g.Scope.Families, Adapters: []string{connectivity.NativePacketAdapter}}, Profile: "omnilink-wireguard-v1", PathPolicy: c.Path, Enabled: true}
-			if connectivity.IsNativePacketProfile(c.Profile) {
-				b.Profile = c.Profile
-				b.Access.Adapters = nil
-			}
-			b.Ref.Revision = model.Digest([]any{b.Grant, b.Access, b.PathPolicy})
-			if b.Profile != connectivity.StreamWireGuardProfile {
-				b.Ref.Revision = model.Digest([]any{b.Grant, b.Access, b.PathPolicy, b.Profile})
-			}
-			if p, err := resourceRule(s.view, b); err == nil && nativeLocalScope(c, p, node) == nil {
-				wanted[id] = b
+			choices := append([]meshStandby{{Profile: canonicalMeshProfile(c.Profile), Path: c.Path}}, c.Standbys...)
+			for i, choice := range choices {
+				id := meshBindingID(c.Network, node, g.Ref)
+				if i > 0 {
+					id = meshStandbyBindingID(c.Network, node, g.Ref, choice)
+				}
+				b := model.AccessBinding{Schema: 1, Name: service.Definition.Name, Ref: model.ResourceRef{Network: c.Network, ID: id}, Grant: g.Ref, Consumer: node, Access: model.AccessSpec{Mode: "mesh", Protocol: "ip-native", Networks: g.Scope.Networks, Families: g.Scope.Families, Adapters: []string{connectivity.NativePacketAdapter}}, Profile: "omnilink-wireguard-v1", PathPolicy: choice.Path, Enabled: true}
+				if connectivity.IsNativePacketProfile(choice.Profile) {
+					b.Profile = choice.Profile
+					b.Access.Adapters = nil
+				}
+				b.Ref.Revision = model.Digest([]any{b.Grant, b.Access, b.PathPolicy})
+				if b.Profile != connectivity.StreamWireGuardProfile {
+					b.Ref.Revision = model.Digest([]any{b.Grant, b.Access, b.PathPolicy, b.Profile})
+				}
+				if p, err := s.plan(b); err == nil && nativeLocalScope(c, p, node) == nil {
+					wanted[id] = b
+				}
 			}
 		}
 	}
 	next := s.disk
 	next.Bindings = nil
 	for _, b := range s.disk.Bindings {
-		if b.Access.Mode == "mesh" && b.Ref.ID == meshBindingID(b.Ref.Network, node, b.Grant) {
+		if isManagedMeshBinding(b, node) {
 			continue
 		}
 		next.Bindings = append(next.Bindings, b)
 		if b.Enabled && b.Access.Mode == "mesh" {
-			delete(wanted, meshBindingID(b.Ref.Network, node, b.Grant))
+			for id, auto := range wanted {
+				if auto.Grant == b.Grant {
+					delete(wanted, id)
+				}
+			}
 		}
 	}
 	ids := make([]string, 0, len(wanted))
@@ -484,6 +510,7 @@ func (m *ClientManager) maintainMesh(ctx context.Context) {
 		c := n.config()
 		if router != nil {
 			_ = router.SetPreferences(c.RoutePreferences)
+			_ = router.SetSelection(c.PathSelection)
 		}
 		if router != nil && router.QoS() != c.QoS.Normalized() {
 			closeRouter()
@@ -555,6 +582,9 @@ func (m *ClientManager) maintainMesh(ctx context.Context) {
 						router, err = mesh.NewWithQoS(dev, c.QoS)
 						if err == nil {
 							err = router.SetPreferences(c.RoutePreferences)
+							if err == nil {
+								err = router.SetSelection(c.PathSelection)
+							}
 						}
 						if err != nil {
 							dev.Close()

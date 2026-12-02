@@ -43,7 +43,7 @@ func (m *ClientManager) meshNames() map[string][]string {
 		if b.Access.Mode != "mesh" {
 			continue
 		}
-		p, err := resourceRule(s.view, b)
+		p, err := s.plan(b)
 		if err != nil || p.Targets == nil || p.Targets.RoutingDomain != c.Ownership.RoutingDomain || nativeLocalScope(c, p, m.snapshot().NodeID) != nil {
 			continue
 		}

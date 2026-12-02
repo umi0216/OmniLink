@@ -17,6 +17,9 @@ import (
 // The application binds a local, continuously checked grant to independent
 // executors. No executor reaches Raft or decides the caller's identity itself.
 func (m *ClientManager) authorizedPeerService(rule PeerRule) (model.Service, error) {
+	if err := m.checkKnownResourceDenial(rule); err != nil {
+		return model.Service{}, err
+	}
 	identity := m.snapshot()
 	p := m.peering
 	p.mu.Lock()

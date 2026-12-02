@@ -33,7 +33,7 @@ func (m *ClientManager) meshPolicySnapshot(c meshConfig) ([]PeerRule, time.Time,
 		if !b.Enabled || b.Access.Mode != "mesh" {
 			return
 		}
-		p, err := resourceRule(s.view, b)
+		p, err := s.plan(b)
 		if err != nil || p.Targets == nil || p.Targets.RoutingDomain != c.Ownership.RoutingDomain || nativeLocalScope(c, p, node) != nil {
 			return
 		}

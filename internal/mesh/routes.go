@@ -5,6 +5,8 @@ import (
 	"net/netip"
 	"slices"
 	"sort"
+	"stunturn/internal/transport/pathquality"
+	"time"
 )
 
 // Preference is local selection intent, never a prefix advertisement or ACL.
@@ -31,7 +33,10 @@ func ValidatePreferences(values []Preference) error {
 }
 
 func metricFor(l *Link, prefs []Preference) int {
-	metric := 100
+	metric := l.BaseMetric
+	if metric == 0 {
+		metric = 100
+	}
 	for _, p := range prefs {
 		if p.Node == l.Peer && p.Profile == "" {
 			metric = p.Metric
@@ -49,18 +54,40 @@ type routeCandidate struct {
 	prefix netip.Prefix
 	link   *Link
 	metric int
+	health pathquality.Snapshot
+}
+
+type routeChoice struct {
+	link  *Link
+	since time.Time
+}
+
+func (r *Router) SetSelection(c pathquality.Config) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c = c.Normalized()
+	if c != r.selection {
+		r.selected = map[string]routeChoice{}
+	}
+	r.selection = c
+	r.rebuild()
+	return nil
 }
 
 // Route describes only attached, authenticated sessions. Its existence is not
 // permission to send: every selection and actual send still checks the guard.
 type Route struct {
-	Prefix     string `json:"prefix"`
-	Session    string `json:"session"`
-	Peer       string `json:"peer"`
-	Profile    string `json:"profile"`
-	Metric     int    `json:"metric"`
-	Direction  string `json:"direction"`
-	Preference string `json:"preference"`
+	Prefix     string               `json:"prefix"`
+	Session    string               `json:"session"`
+	Peer       string               `json:"peer"`
+	Profile    string               `json:"profile"`
+	Metric     int                  `json:"metric"`
+	Direction  string               `json:"direction"`
+	Preference string               `json:"preference"`
+	Health     pathquality.Snapshot `json:"health"`
 }
 
 func (r *Router) SetPreferences(p []Preference) error {
@@ -73,15 +100,17 @@ func (r *Router) SetPreferences(p []Preference) error {
 		return nil
 	}
 	r.preferences = append([]Preference(nil), p...)
+	r.selected = map[string]routeChoice{}
 	r.rebuild()
 	return nil
 }
 
 func (r *Router) rebuildRoutes() {
 	var candidates []routeCandidate
+	now := r.now()
 	for _, l := range r.links {
 		for _, prefix := range l.prefixes {
-			candidates = append(candidates, routeCandidate{prefix, l, metricFor(l, r.preferences)})
+			candidates = append(candidates, routeCandidate{prefix: prefix, link: l, metric: metricFor(l, r.preferences), health: l.Health.Snapshot(now, r.selection)})
 		}
 	}
 	sort.Slice(candidates, func(i, j int) bool {
@@ -94,6 +123,9 @@ func (r *Router) rebuildRoutes() {
 		if a.prefix.Bits() != b.prefix.Bits() {
 			return a.prefix.Bits() > b.prefix.Bits()
 		}
+		if a.prefix != b.prefix {
+			return a.prefix.Addr().Less(b.prefix.Addr())
+		}
 		if a.metric != b.metric {
 			return a.metric < b.metric
 		}
@@ -102,6 +134,54 @@ func (r *Router) rebuildRoutes() {
 		}
 		return a.prefix.String() < b.prefix.String()
 	})
+	// The first pass groups equal scopes in static preference order. Quality
+	// may promote one live candidate after sufficient observation and hold time.
+	choices := map[string]routeChoice{}
+	for start := 0; start < len(candidates); {
+		end := start + 1
+		for end < len(candidates) && candidates[end].prefix == candidates[start].prefix && candidates[end].link.Provider == candidates[start].link.Provider {
+			end++
+		}
+		group := candidates[start:end]
+		key := group[0].prefix.String()
+		if group[0].link.Provider {
+			key = "return:" + key
+		}
+		choice, exists := r.selected[key]
+		current := 0
+		found := false
+		for i, c := range group {
+			if exists && c.link == choice.link {
+				current = i
+				found = true
+				break
+			}
+		}
+		if !found || !r.selection.Enabled {
+			current = 0
+			choice = routeChoice{group[0].link, now}
+		}
+		if r.selection.Enabled && now.Sub(choice.since) >= time.Duration(r.selection.HoldSeconds)*time.Second {
+			best := current
+			for i, c := range group {
+				if c.health.Ready && (!group[best].health.Ready || c.health.Score(c.metric, r.selection) < group[best].health.Score(group[best].metric, r.selection)) {
+					best = i
+				}
+			}
+			if best != current && group[best].health.Ready && (!group[current].health.Ready || group[best].health.Score(group[best].metric, r.selection) < group[current].health.Score(group[current].metric, r.selection)*(1-float64(r.selection.ImprovementPercent)/100)) {
+				current = best
+				choice = routeChoice{group[best].link, now}
+			}
+		}
+		choices[key] = choice
+		if current != 0 {
+			selected := group[current]
+			copy(group[1:current+1], group[:current])
+			group[0] = selected
+		}
+		start = end
+	}
+	r.selected = choices
 	r.routes = candidates
 }
 
@@ -121,7 +201,7 @@ func (r *Router) Routes() []Route {
 			preference = "alternate"
 		}
 		seen[key] = true
-		result = append(result, Route{Prefix: c.prefix.String(), Session: c.link.ID, Peer: c.link.Peer, Profile: c.link.Profile, Metric: c.metric, Direction: direction, Preference: preference})
+		result = append(result, Route{Prefix: c.prefix.String(), Session: c.link.ID, Peer: c.link.Peer, Profile: c.link.Profile, Metric: c.metric, Direction: direction, Preference: preference, Health: c.health})
 	}
 	return result
 }

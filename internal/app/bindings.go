@@ -35,6 +35,10 @@ type bindingDisk struct {
 	Receipts []bindingReceipt      `json:"receipts,omitempty"`
 }
 type bindingStore struct {
+	denialPending   bool
+	denials         map[resourceDenial]bool
+	denialError     error
+	denialExhausted bool
 	privateBindings map[string]bool
 	mu              sync.Mutex
 	migrationMu     sync.Mutex
@@ -77,6 +81,9 @@ func openBindings(path string) (*bindingStore, error) {
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
+	if err := s.readDenials(); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 func (m *ClientManager) bindingReport() []model.AccessBinding {
@@ -100,6 +107,12 @@ func (m *ClientManager) acceptResourceView(view *resourceState, until time.Time)
 	defer m.bindings.mu.Unlock()
 	now := time.Now()
 	if view == nil || view.Schema >= 8 && view.ViewFor != identity.NodeID || view.validate() != nil || m.bindings.lease.Confirm(0, now, until, now, 10*time.Minute) != nil {
+		m.bindings.view = nil
+		m.bindings.until = time.Time{}
+		m.bindings.lease.Revoke()
+		return
+	}
+	if err := m.bindings.rememberDenials(view); err != nil {
 		m.bindings.view = nil
 		m.bindings.until = time.Time{}
 		m.bindings.lease.Revoke()
@@ -147,6 +160,9 @@ func (m *ClientManager) checkLocalBinding(p PeerRule) error {
 	return errors.New("local binding stopped or changed")
 }
 func (m *ClientManager) checkConsumerGrant(rule PeerRule) error {
+	if err := m.checkKnownResourceDenial(rule); err != nil {
+		return err
+	}
 	if m.snapshot().NodeID != rule.Consumer {
 		return errors.New("consumer mismatch")
 	}
@@ -249,7 +265,7 @@ func (m *ClientManager) bindingAPI(w http.ResponseWriter, r *http.Request) {
 			}
 			check := b
 			check.Enabled = true
-			if _, err := resourceRule(s.view, check); err != nil {
+			if _, err := s.plan(check); err != nil {
 				httpx.Error(w, 409, err)
 				return
 			}
@@ -428,7 +444,7 @@ func validBindingShape(b model.AccessBinding) error {
 }
 
 func managedNetworkBinding(b model.AccessBinding, node string) string {
-	if b.Access.Mode == "mesh" && b.Ref.ID == meshBindingID(b.Ref.Network, node, b.Grant) {
+	if isManagedMeshBinding(b, node) {
 		return "mesh"
 	}
 	if b.Access.Mode == "frame" && b.Ref.ID == frameBindingID(b.Ref.Network, node, b.Grant) {

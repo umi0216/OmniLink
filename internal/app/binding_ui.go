@@ -26,7 +26,13 @@ type bindingOffer struct {
 	Choices []bindingChoice         `json:"choices"`
 }
 
-func bindingChoices(state *resourceState, g model.AccessGrant, consumer string) []bindingChoice {
+func bindingChoices(state *resourceState, g model.AccessGrant, consumer string, denial ...func(PeerRule) error) []bindingChoice {
+	check := func(p PeerRule, err error) error {
+		if err == nil && len(denial) > 0 {
+			return denial[0](p)
+		}
+		return err
+	}
 	service, ok := state.service(g.Service)
 	if !ok {
 		return nil
@@ -81,7 +87,8 @@ func bindingChoices(state *resourceState, g model.AccessGrant, consumer string) 
 			choices[i].Profile = connectivity.StreamWireGuardProfile
 		}
 		b := model.AccessBinding{Schema: 1, Ref: model.ResourceRef{Network: state.Network, ID: security.RandomID(), Revision: security.RandomID()}, Grant: g.Ref, Consumer: consumer, Access: choices[i].Access, Profile: choices[i].Profile, PathPolicy: "auto", Enabled: true}
-		_, err := resourceRule(state, b)
+		p, err := resourceRule(state, b)
+		err = check(p, err)
 		choices[i].Supported = err == nil
 		if err != nil {
 			choices[i].Reason = err.Error()
@@ -104,7 +111,8 @@ func bindingChoices(state *resourceState, g model.AccessGrant, consumer string) 
 				}
 				if !choice.Configurable {
 					b := model.AccessBinding{Schema: 1, Ref: model.ResourceRef{Network: state.Network, ID: security.RandomID(), Revision: security.RandomID()}, Grant: g.Ref, Consumer: consumer, Access: choice.Access, Profile: choice.Profile, PathPolicy: "https", Enabled: true}
-					_, err := resourceRule(state, b)
+					p, err := resourceRule(state, b)
+					err = check(p, err)
 					choice.Supported = err == nil
 					choice.Reason = ""
 					if err != nil {
@@ -126,7 +134,7 @@ func (m *ClientManager) bindingOptions(w http.ResponseWriter, r *http.Request) {
 	valid := s.view != nil && s.lease.Valid(time.Now())
 	if s.view != nil {
 		for _, g := range s.view.Grants {
-			if !g.Enabled || g.Consumer != identity.NodeID {
+			if !g.Enabled || g.Consumer != identity.NodeID || s.knownDenial(PeerRule{ResourceGrant: &g}) != nil {
 				continue
 			}
 			service, ok := s.view.service(g.Service)
@@ -142,7 +150,7 @@ func (m *ClientManager) bindingOptions(w http.ResponseWriter, r *http.Request) {
 			if pending {
 				continue
 			}
-			offers = append(offers, bindingOffer{service.Definition, g, bindingChoices(s.view, g, identity.NodeID)})
+			offers = append(offers, bindingOffer{service.Definition, g, bindingChoices(s.view, g, identity.NodeID, s.knownDenial)})
 		}
 	}
 	httpx.Reply(w, 200, map[string]any{"valid": valid, "offers": offers})
@@ -179,7 +187,7 @@ func (m *ClientManager) planBinding(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	rule, err := resourceRule(s.view, b)
+	rule, err := s.plan(b)
 	if err != nil {
 		httpx.Error(w, 409, err)
 		return

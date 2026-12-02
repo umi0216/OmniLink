@@ -24,6 +24,7 @@ func (m *ClientManager) serveNativePacketSession(ctx, setup context.Context, set
 	closeOnStop := context.AfterFunc(run, func() { w.Close() })
 	defer closeOnStop()
 	rtt, err := w.Probe(setup)
+	recordRouteProbe(ctx, rtt, err)
 	if err != nil {
 		return fmt.Errorf("原生包路径无法承载 MTU 1280: %w", err)
 	}
@@ -100,6 +101,7 @@ func (m *ClientManager) serveNativePacketSession(ctx, setup context.Context, set
 				}()
 			}
 		case answer := <-replies:
+			recordRouteProbe(ctx, answer.rtt, answer.err)
 			probing = false
 			if answer.err != nil {
 				return fmt.Errorf("原生包路径健康检查失败: %w", answer.err)

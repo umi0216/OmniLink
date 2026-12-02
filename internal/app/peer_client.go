@@ -30,6 +30,7 @@ import (
 	"stunturn/internal/security"
 	"stunturn/internal/storage"
 	"stunturn/internal/transport/budget"
+	"stunturn/internal/transport/pathquality"
 	"stunturn/internal/transport/stream"
 )
 
@@ -323,6 +324,7 @@ func (m *ClientManager) maintainPeers(ctx context.Context, state clientIdentity,
 func (m *ClientManager) runPeer(ctx context.Context, state clientIdentity, client *http.Client, headers http.Header, rule PeerRule, target string) {
 	lastError := ""
 	var relayUntil time.Time
+	var retry pathquality.Backoff
 	for ctx.Err() == nil {
 		if state.ActiveActive {
 			m.mu.RLock()
@@ -334,7 +336,11 @@ func (m *ClientManager) runPeer(ctx context.Context, state clientIdentity, clien
 			}
 		}
 		m.peering.status(PeerStatus{Execution: rule.Execution, Name: rule.Name, Listen: rule.Listen, Role: peerRole(rule, state.NodeID), Rule: rule.ID, Revision: rule.Revision, State: "connecting", Error: lastError})
-		err := m.servePeer(ctx, state, client, headers, rule, target, time.Now().Before(relayUntil))
+		attempt := withRouteHealth(ctx, rule)
+		err := m.servePeer(attempt, state, client, headers, rule, target, time.Now().Before(relayUntil))
+		if routeHealth(attempt).Snapshot(time.Now(), pathquality.Config{}.Normalized()).Ready {
+			retry.Reset()
+		}
 		if state.ActiveActive {
 			client.CloseIdleConnections()
 		}
@@ -351,10 +357,14 @@ func (m *ClientManager) runPeer(ctx context.Context, state clientIdentity, clien
 		}
 		lastError = message
 		m.peering.status(PeerStatus{Execution: rule.Execution, Name: rule.Name, Listen: rule.Listen, Role: peerRole(rule, state.NodeID), Rule: rule.ID, Revision: rule.Revision, State: "retrying", Error: message})
+		delay := 3 * time.Second
+		if rule.Protocol == "route" {
+			delay = retry.Failure()
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(3 * time.Second):
+		case <-time.After(delay):
 		}
 	}
 }
@@ -404,6 +414,7 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 		parent, cancelSource = context.WithDeadline(parent, rule.Sources.ExpiresAt)
 		defer cancelSource()
 	}
+	parent = withRouteHealth(parent, rule)
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	ws, _, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(state.GatewayURL, "https")+"/node-api/peer/"+url.PathEscape(rule.ID)+"?revision="+url.QueryEscape(rule.Revision), &websocket.DialOptions{HTTPClient: client, HTTPHeader: headers})
@@ -698,6 +709,7 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 		listener, err = tunnel.Net.ListenTCPAddrPort(netip.AddrPortFrom(connectivity.GatewayIP, connectivity.TunnelPort))
 	} else {
 		duration, e := probePath(setup)
+		recordRouteProbe(ctx, duration, e)
 		if e != nil {
 			slog.Warn("peer encrypted path check failed", "rule", rule.ID, "provider", provider, "ice", decision.ICE, "bytes", probeSize, "path", observe(), "error", e)
 			return fmt.Errorf("加密路径验证失败: %w", e)
@@ -741,6 +753,7 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 					return
 				case <-ticker.C:
 					duration, e := probePath(ctx)
+					recordRouteProbe(ctx, duration, e)
 					if e != nil {
 						if ctx.Err() == nil {
 							slog.Warn("peer encrypted path check failed", "rule", rule.ID, "provider", provider, "ice", decision.ICE, "bytes", probeSize, "path", observe(), "error", e)

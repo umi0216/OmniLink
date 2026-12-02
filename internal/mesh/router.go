@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"stunturn/internal/model"
 	"stunturn/internal/transport/packet"
+	"stunturn/internal/transport/pathquality"
 	"stunturn/internal/transport/qos"
 	"sync"
 	"sync/atomic"
@@ -24,8 +25,10 @@ func (e *EndpointError) Error() string { return e.Err.Error() }
 func (e *EndpointError) Unwrap() error { return e.Err }
 
 type Link struct {
-	Peer    string
-	Profile string
+	BaseMetric int
+	Health     *pathquality.History
+	Peer       string
+	Profile    string
 	// Prefixes are copied from the trusted negotiated source/target policy.
 	Prefixes []string
 	prefixes []netip.Prefix
@@ -46,6 +49,9 @@ type Router struct {
 	qos         qos.Config
 	routes      []routeCandidate
 	preferences []Preference
+	selection   pathquality.Config
+	selected    map[string]routeChoice
+	now         func() time.Time
 }
 
 func New(device packet.Endpoint) *Router { r, _ := NewWithQoS(device, qos.Config{}); return r }
@@ -53,7 +59,7 @@ func NewWithQoS(device packet.Endpoint, c qos.Config) (*Router, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
-	return &Router{device: device, links: map[string]*Link{}, qos: c.Normalized()}, nil
+	return &Router{device: device, links: map[string]*Link{}, qos: c.Normalized(), selection: pathquality.Config{}.Normalized(), selected: map[string]routeChoice{}, now: time.Now}, nil
 }
 
 func (r *Router) QoS() qos.Config { return r.qos }

@@ -86,7 +86,14 @@ func (m *ClientManager) serveNativeEndpoint(ctx context.Context, endpoint packet
 			if provider {
 				peer, prefixes = p.Consumer, p.Sources.Prefixes
 			}
-			return router.Attach(ctx, mesh.Link{ID: p.ID, Peer: peer, Profile: p.Execution.Pipeline.Profile, Prefixes: prefixes, Provider: provider, Endpoint: endpoint, Guard: m.nativeGuard(p)})
+			metric := 100
+			if p.Binding != nil && p.ResourceGrant != nil && p.Execution != nil && p.Execution.Pipeline != nil {
+				b := model.AccessBinding{Ref: *p.Binding, Grant: p.ResourceGrant.Ref, Profile: p.Execution.Pipeline.Profile, PathPolicy: p.Mode, Access: model.AccessSpec{Mode: "mesh"}}
+				if isMeshStandbyBinding(b, p.Consumer) {
+					metric = 200
+				}
+			}
+			return router.Attach(ctx, mesh.Link{ID: p.ID, BaseMetric: metric, Health: routeHealth(ctx), Peer: peer, Profile: p.Execution.Pipeline.Profile, Prefixes: prefixes, Provider: provider, Endpoint: endpoint, Guard: m.nativeGuard(p)})
 		}
 		select {
 		case <-ctx.Done():

@@ -169,7 +169,7 @@ func (m *ClientManager) validateNetworkBinding(r network.Request) error {
 				if b.Ref.Network != r.Owner.Network || b.Ref.Network != peer.Reference.Owner.Network || b.Ref.ID != peer.Reference.Owner.Binding || b.Ref.Revision != peer.Revision || b.Consumer != node || peer.Reference.Owner.Node != node || !b.Enabled || b.Access.Mode != "packet-listener" {
 					continue
 				}
-				rule, err := resourceRule(m.bindings.view, b)
+				rule, err := m.bindings.plan(b)
 				if err != nil || rule.Sources == nil {
 					continue
 				}
@@ -192,7 +192,7 @@ func (m *ClientManager) validateNetworkBinding(r network.Request) error {
 		if b.Ref.Network != r.Owner.Network || b.Ref.ID != r.Owner.Binding || b.Ref.Revision != r.Revision || b.Consumer != node {
 			continue
 		}
-		rule, err := resourceRule(m.bindings.view, b)
+		rule, err := m.bindings.plan(b)
 		if err != nil {
 			return err
 		}
