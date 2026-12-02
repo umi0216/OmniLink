@@ -282,6 +282,15 @@ func resourceViewFor(s *resourceState, node string) *resourceState {
 		}
 	}
 	addressRefs := map[model.ResourceRef]bool{}
+	for _, v := range s.AddressReleases {
+		for _, p := range v.Participants {
+			if p.Node == node {
+				out.AddressReleases = append(out.AddressReleases, v)
+				addressRefs[v.Allocation] = true
+				break
+			}
+		}
+	}
 	for _, g := range out.Grants {
 		if g.Sources != nil {
 			for _, ref := range g.Sources.Allocations {

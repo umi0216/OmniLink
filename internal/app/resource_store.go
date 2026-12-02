@@ -32,6 +32,7 @@ type resourceReceipt struct {
 	Ref  model.ResourceRef `json:"ref"`
 }
 type resourceState struct {
+	AddressReleases []addressRelease `json:"address_releases,omitempty"`
 	// ViewFor marks an authenticated node projection; it is never authoritative state.
 	ViewFor       string                    `json:"view_for,omitempty"`
 	TLSAssets     []certificates.Asset      `json:"tls_assets,omitempty"`
@@ -79,6 +80,9 @@ func (s *resourceState) validate() error {
 		return err
 	}
 	if err := s.validateAddresses(); err != nil {
+		return err
+	}
+	if err := s.validateAddressReleases(); err != nil {
 		return err
 	}
 	if err := s.validateCertificates(); err != nil {
@@ -279,6 +283,9 @@ func resourceTransition(before, after *resourceState) error {
 		return err
 	}
 	if err := addressTransition(before, after); err != nil {
+		return err
+	}
+	if err := addressReleaseTransition(before, after); err != nil {
 		return err
 	}
 	for _, old := range before.Services {

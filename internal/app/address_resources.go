@@ -42,8 +42,14 @@ func (s *resourceState) validateAddresses() error {
 		if err := s.validatePooledAddress(a, set); err != nil {
 			return err
 		}
-		// No implicit reuse of revoked/expired addresses. A future fenced release is
-		// a separate authoritative operation, never a side effect of wall-clock time.
+		// Only a committed barrier permits reuse. Old references remain retained.
+		if s.addressReleased(a.Ref) {
+			continue
+		}
+		minimum, err := s.addressGeneration(a.RoutingDomain, a.Prefixes)
+		if err != nil || a.Generation < minimum {
+			return errors.New("address generation precedes released ownership")
+		}
 		for _, other := range compiled[a.RoutingDomain] {
 			if set.Overlaps(other) {
 				return errors.New("address range already reserved")
@@ -141,6 +147,10 @@ func (g *Gateway) allocateAddress(w http.ResponseWriter, r *http.Request) {
 			return errors.New("known owner and future expiry required")
 		}
 		result = model.AddressAllocation{Schema: 1, Ref: model.ResourceRef{Network: s.Network, ID: resourceRefID(s.Network, "address", in.ID), Revision: hash}, RoutingDomain: in.RoutingDomain, Owner: in.Owner, Generation: 1, Prefixes: in.Prefixes, ExpiresAt: in.ExpiresAt, Enabled: true}
+		result.Generation, err = s.addressGeneration(result.RoutingDomain, result.Prefixes)
+		if err != nil {
+			return err
+		}
 		s.Addresses = append(s.Addresses, result)
 		if err = s.validateAddresses(); err != nil {
 			return err

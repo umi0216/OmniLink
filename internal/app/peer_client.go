@@ -35,6 +35,7 @@ import (
 )
 
 type peerClient struct {
+	addressFences []addressFenceAck
 	httpSequences map[string]*atomic.Uint64
 	budgets       map[string]*budget.Pool
 	rules         map[string]PeerRule
@@ -67,6 +68,7 @@ func (p *peerClient) report() peerReport {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	r := peerReport{Services: append([]TCPService{}, p.services...), Statuses: []PeerStatus{}}
+	r.AddressFences = append([]addressFenceAck(nil), p.addressFences...)
 	for _, s := range p.statuses {
 		r.Statuses = append(r.Statuses, s)
 	}
@@ -143,6 +145,7 @@ func (m *ClientManager) localServices(w http.ResponseWriter, r *http.Request) {
 }
 
 type peerWorker struct {
+	rule      PeerRule
 	signature string
 	cancel    context.CancelFunc
 	done      chan struct{}
@@ -169,6 +172,7 @@ func (m *ClientManager) maintainPeers(ctx context.Context, state clientIdentity,
 		m.peering.statuses = map[string]PeerStatus{}
 		m.peering.rules = map[string]PeerRule{}
 		m.peering.leases = map[string]*authorization.Lease{}
+		m.peering.addressFences = nil
 		m.peering.mu.Unlock()
 	}()
 	for ctx.Err() == nil {
@@ -234,6 +238,9 @@ func (m *ClientManager) maintainPeers(ctx context.Context, state clientIdentity,
 		targets := map[string]string{}
 		if err == nil {
 			for _, rule := range assignments.Rules {
+				if m.checkKnownResourceDenial(rule) != nil {
+					continue
+				}
 				if rule.Consumer == state.NodeID && m.checkLocalBinding(rule) != nil {
 					continue
 				}
@@ -294,7 +301,7 @@ func (m *ClientManager) maintainPeers(ctx context.Context, state clientIdentity,
 					continue
 				}
 				child, stop := context.WithCancel(ctx)
-				worker := &peerWorker{signature: signature, cancel: stop, done: make(chan struct{})}
+				worker := &peerWorker{rule: rule, signature: signature, cancel: stop, done: make(chan struct{})}
 				if state.ActiveActive {
 					if err := worker.lease.Confirm(assignments.Revision, assignments.IssuedAt, assignments.ValidUntil, time.Now(), 10*time.Minute); err != nil {
 						stop()
@@ -313,6 +320,7 @@ func (m *ClientManager) maintainPeers(ctx context.Context, state clientIdentity,
 				}(rule, targets[rule.ID])
 			}
 		}
+		m.refreshAddressFences(ctx, workers)
 		select {
 		case <-ctx.Done():
 			return

@@ -8,8 +8,8 @@ import (
 )
 
 // AddressAllocation is authoritative ownership, not host interface configuration.
-// Ownership is immutable; authority may renew its lease or revoke it. Tombstones retain ownership until
-// an explicitly implemented fenced-reuse protocol can safely release a prefix.
+// Ownership is immutable; authority may renew its lease or revoke it. A separate
+// authoritative release barrier can retire its reservation, never its identity.
 type AddressAllocation struct {
 	Pool          *ResourceRef `json:"pool,omitempty"`
 	Schema        int          `json:"schema"`

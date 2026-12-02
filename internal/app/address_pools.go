@@ -230,14 +230,18 @@ func (g *Gateway) automaticAddress(w http.ResponseWriter, r *http.Request) {
 		}
 		var prefixes []string
 		if len(in.PrefixLengths) != 0 {
-			prefixes, err = ipam.Prefixes(pool, s.Addresses, in.Count, in.PrefixLengths)
+			prefixes, err = ipam.Prefixes(pool, s.reservedAddresses(), in.Count, in.PrefixLengths)
 		} else {
-			prefixes, err = ipam.Hosts(pool, s.Addresses, in.Count)
+			prefixes, err = ipam.Hosts(pool, s.reservedAddresses(), in.Count)
 		}
 		if err != nil {
 			return err
 		}
 		result = model.AddressAllocation{Pool: &pool.Ref, Schema: 1, Ref: model.ResourceRef{Network: s.Network, ID: resourceRefID(s.Network, "address", in.ID), Revision: hash}, RoutingDomain: pool.RoutingDomain, Owner: in.Owner, Generation: 1, Prefixes: prefixes, ExpiresAt: in.ExpiresAt, Enabled: true}
+		result.Generation, err = s.addressGeneration(result.RoutingDomain, result.Prefixes)
+		if err != nil {
+			return err
+		}
 		s.Addresses = append(s.Addresses, result)
 		if err := s.validateAddresses(); err != nil {
 			return err

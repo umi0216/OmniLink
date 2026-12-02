@@ -232,7 +232,7 @@ func (g *Gateway) peerConfig(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 400, err)
 		return
 	}
-	if len(report.Bindings) > 16 || len(report.Services) > 64 || len(report.Statuses) > 4096 || len(report.Features) > 8 || len(report.ExecutionCapabilities) > 32 {
+	if len(report.AddressFences) > 256 || len(report.Bindings) > 16 || len(report.Services) > 64 || len(report.Statuses) > 4096 || len(report.Features) > 8 || len(report.ExecutionCapabilities) > 32 {
 		httpx.Error(w, 400, errors.New("节点声明数量超限"))
 		return
 	}
@@ -284,6 +284,11 @@ func (g *Gateway) acceptPeerReport(r *http.Request, node EnrolledNode, report pe
 		}
 	}
 	filtered := []PeerStatus{}
+	for _, ack := range report.AddressFences {
+		if !validResourceRef(ack.Allocation) || !validDigest(ack.Challenge) || ack.Identity != addressIdentity(node) {
+			return peerAssignments{}, 400, errors.New("invalid address fence report")
+		}
+	}
 	for _, s := range report.Statuses {
 		if allowed[s.Rule] != s.Revision || s.Revision == "" {
 			continue

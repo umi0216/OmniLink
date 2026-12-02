@@ -50,6 +50,7 @@ type PeerStatus struct {
 	Updated    time.Time                    `json:"updated"`
 }
 type peerReport struct {
+	AddressFences         []addressFenceAck                  `json:"address_fences,omitempty"`
 	Bindings              []model.AccessBinding              `json:"bindings,omitempty"`
 	ExecutionCapabilities []connectivity.ExecutionCapability `json:"execution_capabilities,omitempty"`
 	IngressPeers          []PeerRule                         `json:"ingress_peers,omitempty"`
