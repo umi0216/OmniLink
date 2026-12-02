@@ -74,3 +74,9 @@
 - [证书管理架构](architecture/certificate-management.md)：身份隔离、权威资源和本机执行器边界。
 
 - [面板证书与共享验收](validation/panel-certificates.md)：三节点热更新、撤权、身份隔离与双栈业务回归。
+
+## 网络基础设施第二阶段
+
+- [七项交付与边界](architecture/network-foundation-v2.md)
+- [隔离网络使用](guides/isolated-networks.md)
+- [自动化、真实内核与跨设备验收](validation/network-foundation-v2.md)
