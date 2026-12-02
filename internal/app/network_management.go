@@ -102,7 +102,7 @@ func (m *ClientManager) networkAPI(w http.ResponseWriter, r *http.Request) {
 			httpx.Error(w, 400, err)
 			return
 		}
-		if strings.HasPrefix(ref.Owner.Binding, "mesh-") && m.native.config().Enabled {
+		if strings.HasPrefix(ref.Owner.Binding, "mesh-") && m.meshOwnerEnabled(ref.Owner) {
 			httpx.Error(w, 409, errors.New("请在 Mesh 配置中停用自动管理"))
 			return
 		}

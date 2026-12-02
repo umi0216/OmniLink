@@ -274,6 +274,7 @@ func (m *ClientManager) meshBindings(c meshConfig) error {
 	if err := validateMeshStandbys(c); err != nil {
 		return err
 	}
+	otherDomains := m.otherMeshDomains(c)
 	s := m.bindings
 	node := m.snapshot().NodeID
 	s.mu.Lock()
@@ -315,7 +316,7 @@ func (m *ClientManager) meshBindings(c meshConfig) error {
 	next := s.disk
 	next.Bindings = nil
 	for _, b := range s.disk.Bindings {
-		if isManagedMeshBinding(b, node) {
+		if isManagedMeshBinding(b, node) && !otherDomains[bindingRoutingDomain(s.view, b)] {
 			continue
 		}
 		next.Bindings = append(next.Bindings, b)
@@ -335,6 +336,9 @@ func (m *ClientManager) meshBindings(c meshConfig) error {
 	for _, id := range ids {
 		next.Bindings = append(next.Bindings, wanted[id])
 	}
+	// Independent domains must converge on one order rather than each moving
+	// its own bindings to the tail and rewriting the shared store every tick.
+	sort.Slice(next.Bindings, func(i, j int) bool { return next.Bindings[i].Ref.ID < next.Bindings[j].Ref.ID })
 	if len(next.Bindings) > 16 {
 		return errors.New("Mesh exceeds local binding capacity")
 	}
@@ -472,14 +476,13 @@ func (m *ClientManager) meshHelper(ctx context.Context, action string, input, ou
 	}
 	return nil
 }
-func (m *ClientManager) maintainMesh(ctx context.Context) {
+func (m *ClientManager) maintainMeshRuntime(ctx context.Context, n *nativeMesh) {
 	if m.config.NetworkSocket == "" {
 		return
 	}
-	n := m.native
 	dnsCtx, stopDNS := context.WithCancel(ctx)
 	dnsDone := make(chan struct{})
-	go func() { defer close(dnsDone); m.maintainMeshDNS(dnsCtx) }()
+	go func() { defer close(dnsDone); m.maintainMeshDNSRuntime(dnsCtx, n) }()
 	defer func() { stopDNS(); <-dnsDone }()
 	var router *mesh.Router
 	var routerDone chan error
@@ -533,7 +536,8 @@ func (m *ClientManager) maintainMesh(ctx context.Context) {
 				err = e
 			} else {
 				for _, s := range view.Transactions {
-					if strings.HasPrefix(s.Owner.Binding, "mesh-") && s.Owner.Node == m.snapshot().NodeID {
+					orphan := n == m.native && strings.HasPrefix(s.Owner.Binding, "mesh-") && s.Owner.Node == m.snapshot().NodeID && !m.meshOwnerConfigured(s.Owner)
+					if s.Owner == meshOwner(c, m.snapshot().NodeID) || orphan {
 						active = s
 						break
 					}
@@ -563,7 +567,7 @@ func (m *ClientManager) maintainMesh(ctx context.Context) {
 				default:
 				}
 			}
-			if err == nil && active.Transaction != "" && (active.AppliedRevision != request.Revision || active.Error != "") {
+			if err == nil && active.Transaction != "" && (active.Owner != request.Owner || active.AppliedRevision != request.Revision || active.Error != "") {
 				err = recover()
 			}
 			if err == nil && active.Transaction == "" {
@@ -634,7 +638,11 @@ func (m *ClientManager) nativeCurrent(p PeerRule) error {
 	if p.Protocol != "route" || p.Targets == nil || p.Sources == nil || p.ServicePolicy == nil || p.ServicePolicy.Network == nil {
 		return errors.New("native authorization required")
 	}
-	c := m.native.config()
+	n, err := m.meshRuntimeFor(p)
+	if err != nil {
+		return err
+	}
+	c := n.config()
 	if !c.Enabled || c.Network != p.Targets.Network || c.Ownership.RoutingDomain != p.Targets.RoutingDomain {
 		return errors.New("local Mesh not enabled")
 	}

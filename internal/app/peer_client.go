@@ -658,9 +658,7 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 		}
 		phase := "ready"
 		if rule.Protocol == "route" {
-			m.native.mu.Lock()
-			nativeReady := m.native.router != nil && m.native.router.HasLink(rule.ID)
-			m.native.mu.Unlock()
+			nativeReady := m.meshAttached(rule)
 			if !nativeReady {
 				phase = "connecting"
 				if lastError == "" {

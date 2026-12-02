@@ -43,9 +43,7 @@ func (m *ClientManager) serveNativePacketSession(ctx, setup context.Context, set
 	publish := func() {
 		phase := "connecting"
 		active := int64(0)
-		m.native.mu.Lock()
-		attached := m.native.router != nil && m.native.router.HasLink(p.ID)
-		m.native.mu.Unlock()
+		attached := m.meshAttached(p)
 		if attached {
 			phase = "ready"
 			active = 1

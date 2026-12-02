@@ -75,6 +75,8 @@ type ClientManager struct {
 	domainCache        *routing.Cache
 	domainCacheError   error
 	native             *nativeMesh
+	meshMu             sync.RWMutex
+	meshDomains        map[string]*nativeMesh
 	frames             *frameNetworks
 	bindings           *bindingStore
 	// Process-local dial dependency; never configurable over the node API.

@@ -27,9 +27,9 @@ func validateMeshDNS(value string) error {
 
 // Names are derived from immutable node identities, not untrusted display names.
 // Only live, executable consumer grants appear. Every lookup rechecks authority.
-func (m *ClientManager) meshNames() map[string][]string {
+func (m *ClientManager) meshNames() map[string][]string { return m.meshNamesFor(m.native.config()) }
+func (m *ClientManager) meshNamesFor(c meshConfig) map[string][]string {
 	out := map[string][]string{}
-	c := m.native.config()
 	if !c.Enabled {
 		return out
 	}
@@ -57,7 +57,8 @@ func (m *ClientManager) meshNames() map[string][]string {
 	}
 	return out
 }
-func (m *ClientManager) maintainMeshDNS(ctx context.Context) {
+func (m *ClientManager) maintainMeshDNS(ctx context.Context) { m.maintainMeshDNSRuntime(ctx, m.native) }
+func (m *ClientManager) maintainMeshDNSRuntime(ctx context.Context, n *nativeMesh) {
 	var address string
 	var cancel context.CancelFunc
 	var done chan error
@@ -73,7 +74,7 @@ func (m *ClientManager) maintainMeshDNS(ctx context.Context) {
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	for {
-		c := m.native.config()
+		c := n.config()
 		wanted := c.DNS
 		if !c.Enabled {
 			wanted = ""
@@ -81,14 +82,14 @@ func (m *ClientManager) maintainMeshDNS(ctx context.Context) {
 		if cancel != nil {
 			select {
 			case e := <-done:
-				m.native.mu.Lock()
-				m.native.dnsError = fmt.Sprint(e)
-				m.native.mu.Unlock()
+				n.mu.Lock()
+				n.dnsError = fmt.Sprint(e)
+				n.mu.Unlock()
 				stop()
 			default:
-				m.native.mu.Lock()
-				m.native.dnsError = ""
-				m.native.mu.Unlock()
+				n.mu.Lock()
+				n.dnsError = ""
+				n.mu.Unlock()
 			}
 		}
 		if wanted != address {
@@ -101,7 +102,7 @@ func (m *ClientManager) maintainMeshDNS(ctx context.Context) {
 				go func(addr string, ch chan error) {
 					ch <- mesh.ServeDNS(dnsCtx, addr, func(name string) []netip.Addr {
 						var out []netip.Addr
-						for _, v := range m.meshNames()[name] {
+						for _, v := range m.meshNamesFor(n.config())[name] {
 							if a, e := netip.ParseAddr(v); e == nil {
 								out = append(out, a)
 							}

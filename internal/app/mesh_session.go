@@ -82,7 +82,10 @@ func (m *ClientManager) serveNativeEndpoint(ctx context.Context, endpoint packet
 		if err := m.nativeCurrent(p); err != nil {
 			return err
 		}
-		n := m.native
+		n, err := m.meshRuntimeFor(p)
+		if err != nil {
+			return err
+		}
 		n.mu.Lock()
 		router := n.router
 		n.mu.Unlock()

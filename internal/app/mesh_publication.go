@@ -9,6 +9,7 @@ import (
 )
 
 func (m *ClientManager) meshPublication(ctx context.Context, c meshConfig) error {
+	otherDomains := m.otherMeshDomains(c)
 	s := m.meshService(c)
 	node := m.snapshot().NodeID
 	m.peering.mu.Lock()
@@ -16,7 +17,7 @@ func (m *ClientManager) meshPublication(ctx context.Context, c meshConfig) error
 	found := false
 	changed := false
 	for i, old := range next {
-		if old.Network == nil || old.ID != resourceRefID(c.Network, "mesh-local", node+"\x00"+old.Network.Targets.RoutingDomain) {
+		if old.Network == nil || otherDomains[old.Network.Targets.RoutingDomain] || old.ID != resourceRefID(c.Network, "mesh-local", node+"\x00"+old.Network.Targets.RoutingDomain) {
 			continue
 		}
 		if c.Enabled && old.ID == s.ID {

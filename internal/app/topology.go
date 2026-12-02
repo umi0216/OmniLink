@@ -73,14 +73,14 @@ func (m *ClientManager) topologyRead(now time.Time) topologyView {
 	}
 	m.peering.mu.Unlock()
 	counters := map[string]mesh.LinkMetrics{}
-	if m.native != nil {
-		m.native.mu.Lock()
-		if m.native.router != nil {
-			for _, c := range m.native.router.Metrics().Links {
+	for _, n := range m.meshRuntimes() {
+		n.mu.Lock()
+		if n.router != nil {
+			for _, c := range n.router.Metrics().Links {
 				counters[c.ID] = c
 			}
 		}
-		m.native.mu.Unlock()
+		n.mu.Unlock()
 	}
 	frameCounters := map[string]frame.LinkMetrics{}
 	if m.frames != nil {

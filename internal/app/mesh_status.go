@@ -20,10 +20,11 @@ func (m *ClientManager) meshSessionState(view map[string]any) {
 			attached[l.ID] = true
 		}
 	}
+	scope, scoped := view["config"].(meshConfig)
 	summary := meshSessions{}
 	m.peering.mu.Lock()
 	for id, rule := range m.peering.rules {
-		if !rule.Enabled || rule.Protocol != "route" {
+		if !rule.Enabled || rule.Protocol != "route" || scoped && (rule.Targets == nil || rule.Targets.Network != scope.Network || rule.Targets.RoutingDomain != scope.Ownership.RoutingDomain) {
 			continue
 		}
 		summary.Expected++
