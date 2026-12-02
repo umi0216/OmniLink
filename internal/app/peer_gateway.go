@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -25,12 +26,13 @@ type peerGateway struct {
 	local   map[string]time.Time
 }
 type peerPair struct {
-	bytes atomic.Uint64
-	slots map[string]*websocket.Conn
-	ready chan struct{}
-	done  chan struct{}
-	once  sync.Once
-	rule  PeerRule
+	traceID string
+	bytes   atomic.Uint64
+	slots   map[string]*websocket.Conn
+	ready   chan struct{}
+	done    chan struct{}
+	once    sync.Once
+	rule    PeerRule
 }
 
 func newPeerGateway() *peerGateway {
@@ -398,7 +400,7 @@ func (g *Gateway) connectPeer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if pair == nil {
-		pair = &peerPair{rule: rule, slots: map[string]*websocket.Conn{}, ready: make(chan struct{}), done: make(chan struct{})}
+		pair = &peerPair{traceID: security.RandomID(), rule: rule, slots: map[string]*websocket.Conn{}, ready: make(chan struct{}), done: make(chan struct{})}
 		g.peering.pairs[rule.ID] = pair
 	}
 	if _, duplicate := pair.slots[node.ID]; duplicate {
@@ -454,6 +456,10 @@ func (g *Gateway) connectPeer(w http.ResponseWriter, r *http.Request) {
 	if !valid {
 		return
 	}
+	slog.Info("peer rendezvous joined", "pair", pair.traceID, "rule", rule.ID, "node", node.ID, "owner", owner)
+	defer func() {
+		slog.Info("peer rendezvous left", "pair", pair.traceID, "rule", rule.ID, "node", node.ID, "bytes", pair.bytes.Load())
+	}()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	go func() {
@@ -467,7 +473,9 @@ func (g *Gateway) connectPeer(w http.ResponseWriter, r *http.Request) {
 	defer timer.Stop()
 	select {
 	case <-pair.ready:
+		slog.Info("peer rendezvous ready", "pair", pair.traceID, "rule", rule.ID, "node", node.ID)
 	case <-timer.C:
+		slog.Warn("peer rendezvous timeout", "pair", pair.traceID, "rule", rule.ID, "node", node.ID)
 		return
 	case <-ctx.Done():
 		return

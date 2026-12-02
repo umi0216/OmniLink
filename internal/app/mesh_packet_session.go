@@ -26,8 +26,10 @@ func (m *ClientManager) serveNativePacketSession(ctx, setup context.Context, set
 	rtt, err := w.Probe(setup)
 	recordRouteProbe(ctx, rtt, err)
 	if err != nil {
+		tracePeer(ctx, "initial_probe_failed", err)
 		return fmt.Errorf("原生包路径无法承载 MTU 1280: %w", err)
 	}
+	tracePeer(ctx, "initial_probe_ok", nil, "rtt_ms", rtt.Milliseconds())
 	setupDone()
 	finished := make(chan error, 1)
 	go func() { finished <- m.serveNativeEndpoint(run, w, p, provider) }()
@@ -40,6 +42,7 @@ func (m *ClientManager) serveNativePacketSession(ctx, setup context.Context, set
 			<-finished
 		}
 	}()
+	lastPhase := ""
 	publish := func() {
 		phase := "connecting"
 		active := int64(0)
@@ -47,6 +50,10 @@ func (m *ClientManager) serveNativePacketSession(ctx, setup context.Context, set
 		if attached {
 			phase = "ready"
 			active = 1
+		}
+		if phase != lastPhase {
+			tracePeer(ctx, "packet_attachment", nil, "state", phase)
+			lastPhase = phase
 		}
 		m.peering.status(PeerStatus{Execution: p.Execution, Negotiated: true, Name: p.Name, Role: peerRole(p, m.snapshot().NodeID), Rule: p.ID, Revision: p.Revision, State: phase, Path: observe(), RTT: float64(rtt) / float64(time.Millisecond), Active: active})
 	}
@@ -102,6 +109,7 @@ func (m *ClientManager) serveNativePacketSession(ctx, setup context.Context, set
 			recordRouteProbe(ctx, answer.rtt, answer.err)
 			probing = false
 			if answer.err != nil {
+				tracePeer(ctx, "health_probe_failed", answer.err)
 				return fmt.Errorf("原生包路径健康检查失败: %w", answer.err)
 			}
 			rtt = answer.rtt

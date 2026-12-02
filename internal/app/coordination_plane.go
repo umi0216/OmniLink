@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -207,13 +208,16 @@ func (p *nodePlane) forwardPeer(w http.ResponseWriter, r *http.Request, node str
 	sort.Slice(ids, func(i, j int) bool { return score(ids[i]) > score(ids[j]) })
 	for _, id := range ids {
 		if id == p.config.ID {
+			slog.Info("peer rendezvous selected", "rule", rule.ID, "node", node, "coordinator", p.config.ID, "owner", id, "forwarded", false)
 			return false
 		}
 		query := url.Values{"node": {node}, "rule": {rule.ID}, "revision": {rule.Revision}}
 		remote, err := p.dialOnline(r.Context(), id, control.InternalPrefix+"peer?"+query.Encode())
 		if err != nil {
+			slog.Warn("peer rendezvous unreachable", "rule", rule.ID, "node", node, "coordinator", p.config.ID, "owner", id, "error", err)
 			continue
 		}
+		slog.Info("peer rendezvous selected", "rule", rule.ID, "node", node, "coordinator", p.config.ID, "owner", id, "forwarded", true)
 		defer remote.CloseNow()
 		local, err := websocket.Accept(w, r, nil)
 		if err != nil {

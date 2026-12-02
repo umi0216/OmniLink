@@ -349,8 +349,10 @@ func (m *ClientManager) runPeer(ctx context.Context, state clientIdentity, clien
 			}
 		}
 		m.peering.status(PeerStatus{Execution: rule.Execution, Name: rule.Name, Listen: rule.Listen, Role: peerRole(rule, state.NodeID), Rule: rule.ID, Revision: rule.Revision, State: "connecting", Error: lastError})
-		attempt := withRouteHealth(ctx, rule)
+		attempt := withRouteHealth(tracePeerAttempt(ctx, rule, state), rule)
+		tracePeer(attempt, "attempt_started", nil)
 		err := m.servePeer(attempt, state, client, headers, rule, target, time.Now().Before(relayUntil))
+		tracePeer(attempt, "attempt_ended", err, "context_canceled", ctx.Err() != nil)
 		if routeHealth(attempt).Snapshot(time.Now(), pathquality.Config{}.Normalized()).Ready {
 			retry.Reset()
 		}
@@ -374,6 +376,7 @@ func (m *ClientManager) runPeer(ctx context.Context, state clientIdentity, clien
 		if rule.Protocol == "route" {
 			delay = retry.Failure()
 		}
+		tracePeer(attempt, "retry_scheduled", nil, "delay_ms", delay.Milliseconds())
 		select {
 		case <-ctx.Done():
 			return
@@ -432,6 +435,7 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 	defer cancel()
 	ws, _, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(state.GatewayURL, "https")+"/node-api/peer/"+url.PathEscape(rule.ID)+"?revision="+url.QueryEscape(rule.Revision), &websocket.DialOptions{HTTPClient: client, HTTPHeader: headers})
 	if err != nil {
+		tracePeer(parent, "signaling_dial_failed", err)
 		return errors.New("等待对端上线或当前授权生效")
 	}
 	defer ws.CloseNow()
@@ -443,9 +447,11 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 		Provider bool                   `json:"provider"`
 		Network  string                 `json:"network,omitempty"`
 	}
-	if wsjson.Read(setup, ws, &hello) != nil {
+	if err := wsjson.Read(setup, ws, &hello); err != nil {
+		tracePeer(parent, "greeting_failed", err)
 		return errors.New("等待对端连接超时")
 	}
+	tracePeer(parent, "greeting_received", nil)
 	provider := state.NodeID == rule.Provider
 	if hello.Provider != provider {
 		return errors.New("对端角色无效")

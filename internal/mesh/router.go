@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"golang.org/x/time/rate"
+	"log/slog"
 	"net/netip"
 	"stunturn/internal/model"
 	"stunturn/internal/transport/packet"
@@ -128,7 +129,7 @@ func (r *Router) Run(ctx context.Context) error {
 
 // Attach owns this endpoint until it closes; duplicate session IDs fail closed.
 // Canceling one link does not close the shared TUN or unrelated peer sessions.
-func (r *Router) Attach(ctx context.Context, l Link) error {
+func (r *Router) Attach(ctx context.Context, l Link) (result error) {
 	if l.ID == "" || l.Endpoint == nil || l.Guard == nil {
 		return errors.New("authenticated guarded Mesh link required")
 	}
@@ -152,6 +153,7 @@ func (r *Router) Attach(ctx context.Context, l Link) error {
 	r.links[l.ID] = &l
 	r.rebuild()
 	r.mu.Unlock()
+	slog.Info("mesh link attached", "rule", l.ID, "started", l.counters.started, "provider", l.Provider, "peer", l.Peer, "profile", l.Profile)
 	defer func() {
 		r.mu.Lock()
 		if r.links[l.ID] == &l {
@@ -162,6 +164,8 @@ func (r *Router) Attach(ctx context.Context, l Link) error {
 		l.Endpoint.Close()
 		l.out.Close()
 		close(l.done)
+		q := l.out.Stats()
+		slog.Info("mesh link detached", "rule", l.ID, "started", l.counters.started, "provider", l.Provider, "rx_bytes", l.counters.rx.Load(), "tx_bytes", l.counters.tx.Load(), "rejected", l.counters.rejected.Load(), "queue_dropped", q.Dropped+l.counters.queueDropped.Load(), "queue_expired", q.Expired, "error", result)
 	}()
 	writerDone := make(chan struct{})
 	writerCtx, cancelWriter := context.WithCancel(ctx)
