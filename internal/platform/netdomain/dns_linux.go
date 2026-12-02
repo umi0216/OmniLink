@@ -9,8 +9,8 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
-	"stunturn/internal/mesh"
 	"stunturn/internal/platform/network"
+	"stunturn/internal/transport/meshdns"
 	"sync"
 	"time"
 )
@@ -133,7 +133,7 @@ func (w *worker) updateDNS(req DNSUpdate) error {
 	ready := make(chan struct{})
 	go func() {
 		defer close(d.done)
-		d.err = mesh.ServeDNSReady(ctx, req.Address, d.lookup, func() { close(ready) })
+		d.err = meshdns.ServeDNSReady(ctx, req.Address, d.lookup, func() { close(ready) })
 	}()
 	select {
 	case <-d.done:

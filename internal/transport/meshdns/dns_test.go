@@ -1,4 +1,4 @@
-package mesh
+package meshdns
 
 import (
 	"golang.org/x/net/dns/dnsmessage"

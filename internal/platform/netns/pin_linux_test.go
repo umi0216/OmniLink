@@ -15,7 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"stunturn/internal/mesh"
+	"stunturn/internal/transport/meshdns"
 	"testing"
 	"time"
 )
@@ -58,7 +58,7 @@ func TestMain(m *testing.M) {
 }
 func namespaceTestWorker(label string) {
 	go func() {
-		_ = mesh.ServeDNS(context.Background(), "127.0.0.1:19053", func(string) []netip.Addr {
+		_ = meshdns.ServeDNS(context.Background(), "127.0.0.1:19053", func(string) []netip.Addr {
 			ip := "10.42.0.1"
 			if label == "blue" {
 				ip = "10.42.0.2"

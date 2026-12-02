@@ -8,8 +8,8 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
-	"stunturn/internal/mesh"
 	"stunturn/internal/model"
+	"stunturn/internal/transport/meshdns"
 	"time"
 )
 
@@ -103,7 +103,7 @@ func (m *ClientManager) maintainMeshDNSRuntime(ctx context.Context, n *nativeMes
 				address = wanted
 				done = make(chan error, 1)
 				go func(addr string, ch chan error) {
-					ch <- mesh.ServeDNS(dnsCtx, addr, func(name string) []netip.Addr {
+					ch <- meshdns.ServeDNS(dnsCtx, addr, func(name string) []netip.Addr {
 						var out []netip.Addr
 						for _, v := range m.meshNamesFor(n.config())[name] {
 							if a, e := netip.ParseAddr(v); e == nil {
