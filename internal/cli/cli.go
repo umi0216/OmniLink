@@ -13,6 +13,7 @@ import (
 	"stunturn/internal/app"
 	"stunturn/internal/observability"
 	"stunturn/internal/platform/ipsec"
+	"stunturn/internal/platform/netns"
 	"stunturn/internal/platform/network"
 	"stunturn/internal/platform/tun"
 )
@@ -38,6 +39,8 @@ func Main(version string) {
 	defer stop()
 	var err error
 	switch *role {
+	case "network-domain-seed":
+		err = netns.RunSeed()
 	case "ipsec-worker":
 		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 		err = ipsec.RunWorker(ctx)
