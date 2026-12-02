@@ -6,7 +6,8 @@ import (
 	"context"
 	"errors"
 	"golang.org/x/time/rate"
-	"sort"
+	"net/netip"
+	"stunturn/internal/model"
 	"stunturn/internal/transport/packet"
 	"stunturn/internal/transport/qos"
 	"sync"
@@ -23,6 +24,11 @@ func (e *EndpointError) Error() string { return e.Err.Error() }
 func (e *EndpointError) Unwrap() error { return e.Err }
 
 type Link struct {
+	Peer    string
+	Profile string
+	// Prefixes are copied from the trusted negotiated source/target policy.
+	Prefixes []string
+	prefixes []netip.Prefix
 	ID       string
 	Provider bool
 	Endpoint packet.Endpoint
@@ -32,13 +38,14 @@ type Link struct {
 	out      *qos.Queue
 }
 type Router struct {
-	mu       sync.RWMutex
-	device   packet.Endpoint
-	links    map[string]*Link
-	unrouted atomic.Uint64
-	stopped  bool
-	ordered  []*Link
-	qos      qos.Config
+	mu          sync.RWMutex
+	device      packet.Endpoint
+	links       map[string]*Link
+	unrouted    atomic.Uint64
+	stopped     bool
+	qos         qos.Config
+	routes      []routeCandidate
+	preferences []Preference
 }
 
 func New(device packet.Endpoint) *Router { r, _ := NewWithQoS(device, qos.Config{}); return r }
@@ -52,25 +59,14 @@ func NewWithQoS(device packet.Endpoint, c qos.Config) (*Router, error) {
 func (r *Router) QoS() qos.Config { return r.qos }
 
 // Rebuilt only on topology changes. Packet dispatch allocates no candidate list.
-func (r *Router) rebuild() {
-	links := make([]*Link, 0, len(r.links))
-	for _, l := range r.links {
-		links = append(links, l)
-	}
-	sort.Slice(links, func(i, j int) bool {
-		if links[i].Provider != links[j].Provider {
-			return links[i].Provider
-		}
-		return links[i].ID < links[j].ID
-	})
-	r.ordered = links
-}
+func (r *Router) rebuild() { r.rebuildRoutes() }
+
 func (r *Router) Close() error {
 	r.mu.Lock()
 	r.stopped = true
 	links := r.links
 	r.links = map[string]*Link{}
-	r.ordered = nil
+	r.routes = nil
 	r.mu.Unlock()
 	for _, link := range links {
 		link.Endpoint.Close()
@@ -87,7 +83,7 @@ func (r *Router) Run(ctx context.Context) error {
 			return err
 		}
 		r.mu.RLock()
-		links := r.ordered
+		routes := r.routes
 		r.mu.RUnlock()
 		f, valid := packet.ParseNative(b)
 		if !valid {
@@ -96,7 +92,11 @@ func (r *Router) Run(ctx context.Context) error {
 		}
 		key := qos.Key{Source: f.Source, Destination: f.Destination, SourcePort: f.SourcePort, DestinationPort: f.DestinationPort, Protocol: f.Protocol}
 		matched := false
-		for _, l := range links {
+		for _, route := range routes {
+			l := route.link
+			if !route.prefix.Contains(f.Destination) {
+				continue
+			}
 			if l.Guard.Check(b, !l.Provider) {
 				matched = true
 				l.out.Push(key, b)
@@ -115,11 +115,18 @@ func (r *Router) Attach(ctx context.Context, l Link) error {
 	if l.ID == "" || l.Endpoint == nil || l.Guard == nil {
 		return errors.New("authenticated guarded Mesh link required")
 	}
+	set, err := model.ParseSourceSet(l.Prefixes)
+	if err != nil {
+		return errors.New("trusted route prefixes required")
+	}
+	for _, text := range set.Prefixes() {
+		l.prefixes = append(l.prefixes, netip.MustParsePrefix(text))
+	}
 	l.counters = &linkCounters{started: time.Now().UTC()}
 	l.done = make(chan struct{})
 	l.out, _ = qos.New(r.qos)
 	r.mu.Lock()
-	if r.stopped || r.links[l.ID] != nil {
+	if r.stopped || r.links[l.ID] != nil || len(r.links) >= 256 || len(r.routes)+len(l.prefixes) > 4096 {
 		r.mu.Unlock()
 		l.Endpoint.Close()
 		return errors.New("Mesh router stopped or duplicate session")

@@ -82,7 +82,11 @@ func (m *ClientManager) serveNativeEndpoint(ctx context.Context, endpoint packet
 		router := n.router
 		n.mu.Unlock()
 		if router != nil {
-			return router.Attach(ctx, mesh.Link{ID: p.ID, Provider: provider, Endpoint: endpoint, Guard: m.nativeGuard(p)})
+			peer, prefixes := p.Provider, p.Targets.Prefixes
+			if provider {
+				peer, prefixes = p.Consumer, p.Sources.Prefixes
+			}
+			return router.Attach(ctx, mesh.Link{ID: p.ID, Peer: peer, Profile: p.Execution.Pipeline.Profile, Prefixes: prefixes, Provider: provider, Endpoint: endpoint, Guard: m.nativeGuard(p)})
 		}
 		select {
 		case <-ctx.Done():

@@ -26,21 +26,22 @@ import (
 )
 
 type meshConfig struct {
-	QoS         qos.Config                `json:"qos,omitempty"`
-	Profile     string                    `json:"profile,omitempty"`
-	Attachments []meshAttachment          `json:"attachments,omitempty"`
-	Enabled     bool                      `json:"enabled"`
-	Network     string                    `json:"network"`
-	Ownership   model.SourceAuthorization `json:"ownership"`
-	Addresses   []string                  `json:"addresses"`
-	Interface   string                    `json:"interface"`
-	Table       int                       `json:"table"`
-	Forward     bool                      `json:"forward_subnets"`
-	AutoConnect bool                      `json:"auto_connect"`
-	Path        string                    `json:"path"`
-	Networks    []string                  `json:"networks"`
-	Ports       model.PortSet             `json:"ports"`
-	DNS         string                    `json:"dns,omitempty"`
+	RoutePreferences []mesh.Preference         `json:"route_preferences,omitempty"`
+	QoS              qos.Config                `json:"qos,omitempty"`
+	Profile          string                    `json:"profile,omitempty"`
+	Attachments      []meshAttachment          `json:"attachments,omitempty"`
+	Enabled          bool                      `json:"enabled"`
+	Network          string                    `json:"network"`
+	Ownership        model.SourceAuthorization `json:"ownership"`
+	Addresses        []string                  `json:"addresses"`
+	Interface        string                    `json:"interface"`
+	Table            int                       `json:"table"`
+	Forward          bool                      `json:"forward_subnets"`
+	AutoConnect      bool                      `json:"auto_connect"`
+	Path             string                    `json:"path"`
+	Networks         []string                  `json:"networks"`
+	Ports            model.PortSet             `json:"ports"`
+	DNS              string                    `json:"dns,omitempty"`
 }
 type nativeMesh struct {
 	mu             sync.Mutex
@@ -93,6 +94,14 @@ func (m *ClientManager) meshService(c meshConfig) model.Service {
 	return model.Service{ID: resourceRefID(c.Network, "mesh-local", m.snapshot().NodeID+"\x00"+c.Ownership.RoutingDomain), Name: "Mesh " + c.Ownership.RoutingDomain, Kind: "network", Enabled: true, Network: &model.NetworkPolicy{Targets: c.Ownership, Networks: c.Networks, Ports: c.Ports}}
 }
 func validateMeshConfig(c meshConfig, state *resourceState, node string, now time.Time) error {
+	if err := mesh.ValidatePreferences(c.RoutePreferences); err != nil {
+		return err
+	}
+	for _, p := range c.RoutePreferences {
+		if p.Profile != "" && p.Profile != connectivity.StreamWireGuardProfile && !connectivity.IsNativePacketProfile(p.Profile) {
+			return errors.New("unsupported route preference carrier")
+		}
+	}
 	if err := c.QoS.Validate(); err != nil {
 		return err
 	}
@@ -138,6 +147,7 @@ func (m *ClientManager) meshAPI(w http.ResponseWriter, r *http.Request) {
 		if n.router != nil {
 			view["links"] = n.router.Links()
 			view["traffic"] = n.router.Metrics()
+			view["routes"] = n.router.Routes()
 		}
 		n.mu.Unlock()
 		m.meshSessionState(view)
@@ -472,6 +482,9 @@ func (m *ClientManager) maintainMesh(ctx context.Context) {
 	defer tick.Stop()
 	for {
 		c := n.config()
+		if router != nil {
+			_ = router.SetPreferences(c.RoutePreferences)
+		}
 		if router != nil && router.QoS() != c.QoS.Normalized() {
 			closeRouter()
 		}
@@ -540,6 +553,9 @@ func (m *ClientManager) maintainMesh(ctx context.Context) {
 					dev, err = tun.Open(c.Interface)
 					if err == nil {
 						router, err = mesh.NewWithQoS(dev, c.QoS)
+						if err == nil {
+							err = router.SetPreferences(c.RoutePreferences)
+						}
 						if err != nil {
 							dev.Close()
 						} else {

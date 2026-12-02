@@ -59,7 +59,9 @@ func TestRouterConcurrentPeersAndIsolation(t *testing.T) {
 			}
 			return nil
 		})
-		go func() { finished <- r.Attach(ctx, Link{ID: target, Endpoint: packet.NewStream(a), Guard: guard}) }()
+		go func() {
+			finished <- r.Attach(ctx, Link{ID: target, Prefixes: []string{target + "/32"}, Endpoint: packet.NewStream(a), Guard: guard})
+		}()
 	}
 	defer func() {
 		for _, e := range endpoints {
@@ -137,7 +139,7 @@ func TestRouterDistinguishesPeerFailureFromLocalShutdown(t *testing.T) {
 			defer b.Close()
 			finished := make(chan error, 1)
 			go func() {
-				finished <- r.Attach(ctx, Link{ID: "peer", Endpoint: packet.NewStream(a), Guard: packet.NewNativeGuard(func(packet.NativeFlow) error { return nil })})
+				finished <- r.Attach(ctx, Link{ID: "peer", Prefixes: []string{"10.42.0.0/24"}, Endpoint: packet.NewStream(a), Guard: packet.NewNativeGuard(func(packet.NativeFlow) error { return nil })})
 			}()
 			deadline := time.Now().Add(time.Second)
 			for r.Links() != 1 {
@@ -199,7 +201,9 @@ func TestRouterRevokesQueuedPacketsAfterShaping(t *testing.T) {
 		return nil
 	})
 	attached := make(chan error, 1)
-	go func() { attached <- r.Attach(ctx, Link{ID: "peer", Endpoint: packet.NewStream(a), Guard: guard}) }()
+	go func() {
+		attached <- r.Attach(ctx, Link{ID: "peer", Prefixes: []string{"10.42.0.0/24"}, Endpoint: packet.NewStream(a), Guard: guard})
+	}()
 	defer func() { cancel(); a.Close(); <-attached }()
 	deadline := time.Now().Add(time.Second)
 	for !r.HasLink("peer") {

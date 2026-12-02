@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"stunturn/internal/connectivity"
+	"stunturn/internal/mesh"
 	"stunturn/internal/model"
 	"stunturn/internal/platform/network"
 	"stunturn/internal/security"
@@ -294,6 +295,7 @@ func TestNativeMeshKernelIntentIndependentOfSessionPath(t *testing.T) {
 			// No negotiated workers exist. Local path intent may change before the
 			// coordinator reports the replacement assignment; neither is kernel ACL.
 			c.Path = "https"
+			c.RoutePreferences = []mesh.Preference{{Node: "provider", Profile: connectivity.NativeQUICProfile, Metric: 10}}
 			if who == "consumer" {
 				m.bindings.disk.Bindings[0].PathPolicy = c.Path
 				m.bindings.disk.Bindings[0].Ref.Revision = security.RandomID()
