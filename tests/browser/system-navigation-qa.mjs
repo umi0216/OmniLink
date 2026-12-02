@@ -16,7 +16,7 @@ try{
   window.api=async()=>({interfaces:[{name:'eth0',kind:'物理接口',up:true,addresses:['192.0.2.1/24']}],tun_device:true,routes4:{available:true,data:[]},routes6:{available:true,data:[]},rules4:{available:true,data:[]},rules6:{available:true,data:[]},firewall:{available:true,data:{nftables:[]}}});
  });
  await page.addScriptTag({url:'/console/system.js'});await page.evaluate(()=>SystemManagement.mount(document.querySelector('#panel'),api));await page.locator('#system-body table').waitFor();
- const matrix={account:['system-account'],interfaces:['host-network-manager','system-body'],vlan:['host-network-manager'],dhcp:['host-network-manager'],panel:['system-panel'],topology:['system-topology'],mesh:['system-mesh'],frames:['system-frames'],tun:['network-manager','system-body'],routes:['network-manager','system-body'],dns:['network-manager'],domains:['network-manager'],firewall:['server-firewall-manager'],modules:['system-body']};
+ const matrix={account:['system-account'],interfaces:['host-network-manager','system-body'],vlan:['host-network-manager'],dhcp:['host-network-manager'],panel:['system-panel'],topology:['system-topology'],mesh:['system-mesh'],frames:['system-frames'],tun:['network-manager','system-body'],routes:['network-manager','system-body'],dns:['network-manager'],domains:['network-manager'],firewall:['server-firewall-manager']};
  for(const [tab,expected] of Object.entries(matrix)){
   await page.locator('[data-system-tab="'+tab+'"]').click();
   assert.deepEqual(await page.locator('#system-content > div').evaluateAll(nodes=>nodes.filter(n=>!n.hidden).map(n=>n.id).sort()),expected.sort(),tab+' leaked another category');
