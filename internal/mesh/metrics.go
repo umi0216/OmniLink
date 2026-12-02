@@ -13,13 +13,16 @@ type linkCounters struct {
 	rx, tx, rejected, queueDropped atomic.Uint64
 }
 type LinkMetrics struct {
-	ID           string    `json:"id"`
-	Provider     bool      `json:"provider"`
-	Started      time.Time `json:"started"`
-	RXBytes      uint64    `json:"rx_bytes"`
-	TXBytes      uint64    `json:"tx_bytes"`
-	Rejected     uint64    `json:"rejected"`
-	QueueDropped uint64    `json:"queue_dropped"`
+	ID            string    `json:"id"`
+	Provider      bool      `json:"provider"`
+	Started       time.Time `json:"started"`
+	RXBytes       uint64    `json:"rx_bytes"`
+	TXBytes       uint64    `json:"tx_bytes"`
+	Rejected      uint64    `json:"rejected"`
+	QueuedPackets int       `json:"queued_packets"`
+	QueuedBytes   int       `json:"queued_bytes"`
+	QueueExpired  uint64    `json:"queue_expired"`
+	QueueDropped  uint64    `json:"queue_dropped"`
 }
 type Metrics struct {
 	Links    []LinkMetrics `json:"links"`
@@ -32,7 +35,8 @@ func (r *Router) Metrics() Metrics {
 	m := Metrics{Links: []LinkMetrics{}, Unrouted: r.unrouted.Load()}
 	for _, l := range r.links {
 		c := l.counters
-		m.Links = append(m.Links, LinkMetrics{ID: l.ID, Provider: l.Provider, Started: c.started, RXBytes: c.rx.Load(), TXBytes: c.tx.Load(), Rejected: c.rejected.Load(), QueueDropped: c.queueDropped.Load()})
+		q := l.out.Stats()
+		m.Links = append(m.Links, LinkMetrics{ID: l.ID, Provider: l.Provider, Started: c.started, RXBytes: c.rx.Load(), TXBytes: c.tx.Load(), Rejected: c.rejected.Load(), QueueDropped: c.queueDropped.Load() + q.Dropped, QueueExpired: q.Expired, QueuedPackets: q.Packets, QueuedBytes: q.Bytes})
 	}
 	sort.Slice(m.Links, func(i, j int) bool { return m.Links[i].ID < m.Links[j].ID })
 	return m

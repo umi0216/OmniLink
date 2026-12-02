@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/netip"
 	"stunturn/internal/transport/packet"
+	"stunturn/internal/transport/qos"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -159,5 +161,88 @@ func TestRouterDistinguishesPeerFailureFromLocalShutdown(t *testing.T) {
 				t.Fatal("failed link not retired")
 			}
 		})
+	}
+}
+
+func TestRouterRevokesQueuedPacketsAfterShaping(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	host, device := net.Pipe()
+	defer host.Close()
+	r, err := NewWithQoS(packet.NewStream(device), qos.Config{BytesPerSecond: 1280, BurstBytes: 1280})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+	defer func() { r.Close(); <-done }()
+	a, b := net.Pipe()
+	defer b.Close()
+	revoked := atomic.Bool{}
+	var calls atomic.Int32
+	admitted, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	guard := packet.NewNativeGuard(func(packet.NativeFlow) error {
+		denied := revoked.Load()
+		if calls.Add(1) == 3 {
+			close(admitted)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}
+		if denied {
+			return errors.New("revoked")
+		}
+		return nil
+	})
+	attached := make(chan error, 1)
+	go func() { attached <- r.Attach(ctx, Link{ID: "peer", Endpoint: packet.NewStream(a), Guard: guard}) }()
+	defer func() { cancel(); a.Close(); <-attached }()
+	deadline := time.Now().Add(time.Second)
+	for !r.HasLink("peer") {
+		if time.Now().After(deadline) {
+			t.Fatal("attachment missing")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	// Exhaust the burst. Pause the second admission after its authorization
+	// snapshot so revocation occurs before the transmit boundary recheck.
+	p := testUDP("10.42.0.1", "10.42.0.2", 40000, 8080)
+	p = append(p, make([]byte, 1280-len(p))...)
+	binary.BigEndian.PutUint16(p[2:4], uint16(len(p)))
+	binary.BigEndian.PutUint16(p[24:26], uint16(len(p)-20))
+	p[10], p[11], p[26], p[27] = 0, 0, 0, 0
+	var sum uint32
+	for i := 0; i < 20; i += 2 {
+		sum += uint32(binary.BigEndian.Uint16(p[i : i+2]))
+	}
+	for sum>>16 != 0 {
+		sum = sum&65535 + sum>>16
+	}
+	binary.BigEndian.PutUint16(p[10:12], ^uint16(sum))
+	binary.BigEndian.PutUint16(p[26:28], packet.TransportChecksum(p, 20))
+	if e := packet.Write(host, p); e != nil {
+		t.Fatal(e)
+	}
+	b.SetReadDeadline(time.Now().Add(time.Second))
+	if _, e := packet.Read(b); e != nil {
+		t.Fatal(e)
+	}
+	if e := packet.Write(host, testUDP("10.42.0.1", "10.42.0.2", 40000, 8080)); e != nil {
+		t.Fatal(e)
+	}
+	select {
+	case <-admitted:
+	case <-time.After(time.Second):
+		t.Fatal("queue admission missing")
+	}
+	revoked.Store(true)
+	unblock()
+	b.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	if _, e := packet.Read(b); e == nil {
+		t.Fatal("revoked queued packet transmitted")
 	}
 }

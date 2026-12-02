@@ -35,23 +35,29 @@ func internetChecksum(b []byte) uint16 {
 // TransportChecksum includes the appropriate IP pseudo-header; b must have
 // been checked for the indicated base header length by the caller.
 func TransportChecksum(b []byte, headerLength int) uint16 {
-	var pseudo []byte
-	if headerLength == 20 && len(b) >= 20 {
-		pseudo = make([]byte, 12+len(b)-20)
-		copy(pseudo, b[12:20])
+	// Both pseudo headers have even length, so their sums can be combined
+	// without copying the transport payload (including an odd trailing byte).
+	var pseudo [40]byte
+	var header []byte
+	switch {
+	case headerLength == 20 && len(b) >= 20:
+		copy(pseudo[:8], b[12:20])
 		pseudo[9] = b[9]
 		binary.BigEndian.PutUint16(pseudo[10:12], uint16(len(b)-20))
-		copy(pseudo[12:], b[20:])
-	} else if headerLength == 40 && len(b) >= 40 {
-		pseudo = make([]byte, 40+len(b)-40)
-		copy(pseudo, b[8:40])
+		header = pseudo[:12]
+	case headerLength == 40 && len(b) >= 40:
+		copy(pseudo[:32], b[8:40])
 		pseudo[39] = b[6]
 		binary.BigEndian.PutUint32(pseudo[32:36], uint32(len(b)-40))
-		copy(pseudo[40:], b[40:])
-	} else {
+		header = pseudo[:]
+	default:
 		return 1
 	}
-	return internetChecksum(pseudo)
+	sum := uint32(^internetChecksum(header)) + uint32(^internetChecksum(b[headerLength:]))
+	for sum>>16 != 0 {
+		sum = (sum & 65535) + (sum >> 16)
+	}
+	return ^uint16(sum)
 }
 
 func ParseFlow(b []byte) (Flow, bool) {

@@ -22,9 +22,11 @@ import (
 	"stunturn/internal/platform/network"
 	"stunturn/internal/platform/tun"
 	"stunturn/internal/storage"
+	"stunturn/internal/transport/qos"
 )
 
 type meshConfig struct {
+	QoS         qos.Config                `json:"qos,omitempty"`
 	Profile     string                    `json:"profile,omitempty"`
 	Attachments []meshAttachment          `json:"attachments,omitempty"`
 	Enabled     bool                      `json:"enabled"`
@@ -91,6 +93,9 @@ func (m *ClientManager) meshService(c meshConfig) model.Service {
 	return model.Service{ID: resourceRefID(c.Network, "mesh-local", m.snapshot().NodeID+"\x00"+c.Ownership.RoutingDomain), Name: "Mesh " + c.Ownership.RoutingDomain, Kind: "network", Enabled: true, Network: &model.NetworkPolicy{Targets: c.Ownership, Networks: c.Networks, Ports: c.Ports}}
 }
 func validateMeshConfig(c meshConfig, state *resourceState, node string, now time.Time) error {
+	if err := c.QoS.Validate(); err != nil {
+		return err
+	}
 	if (c.Profile != "" && c.Profile != connectivity.StreamWireGuardProfile && !connectivity.IsNativePacketProfile(c.Profile)) || state == nil || state.Schema < 5 || state.Network != c.Network || !namePattern.MatchString(c.Ownership.RoutingDomain) || !connectivity.ValidMode(c.Path) {
 		return errors.New("Mesh 需要有效网络、路由域和路径策略")
 	}
@@ -467,6 +472,9 @@ func (m *ClientManager) maintainMesh(ctx context.Context) {
 	defer tick.Stop()
 	for {
 		c := n.config()
+		if router != nil && router.QoS() != c.QoS.Normalized() {
+			closeRouter()
+		}
 		err := m.meshPublication(ctx, c)
 		if err == nil {
 			err = m.meshBindings(c)
@@ -531,13 +539,17 @@ func (m *ClientManager) maintainMesh(ctx context.Context) {
 					}
 					dev, err = tun.Open(c.Interface)
 					if err == nil {
-						router = mesh.New(dev)
-						routerDone = make(chan error, 1)
-						go func(r *mesh.Router, done chan error) { done <- r.Run(ctx); close(done) }(router, routerDone)
-						n.mu.Lock()
-						n.router = router
-						n.activeRevision = request.Revision
-						n.mu.Unlock()
+						router, err = mesh.NewWithQoS(dev, c.QoS)
+						if err != nil {
+							dev.Close()
+						} else {
+							routerDone = make(chan error, 1)
+							go func(r *mesh.Router, done chan error) { done <- r.Run(ctx); close(done) }(router, routerDone)
+							n.mu.Lock()
+							n.router = router
+							n.activeRevision = request.Revision
+							n.mu.Unlock()
+						}
 					}
 				}
 				if err == nil && active.Phase == "pending" {

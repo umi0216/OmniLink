@@ -87,6 +87,16 @@ func NewNativeGuard(check func(NativeFlow) error) *NativeGuard {
 // request means traffic initiated by the granted consumer. Replies are checked
 // against current authorization as well as tracked flow state on every packet.
 func (g *NativeGuard) Allow(b []byte, request bool) bool {
+	return g.inspect(b, request, true)
+}
+
+// Check validates policy and reply affinity without opening or refreshing a flow.
+// Queue admission must not authorize replies to packets that have not been sent.
+func (g *NativeGuard) Check(b []byte, request bool) bool {
+	return g.inspect(b, request, false)
+}
+
+func (g *NativeGuard) inspect(b []byte, request, commit bool) bool {
 	f, ok := ParseNative(b)
 	if !ok || g == nil || g.check == nil {
 		return false
@@ -100,7 +110,7 @@ func (g *NativeGuard) Allow(b []byte, request bool) bool {
 		return false
 	}
 	if f.Network != "icmp" {
-		return g.flows.allowFlow(f.Flow, request)
+		return g.flows.inspectFlow(f.Flow, request, commit)
 	}
 	if request == f.EchoReply {
 		return false
@@ -122,6 +132,8 @@ func (g *NativeGuard) Allow(b []byte, request bool) bool {
 			return false
 		}
 	}
-	g.echo[key] = now.Add(30 * time.Second)
+	if commit {
+		g.echo[key] = now.Add(30 * time.Second)
+	}
 	return true
 }

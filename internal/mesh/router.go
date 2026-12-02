@@ -5,8 +5,10 @@ package mesh
 import (
 	"context"
 	"errors"
+	"golang.org/x/time/rate"
 	"sort"
 	"stunturn/internal/transport/packet"
+	"stunturn/internal/transport/qos"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,7 +29,7 @@ type Link struct {
 	Guard    *packet.NativeGuard
 	counters *linkCounters
 	done     chan struct{}
-	out      chan []byte
+	out      *qos.Queue
 }
 type Router struct {
 	mu       sync.RWMutex
@@ -35,14 +37,40 @@ type Router struct {
 	links    map[string]*Link
 	unrouted atomic.Uint64
 	stopped  bool
+	ordered  []*Link
+	qos      qos.Config
 }
 
-func New(device packet.Endpoint) *Router { return &Router{device: device, links: map[string]*Link{}} }
+func New(device packet.Endpoint) *Router { r, _ := NewWithQoS(device, qos.Config{}); return r }
+func NewWithQoS(device packet.Endpoint, c qos.Config) (*Router, error) {
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	return &Router{device: device, links: map[string]*Link{}, qos: c.Normalized()}, nil
+}
+
+func (r *Router) QoS() qos.Config { return r.qos }
+
+// Rebuilt only on topology changes. Packet dispatch allocates no candidate list.
+func (r *Router) rebuild() {
+	links := make([]*Link, 0, len(r.links))
+	for _, l := range r.links {
+		links = append(links, l)
+	}
+	sort.Slice(links, func(i, j int) bool {
+		if links[i].Provider != links[j].Provider {
+			return links[i].Provider
+		}
+		return links[i].ID < links[j].ID
+	})
+	r.ordered = links
+}
 func (r *Router) Close() error {
 	r.mu.Lock()
 	r.stopped = true
 	links := r.links
 	r.links = map[string]*Link{}
+	r.ordered = nil
 	r.mu.Unlock()
 	for _, link := range links {
 		link.Endpoint.Close()
@@ -59,28 +87,19 @@ func (r *Router) Run(ctx context.Context) error {
 			return err
 		}
 		r.mu.RLock()
-		links := make([]*Link, 0, len(r.links))
-		for _, l := range r.links {
-			links = append(links, l)
-		}
+		links := r.ordered
 		r.mu.RUnlock()
-		// Responses stay on the provider session that admitted the request. Only
-		// otherwise eligible consumer sessions may initiate a fresh local flow.
-		sort.Slice(links, func(i, j int) bool {
-			if links[i].Provider != links[j].Provider {
-				return links[i].Provider
-			}
-			return links[i].ID < links[j].ID
-		})
+		f, valid := packet.ParseNative(b)
+		if !valid {
+			r.unrouted.Add(1)
+			continue
+		}
+		key := qos.Key{Source: f.Source, Destination: f.Destination, SourcePort: f.SourcePort, DestinationPort: f.DestinationPort, Protocol: f.Protocol}
 		matched := false
 		for _, l := range links {
-			if l.Guard.Allow(b, !l.Provider) {
+			if l.Guard.Check(b, !l.Provider) {
 				matched = true
-				select {
-				case l.out <- b:
-				default:
-					l.counters.queueDropped.Add(1)
-				}
+				l.out.Push(key, b)
 				break
 			}
 		}
@@ -98,7 +117,7 @@ func (r *Router) Attach(ctx context.Context, l Link) error {
 	}
 	l.counters = &linkCounters{started: time.Now().UTC()}
 	l.done = make(chan struct{})
-	l.out = make(chan []byte, 64)
+	l.out, _ = qos.New(r.qos)
 	r.mu.Lock()
 	if r.stopped || r.links[l.ID] != nil {
 		r.mu.Unlock()
@@ -106,38 +125,61 @@ func (r *Router) Attach(ctx context.Context, l Link) error {
 		return errors.New("Mesh router stopped or duplicate session")
 	}
 	r.links[l.ID] = &l
+	r.rebuild()
 	r.mu.Unlock()
 	defer func() {
 		r.mu.Lock()
 		if r.links[l.ID] == &l {
 			delete(r.links, l.ID)
+			r.rebuild()
 		}
 		r.mu.Unlock()
 		l.Endpoint.Close()
+		l.out.Close()
 		close(l.done)
 	}()
 	writerDone := make(chan struct{})
-	stopWriter := make(chan struct{})
+	writerCtx, cancelWriter := context.WithCancel(ctx)
+	var limiter *rate.Limiter
+	if r.qos.BytesPerSecond > 0 {
+		limiter = rate.NewLimiter(rate.Limit(r.qos.BytesPerSecond), r.qos.BurstBytes)
+	}
 	go func() {
 		defer close(writerDone)
 		for {
-			select {
-			case <-stopWriter:
+			item, err := l.out.Next(writerCtx)
+			if err != nil {
 				return
-			case b := <-l.out:
-				if !l.Guard.Allow(b, !l.Provider) {
-					l.counters.rejected.Add(1)
-					continue
-				}
-				if err := l.Endpoint.WritePacket(b); err != nil {
-					l.Endpoint.Close()
+			}
+			sendCtx := writerCtx
+			cancel := func() {}
+			if r.qos.DelayMS > 0 {
+				sendCtx, cancel = context.WithDeadline(writerCtx, item.Enqueued.Add(time.Duration(r.qos.DelayMS)*time.Millisecond))
+			}
+			if limiter != nil {
+				err = limiter.WaitN(sendCtx, len(item.Data))
+			}
+			cancel()
+			if err != nil || r.qos.DelayMS > 0 && time.Since(item.Enqueued) > time.Duration(r.qos.DelayMS)*time.Millisecond {
+				if writerCtx.Err() != nil {
 					return
 				}
-				l.counters.tx.Add(uint64(len(b)))
+				l.counters.queueDropped.Add(1)
+				continue
 			}
+			// This check is deliberately after shaping, at the actual data boundary.
+			if !l.Guard.Allow(item.Data, !l.Provider) {
+				l.counters.rejected.Add(1)
+				continue
+			}
+			if err = l.Endpoint.WritePacket(item.Data); err != nil {
+				l.Endpoint.Close()
+				return
+			}
+			l.counters.tx.Add(uint64(len(item.Data)))
 		}
 	}()
-	defer func() { close(stopWriter); l.Endpoint.Close(); <-writerDone }()
+	defer func() { cancelWriter(); l.out.Close(); l.Endpoint.Close(); <-writerDone }()
 	stop := context.AfterFunc(ctx, func() { l.Endpoint.Close() })
 	defer stop()
 	for {

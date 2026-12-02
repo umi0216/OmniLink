@@ -82,3 +82,47 @@ func TestNativeEchoAuthorizationAndReplyTracking(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeQueueAdmissionDoesNotOpenReturnPath(t *testing.T) {
+	for _, protocol := range []byte{1, 17, 6} {
+		var request, reply []byte
+		if protocol == 1 {
+			request = nativeTestEcho("10.42.0.1", "10.42.0.2", false)
+			reply = nativeTestEcho("10.42.0.2", "10.42.0.1", true)
+		} else {
+			request = guardTestPacket(protocol, "10.42.0.1", "10.42.0.2", false)
+			reply = guardTestPacket(protocol, "10.42.0.2", "10.42.0.1", false)
+			f, _ := ParseFlow(request)
+			binary.BigEndian.PutUint16(reply[20:22], f.DestinationPort)
+			binary.BigEndian.PutUint16(reply[22:24], f.SourcePort)
+			offset := 26
+			if protocol == 6 {
+				reply[33] = 0x12
+				offset = 36
+			}
+			reply[offset], reply[offset+1] = 0, 0
+			binary.BigEndian.PutUint16(reply[offset:offset+2], TransportChecksum(reply, 20))
+		}
+		g := NewNativeGuard(func(NativeFlow) error { return nil })
+		if !g.Check(request, true) {
+			t.Fatalf("admission rejected protocol %d", protocol)
+		}
+		if g.Check(reply, false) || g.Allow(reply, false) {
+			t.Fatal("queued unsent packet opened return path")
+		}
+		if !g.Allow(request, true) || !g.Allow(reply, false) {
+			t.Fatalf("sent flow rejected protocol %d", protocol)
+		}
+	}
+}
+
+func BenchmarkNativeParse(b *testing.B) {
+	p := guardTestPacket(17, "10.42.0.1", "10.42.0.2", false)
+	b.ReportAllocs()
+	b.SetBytes(int64(len(p)))
+	for b.Loop() {
+		if _, ok := ParseNative(p); !ok {
+			b.Fatal("invalid fixture")
+		}
+	}
+}

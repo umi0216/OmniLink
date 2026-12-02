@@ -52,3 +52,5 @@ IPv6 数据执行阶段见[双栈包接入](../guides/dual-stack.md)与[专项�
 P1 的 SSH 执行器采用标准 `direct-tcpip`，复用统一目标策略、预算和本机流量接入。当前仅可靠 HTTPS 流路径；显式 TCP 包适配与原生 Packet 保持不同能力。进度见[SSH 使用说明](../guides/ssh-transport.md)和[专项记录](../validation/ssh-transport.md)，Shadowsocks 的独立执行器和现场验收见下方记录。
 
 Shadowsocks 使用独立执行器，复用与 SSH 相同的授权流运行时；能力表与边界见[使用说明](../guides/shadowsocks-transport.md)，验证见[专项记录](../validation/shadowsocks-transport.md)。SSH 的 DNS 查询接入暂不开放：其通道缺少查询所需的独立读写截止时间，不能由“支持 TCP”直接推导为支持每种接入。
+
+用户确认的下一轮七项底层扩展统一记录在[网络基础设施第二阶段](network-foundation-v2.md)。该清单细化隔离、报文、Datagram、动态路由、多路径、地址生命周期与 QoS，不建立第二套服务授权或系统资源控制路径。

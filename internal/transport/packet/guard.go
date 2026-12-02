@@ -52,6 +52,10 @@ func (m *EgressGuard) Allow(b []byte, outbound bool) bool {
 // A network exit is outbound access, not permission for the provider to initiate
 // connections to services listening on this host. Accept only matching replies.
 func (m *EgressGuard) allowFlow(f Flow, outbound bool) bool {
+	return m.inspectFlow(f, outbound, true)
+}
+
+func (m *EgressGuard) inspectFlow(f Flow, outbound, commit bool) bool {
 	key := packetFlow{local: f.Source, target: f.Destination, localPort: f.SourcePort, remotePort: f.DestinationPort, protocol: f.Protocol}
 	if !outbound {
 		key.local, key.target = key.target, key.local
@@ -111,7 +115,9 @@ func (m *EgressGuard) allowFlow(f Flow, outbound bool) bool {
 			idle = 30 * time.Second
 		}
 	}
-	lease.until = now.Add(idle)
-	m.flows[key] = lease
+	if commit {
+		lease.until = now.Add(idle)
+		m.flows[key] = lease
+	}
 	return true
 }
