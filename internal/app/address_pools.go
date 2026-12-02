@@ -184,11 +184,12 @@ func (g *Gateway) disablePool(w http.ResponseWriter, r *http.Request) {
 }
 
 type automaticAddressRequest struct {
-	ID        string            `json:"request_id"`
-	Pool      model.ResourceRef `json:"pool"`
-	Owner     string            `json:"owner"`
-	Count     int               `json:"count"`
-	ExpiresAt time.Time         `json:"expires_at"`
+	ID            string            `json:"request_id"`
+	Pool          model.ResourceRef `json:"pool"`
+	Owner         string            `json:"owner"`
+	Count         int               `json:"count"`
+	PrefixLengths map[string]int    `json:"prefix_lengths,omitempty"`
+	ExpiresAt     time.Time         `json:"expires_at"`
 }
 
 func (g *Gateway) automaticAddress(w http.ResponseWriter, r *http.Request) {
@@ -227,7 +228,12 @@ func (g *Gateway) automaticAddress(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return errors.New("pool missing or revision changed")
 		}
-		prefixes, err := ipam.Hosts(pool, s.Addresses, in.Count)
+		var prefixes []string
+		if len(in.PrefixLengths) != 0 {
+			prefixes, err = ipam.Prefixes(pool, s.Addresses, in.Count, in.PrefixLengths)
+		} else {
+			prefixes, err = ipam.Hosts(pool, s.Addresses, in.Count)
+		}
 		if err != nil {
 			return err
 		}

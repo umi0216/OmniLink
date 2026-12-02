@@ -27,6 +27,9 @@ func (s *resourceState) validateAddresses() error {
 	compiled := map[string][]model.SourceSet{}
 	prefixes := 0
 	for _, a := range s.Addresses {
+		if s.Schema < 10 && a.Renewals != 0 {
+			return errors.New("address renewals require schema 10")
+		}
 		prefixes += len(a.Prefixes)
 		if prefixes > 1024 {
 			return errors.New("network address prefix limit reached")
@@ -58,6 +61,12 @@ func addressTransition(before, after *resourceState) error {
 		b, ok := after.address(a.Ref)
 		if !ok || !a.Enabled && b.Enabled {
 			return errors.New("address removal or reactivation denied")
+		}
+		if a.Renewals != b.Renewals || !a.ExpiresAt.Equal(b.ExpiresAt) {
+			if after.Schema < 10 || !a.Enabled || !b.Enabled || a.Renewals == ^uint64(0) || b.Renewals != a.Renewals+1 || !b.ExpiresAt.After(a.ExpiresAt) {
+				return errors.New("invalid address lease renewal")
+			}
+			b.Renewals, b.ExpiresAt = a.Renewals, a.ExpiresAt
 		}
 		b.Enabled = a.Enabled
 		if model.Digest(a) != model.Digest(b) {

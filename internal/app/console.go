@@ -142,6 +142,8 @@ func (g *Gateway) ConsoleHandler() http.Handler {
 	mux.HandleFunc("POST /api/resources/pools", protected(g.createPool))
 	mux.HandleFunc("DELETE /api/resources/pools/{id}", protected(g.disablePool))
 	mux.HandleFunc("POST /api/resources/addresses/automatic", protected(g.automaticAddress))
+	mux.HandleFunc("POST /api/resources/addresses/lifecycle/activate", protected(g.activateAddressLifecycle))
+	mux.HandleFunc("POST /api/resources/addresses/{id}/renew", protected(g.renewAddress))
 	mux.HandleFunc("POST /api/resources/addresses", protected(g.allocateAddress))
 	mux.HandleFunc("DELETE /api/resources/addresses/{id}", protected(g.revokeAddress))
 	mux.HandleFunc("POST /api/resources/grants", protected(g.grantResources))

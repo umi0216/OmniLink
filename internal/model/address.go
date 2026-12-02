@@ -8,7 +8,7 @@ import (
 )
 
 // AddressAllocation is authoritative ownership, not host interface configuration.
-// Records are immutable except for revocation. Tombstones retain ownership until
+// Ownership is immutable; authority may renew its lease or revoke it. Tombstones retain ownership until
 // an explicitly implemented fenced-reuse protocol can safely release a prefix.
 type AddressAllocation struct {
 	Pool          *ResourceRef `json:"pool,omitempty"`
@@ -17,6 +17,7 @@ type AddressAllocation struct {
 	RoutingDomain string       `json:"routing_domain"`
 	Owner         string       `json:"owner"`
 	Generation    uint64       `json:"generation"`
+	Renewals      uint64       `json:"renewals,omitempty"`
 	Prefixes      []string     `json:"prefixes"`
 	ExpiresAt     time.Time    `json:"expires_at"`
 	Enabled       bool         `json:"enabled"`
