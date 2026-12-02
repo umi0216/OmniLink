@@ -20,10 +20,15 @@ type bindingChoice struct {
 	Configurable bool             `json:"configurable,omitempty"`
 	Reason       string           `json:"reason,omitempty"`
 }
+type packetPathOption struct {
+	ID    string   `json:"id"`
+	Nodes []string `json:"nodes"`
+}
 type bindingOffer struct {
-	Service model.ServiceDefinition `json:"service"`
-	Grant   model.AccessGrant       `json:"grant"`
-	Choices []bindingChoice         `json:"choices"`
+	PacketPaths []packetPathOption      `json:"packet_paths,omitempty"`
+	Service     model.ServiceDefinition `json:"service"`
+	Grant       model.AccessGrant       `json:"grant"`
+	Choices     []bindingChoice         `json:"choices"`
 }
 
 func bindingChoices(state *resourceState, g model.AccessGrant, consumer string, denial ...func(PeerRule) error) []bindingChoice {
@@ -150,7 +155,11 @@ func (m *ClientManager) bindingOptions(w http.ResponseWriter, r *http.Request) {
 			if pending {
 				continue
 			}
-			offers = append(offers, bindingOffer{service.Definition, g, bindingChoices(s.view, g, identity.NodeID, s.knownDenial)})
+			offer := bindingOffer{Service: service.Definition, Grant: g, Choices: bindingChoices(s.view, g, identity.NodeID, s.knownDenial)}
+			for _, path := range g.PacketPaths {
+				offer.PacketPaths = append(offer.PacketPaths, packetPathOption{model.Digest(path), path})
+			}
+			offers = append(offers, offer)
 		}
 	}
 	httpx.Reply(w, 200, map[string]any{"valid": valid, "offers": offers})

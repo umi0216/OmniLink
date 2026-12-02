@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const resourceVersion = 11
+const resourceVersion = 12
 
 func (p *nodePlane) resourcePeerReady(ctx context.Context, id string, minimum ...int) error {
 	if id == p.config.ID {
@@ -201,6 +201,7 @@ func resourceNodeKnown(d DiskState, id string) bool {
 }
 
 type grantRequest struct {
+	PacketPaths  [][]string                 `json:"packet_paths,omitempty"`
 	Audience     string                     `json:"audience,omitempty"`
 	FrameSources *model.FrameAuthorization  `json:"frame_sources,omitempty"`
 	Sources      *model.SourceAuthorization `json:"sources,omitempty"`
@@ -222,6 +223,14 @@ func createResourceGrant(s *resourceState, in grantRequest) (model.AccessGrant, 
 	if in.Audience != "" && (in.Audience != "members" || in.Consumer != "*" || s.Schema < 8 || v.Definition.Kind != "private-http") || in.Audience == "" && in.Consumer == "*" {
 		return model.AccessGrant{}, errors.New("invalid grant audience")
 	}
+	if len(in.PacketPaths) > 0 {
+		if s.Schema < 12 || v.Definition.Network == nil {
+			return model.AccessGrant{}, errors.New("packet paths require network service and schema 12")
+		}
+		if err := model.ValidatePacketPaths(in.PacketPaths, in.Consumer, v.Definition.Owner); err != nil {
+			return model.AccessGrant{}, err
+		}
+	}
 	limits := in.Limits
 	if limits.Sessions == 0 && len(limits.ByPayload) == 0 {
 		limits = defaultGrantLimits()
@@ -231,6 +240,9 @@ func createResourceGrant(s *resourceState, in grantRequest) (model.AccessGrant, 
 		if v.Definition.Network != nil {
 			limits = model.ResourceLimits{Sessions: 8, ByPayload: map[model.Payload]int{model.Packet: 8}}
 		}
+	}
+	if len(in.PacketPaths) > 0 && (limits.Sessions < 2 || limits.ByPayload[model.Packet] < 2) {
+		return model.AccessGrant{}, errors.New("transit nodes require two packet session slots")
 	}
 	if !validGrantLimits(limits) {
 		return model.AccessGrant{}, errors.New("invalid grant limits")
@@ -287,7 +299,7 @@ func createResourceGrant(s *resourceState, in grantRequest) (model.AccessGrant, 
 		}
 		schema = 2
 	}
-	return model.AccessGrant{Audience: in.Audience, FrameSources: in.FrameSources, Sources: in.Sources, Schema: schema, Ref: ref, Service: in.Service, Provider: v.Definition.Owner, Consumer: in.Consumer, Enabled: true, Limits: limits, Scope: scope, Provenance: "published"}, nil
+	return model.AccessGrant{PacketPaths: in.PacketPaths, Audience: in.Audience, FrameSources: in.FrameSources, Sources: in.Sources, Schema: schema, Ref: ref, Service: in.Service, Provider: v.Definition.Owner, Consumer: in.Consumer, Enabled: true, Limits: limits, Scope: scope, Provenance: "published"}, nil
 }
 func (g *Gateway) grantResources(w http.ResponseWriter, r *http.Request) {
 	if err := g.resourceWrites(); err != nil {
@@ -324,6 +336,13 @@ func (g *Gateway) grantResources(w http.ResponseWriter, r *http.Request) {
 		}
 		if !resourceNodeKnown(*d, result.Provider) {
 			return errors.New("provider revoked")
+		}
+		for _, path := range result.PacketPaths {
+			for _, node := range path {
+				if !resourceNodeKnown(*d, node) {
+					return errors.New("packet path participant not enrolled")
+				}
+			}
 		}
 		s.Grants = append(s.Grants, result)
 		audit(d, "grant.create", result.Ref.ID)

@@ -166,6 +166,19 @@ func executionDigest(network string, p PeerRule) string {
 	}{connectivity.PlanDigest(network, p.ID, p.Revision, p.Provider, p.Consumer, *p.Execution), p.ServicePolicy, p.Access})
 }
 func validateExecution(p PeerRule) error {
+	if p.Transit != nil {
+		root, _, err := packetRouteRoot(p)
+		if err != nil {
+			return err
+		}
+		return validateExecutionBase(root)
+	}
+	if p.Access != nil && p.Access.PacketRoute != "" {
+		return errors.New("packet route requires a compiled segment")
+	}
+	return validateExecutionBase(p)
+}
+func validateExecutionBase(p PeerRule) error {
 	frameAccess := p.Protocol == "ethernet" || p.Access != nil && p.Access.Mode == "frame"
 	if frameAccess {
 		if p.ResourceGrant == nil || p.ResourceGrant.Schema != 3 || p.ServicePolicy == nil || p.ServicePolicy.Frame == nil {

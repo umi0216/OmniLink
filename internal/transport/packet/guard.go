@@ -66,12 +66,15 @@ func (m *EgressGuard) inspectFlow(f Flow, outbound, commit bool) bool {
 	defer m.mu.Unlock()
 	now := m.now()
 	lease, exists := m.flows[key]
-	if exists && outbound && f.Protocol == 6 && f.TCPFlags&0x12 == 0x02 {
-		lease = flowLease{}
-	}
 	if exists && !now.Before(lease.until) {
 		delete(m.flows, key)
 		exists = false
+	}
+	// Inspect the stored deadline before resetting SYN state. Check is also used
+	// after queueing: resetting first would expire (and delete) a live flow even
+	// when this is a non-committing authorization check.
+	if exists && outbound && f.Protocol == 6 && f.TCPFlags&0x12 == 0x02 {
+		lease = flowLease{}
 	}
 	if !exists {
 		if !outbound || key.localPort == 0 || key.remotePort == 0 || f.Protocol == 6 && f.TCPFlags&0x12 != 0x02 {

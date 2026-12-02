@@ -23,6 +23,14 @@ func resourceRule(state *resourceState, b model.AccessBinding) (PeerRule, error)
 	if !ok || !grant.Enabled {
 		return p, errors.New("grant missing or revoked")
 	}
+	if b.Access.PacketRoute != "" {
+		if state.Schema < 12 {
+			return p, errors.New("packet route schema unavailable")
+		}
+		if _, err := model.PacketPath(grant, b.Access.PacketRoute); err != nil {
+			return p, err
+		}
+	}
 	service, ok := state.service(grant.Service)
 	if !ok || service.Revoked {
 		return p, errors.New("service missing or revoked")
@@ -209,7 +217,27 @@ func (g *Gateway) runtimePeerRules() []PeerRule {
 				}
 			}
 			if !collision {
-				out = append(out, p)
+				segments, err := packetRouteRules(view, b)
+				if err != nil || len(out)+len(segments) > 4096 {
+					continue
+				}
+				admitted := true
+				if b.Access.PacketRoute != "" {
+					_, path, err := packetRouteRoot(segments[0])
+					if err != nil {
+						continue
+					}
+					for _, hop := range path {
+						report, ok := reports[hop]
+						if !ok || !resourceNodeKnown(d, hop) || !packetTransitOffered(report, segments[0], hop) || !compatible(report) {
+							admitted = false
+							break
+						}
+					}
+				}
+				if admitted {
+					out = append(out, segments...)
+				}
 			}
 		}
 	}
@@ -266,7 +294,7 @@ func resourceViewFor(s *resourceState, node string) *resourceState {
 		if g.Audience == "members" && g.Consumer == "*" && node != "" && g.Provider != node {
 			g.Consumer = node
 		}
-		if g.Provider == node || g.Consumer == node {
+		if model.PacketParticipant(g, node) {
 			out.Grants = append(out.Grants, g)
 			refs[g.Service] = true
 		}

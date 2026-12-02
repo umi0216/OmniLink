@@ -25,14 +25,16 @@ type LinkMetrics struct {
 	QueueDropped  uint64    `json:"queue_dropped"`
 }
 type Metrics struct {
-	Links    []LinkMetrics `json:"links"`
-	Unrouted uint64        `json:"unrouted"`
+	RouteCache RouteCacheMetrics `json:"route_cache"`
+	Links      []LinkMetrics     `json:"links"`
+	Unrouted   uint64            `json:"unrouted"`
 }
 
 func (r *Router) Metrics() Metrics {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	m := Metrics{Links: []LinkMetrics{}, Unrouted: r.unrouted.Load()}
+	m.RouteCache = RouteCacheMetrics{Enabled: r.routeCache, Hits: r.cacheCounters.hits.Load(), Misses: r.cacheCounters.misses.Load(), Resets: r.cacheCounters.resets.Load()}
 	for _, l := range r.links {
 		c := l.counters
 		q := l.out.Stats()

@@ -241,11 +241,16 @@ func (m *ClientManager) maintainPeers(ctx context.Context, state clientIdentity,
 				if m.checkKnownResourceDenial(rule) != nil {
 					continue
 				}
-				if rule.Consumer == state.NodeID && m.checkLocalBinding(rule) != nil {
+				if rule.Transit != nil && m.verifyPacketRoute(rule) != nil {
+					continue
+				}
+				if rule.Transit == nil && rule.Consumer == state.NodeID && m.checkLocalBinding(rule) != nil {
 					continue
 				}
 				target := ""
-				if rule.Provider == state.NodeID {
+				if packetIntermediate(rule, state.NodeID) {
+					target = "route:" + packetRouteKey(rule)
+				} else if rule.Provider == state.NodeID {
 					for _, s := range report.Services {
 						if s.ID == rule.Service && s.Enabled {
 							target = s.Target

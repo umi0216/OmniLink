@@ -13,6 +13,7 @@ import (
 
 	"stunturn/internal/connectivity"
 	"stunturn/internal/httpx"
+	"stunturn/internal/model"
 	"stunturn/internal/security"
 )
 
@@ -70,6 +71,23 @@ func (g *Gateway) exported(p PeerRule) bool {
 		return false
 	}
 	if g.plane != nil && g.plane.active && time.Since(g.peering.local[p.Provider]) >= 20*time.Second && len(g.plane.nodeSources(p.Provider)) == 0 {
+		return false
+	}
+	if p.Transit != nil {
+		root, path, e := packetRouteRoot(p)
+		if e != nil {
+			return false
+		}
+		for _, node := range path {
+			if time.Since(g.peering.seen[node]) > 20*time.Second || !packetTransitOffered(g.peering.catalog[node], p, node) {
+				return false
+			}
+		}
+		for _, s := range g.peering.catalog[root.Provider].Services {
+			if s.ID == root.Service && s.Enabled && model.Digest(s.Network) == model.Digest(root.ServicePolicy.Network) {
+				return true
+			}
+		}
 		return false
 	}
 	for _, s := range g.peering.catalog[p.Provider].Services {
@@ -235,6 +253,20 @@ func (g *Gateway) peerConfig(w http.ResponseWriter, r *http.Request) {
 	if len(report.AddressFences) > 256 || len(report.Bindings) > 16 || len(report.Services) > 64 || len(report.Statuses) > 4096 || len(report.Features) > 8 || len(report.ExecutionCapabilities) > 32 {
 		httpx.Error(w, 400, errors.New("节点声明数量超限"))
 		return
+	}
+	if report.PacketRouting != nil {
+		if report.PacketRouting.Version != 1 || len(report.PacketRouting.Domains) > 16 {
+			httpx.Error(w, 400, errors.New("invalid packet routing report"))
+			return
+		}
+		seen := map[packetRoutingDomain]bool{}
+		for _, d := range report.PacketRouting.Domains {
+			if !namePattern.MatchString(d.Network) || !namePattern.MatchString(d.Domain) || seen[d] {
+				httpx.Error(w, 400, errors.New("invalid transit domain"))
+				return
+			}
+			seen[d] = true
+		}
 	}
 	for _, f := range report.Features {
 		if len(f) > 64 {

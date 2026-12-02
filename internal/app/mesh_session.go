@@ -14,6 +14,7 @@ import (
 	"stunturn/internal/transport/budget"
 	"stunturn/internal/transport/packet"
 	"stunturn/internal/transport/stream"
+	"stunturn/internal/transport/transit"
 )
 
 func (m *ClientManager) nativeGuard(p PeerRule) *packet.NativeGuard {
@@ -69,6 +70,17 @@ func (m *ClientManager) serveNativeEndpoint(ctx context.Context, endpoint packet
 		return err
 	}
 	defer release()
+	if packetIntermediate(p, m.snapshot().NodeID) {
+		n, err := m.meshRuntimeFor(p)
+		if err != nil {
+			return err
+		}
+		side := 1
+		if provider {
+			side = 0
+		}
+		return n.transitHub().Join(ctx, packetRouteKey(p), side, transit.Leg{Endpoint: endpoint, Guard: m.nativeGuard(p)}, n.config().QoS)
+	}
 	// Both ends may negotiate before the local helper has completed its plan.
 	deadline := time.NewTimer(45 * time.Second)
 	defer deadline.Stop()
@@ -97,7 +109,14 @@ func (m *ClientManager) serveNativeEndpoint(ctx context.Context, endpoint packet
 					metric = 200
 				}
 			}
-			return router.Attach(ctx, mesh.Link{ID: p.ID, BaseMetric: metric, Health: routeHealth(ctx), Peer: peer, Profile: p.Execution.Pipeline.Profile, Prefixes: prefixes, Provider: provider, Endpoint: endpoint, Guard: m.nativeGuard(p)})
+			var hops []string
+			if p.Transit != nil {
+				_, hops, _ = packetRouteRoot(p)
+				if provider {
+					slices.Reverse(hops)
+				}
+			}
+			return router.Attach(ctx, mesh.Link{Hops: hops, ID: p.ID, BaseMetric: metric, Health: routeHealth(ctx), Peer: peer, Profile: p.Execution.Pipeline.Profile, Prefixes: prefixes, Provider: provider, Endpoint: endpoint, Guard: m.nativeGuard(p)})
 		}
 		select {
 		case <-ctx.Done():

@@ -175,6 +175,7 @@ func TestRouterRevokesQueuedPacketsAfterShaping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.SetRouteCache(true)
 	done := make(chan error, 1)
 	go func() { done <- r.Run(ctx) }()
 	defer func() { r.Close(); <-done }()

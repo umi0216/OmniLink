@@ -189,8 +189,13 @@ func (m *ClientManager) meshDomainsAPI(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			n.mu.Lock()
-			out = append(out, map[string]any{"id": m.meshDomainID(n.Config), "config": n.Config, "state": n.status, "error": n.error, "dns_error": n.dnsError, "namespace": n.domain})
+			view := map[string]any{"id": m.meshDomainID(n.Config), "config": n.Config, "state": n.status, "error": n.error, "dns_error": n.dnsError, "namespace": n.domain}
+			if n.router != nil {
+				view["traffic"] = n.router.Metrics()
+			}
 			n.mu.Unlock()
+			m.meshSessionState(view)
+			out = append(out, view)
 		}
 		var available struct {
 			Available bool `json:"available"`

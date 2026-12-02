@@ -14,6 +14,7 @@ import (
 type TCPService = model.Service
 
 type PeerRule struct {
+	Transit       *packetRouteSegment          `json:"packet_route_segment,omitempty"`
 	FrameSources  *model.FrameSourcePolicy     `json:"frame_sources,omitempty"`
 	FrameTargets  *model.FrameSourcePolicy     `json:"frame_targets,omitempty"`
 	Targets       *model.SourcePolicy          `json:"targets,omitempty"`
@@ -50,6 +51,7 @@ type PeerStatus struct {
 	Updated    time.Time                    `json:"updated"`
 }
 type peerReport struct {
+	PacketRouting         *packetRoutingReport               `json:"packet_routing,omitempty"`
 	AddressFences         []addressFenceAck                  `json:"address_fences,omitempty"`
 	Bindings              []model.AccessBinding              `json:"bindings,omitempty"`
 	ExecutionCapabilities []connectivity.ExecutionCapability `json:"execution_capabilities,omitempty"`

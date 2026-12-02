@@ -68,6 +68,20 @@ func (m *ClientManager) serviceEnabled(s TCPService) bool {
 func (m *ClientManager) peerReport() peerReport {
 	r := m.peering.report()
 	r.Bindings = m.bindingReport()
+	m.bindings.mu.Lock()
+	routing := m.bindings.view != nil && m.bindings.view.Schema >= 12
+	m.bindings.mu.Unlock()
+	if routing {
+		r.PacketRouting = &packetRoutingReport{Version: 1, Domains: []packetRoutingDomain{}}
+		if m.roles.Has("router") {
+			for _, n := range m.meshRuntimes() {
+				c := n.config()
+				if c.Enabled && c.Transit {
+					r.PacketRouting.Domains = append(r.PacketRouting.Domains, packetRoutingDomain{c.Network, c.Ownership.RoutingDomain})
+				}
+			}
+		}
+	}
 	r.Features = []string{"tcp-services-v1", "application-exit-v1", "node-ingress-v1", "network-exit-v1", executionFeature, accessFeature, resourceFeature, privateHTTPFeature}
 	for _, protocol := range []string{"tcp", "http"} {
 		_, capability, _ := connectivity.LegacyCapability(protocol)

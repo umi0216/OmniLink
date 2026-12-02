@@ -27,9 +27,12 @@ import (
 	"stunturn/internal/storage"
 	"stunturn/internal/transport/pathquality"
 	"stunturn/internal/transport/qos"
+	"stunturn/internal/transport/transit"
 )
 
 type meshConfig struct {
+	RouteCache       bool                      `json:"route_cache,omitempty"`
+	Transit          bool                      `json:"transit,omitempty"`
 	AdaptiveMTU      bool                      `json:"adaptive_mtu,omitempty"`
 	IPv6Options      bool                      `json:"ipv6_options,omitempty"`
 	Isolated         bool                      `json:"isolated,omitempty"`
@@ -55,6 +58,7 @@ type meshConfig struct {
 	DNS              string                    `json:"dns,omitempty"`
 }
 type nativeMesh struct {
+	transit        *transit.Hub
 	editMu         sync.Mutex
 	mu             sync.Mutex
 	file           string
@@ -570,6 +574,7 @@ func (m *ClientManager) maintainMeshRuntime(ctx context.Context, n *nativeMesh) 
 			}
 		}
 		if router != nil {
+			router.SetRouteCache(c.RouteCache)
 			_ = router.SetPreferences(c.RoutePreferences)
 			_ = router.SetSelection(c.PathSelection)
 		}
@@ -670,6 +675,7 @@ func (m *ClientManager) maintainMeshRuntime(ctx context.Context, n *nativeMesh) 
 					if err == nil {
 						router, err = mesh.NewWithQoS(dev, c.QoS)
 						if err == nil {
+							router.SetRouteCache(c.RouteCache)
 							err = router.SetPreferences(c.RoutePreferences)
 							if err == nil {
 								err = router.SetSelection(c.PathSelection)
@@ -718,6 +724,9 @@ func (m *ClientManager) maintainMeshRuntime(ctx context.Context, n *nativeMesh) 
 }
 
 func (m *ClientManager) nativeCurrent(p PeerRule) error {
+	if p.Transit != nil {
+		return m.packetRouteCurrent(p)
+	}
 	if p.Protocol != "route" || p.Targets == nil || p.Sources == nil || p.ServicePolicy == nil || p.ServicePolicy.Network == nil {
 		return errors.New("native authorization required")
 	}

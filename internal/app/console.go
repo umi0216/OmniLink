@@ -144,6 +144,7 @@ func (g *Gateway) ConsoleHandler() http.Handler {
 	mux.HandleFunc("POST /api/resources/addresses/automatic", protected(g.automaticAddress))
 	mux.HandleFunc("POST /api/resources/addresses/lifecycle/activate", protected(g.activateAddressLifecycle))
 	mux.HandleFunc("POST /api/resources/addresses/release/activate", protected(g.activateAddressRelease))
+	mux.HandleFunc("POST /api/resources/packet-routes/activate", protected(g.activatePacketRoutes))
 	mux.HandleFunc("POST /api/resources/addresses/{id}/release", protected(g.releaseAddress))
 	mux.HandleFunc("POST /api/resources/addresses/{id}/release/{operation}", protected(g.releaseAddress))
 	mux.HandleFunc("GET /api/resources/addresses/{id}/release", protected(g.addressReleaseStatus))

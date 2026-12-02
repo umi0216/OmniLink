@@ -17,6 +17,8 @@ func TestQualitySelectionHoldHysteresisStalenessAndWithdrawal(t *testing.T) {
 	r.links[a.ID] = a
 	r.links[b.ID] = b
 	c := pathquality.Config{Enabled: true, HoldSeconds: 10, ImprovementPercent: 20, StaleSeconds: 45}
+	var cache routeCache
+	var stats routeCacheCounters
 	if err := r.SetSelection(c); err != nil {
 		t.Fatal(err)
 	}
@@ -25,6 +27,10 @@ func TestQualitySelectionHoldHysteresisStalenessAndWithdrawal(t *testing.T) {
 		routes := r.Routes()
 		if len(routes) == 0 {
 			t.Fatal("no routes")
+		}
+		cached := cache.lookup(netip.MustParseAddr("10.40.0.1"), r.routeEpoch, r.routes, now, &stats)
+		if len(cached) == 0 || cached[0].link.ID != routes[0].Session {
+			t.Fatal("cache retained old quality selection")
 		}
 		return routes[0].Session
 	}

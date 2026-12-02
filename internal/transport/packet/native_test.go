@@ -110,7 +110,9 @@ func TestNativeQueueAdmissionDoesNotOpenReturnPath(t *testing.T) {
 		if g.Check(reply, false) || g.Allow(reply, false) {
 			t.Fatal("queued unsent packet opened return path")
 		}
-		if !g.Allow(request, true) || !g.Allow(reply, false) {
+		// Transit rechecks the same request after queueing. In particular a TCP
+		// SYN check must not delete the live return association it just recorded.
+		if !g.Allow(request, true) || !g.Check(request, true) || !g.Check(request, true) || !g.Allow(reply, false) {
 			t.Fatalf("sent flow rejected protocol %d", protocol)
 		}
 	}

@@ -392,6 +392,9 @@ func validBindingShape(b model.AccessBinding) error {
 		return errors.New("所选通信承载需要 HTTPS 流路径")
 	}
 	a := b.Access
+	if a.PacketRoute != "" && (a.Mode != "mesh" || !validDigest(a.PacketRoute) || b.Profile == connectivity.NativeIPsecProfile) {
+		return errors.New("packet route requires a supported userspace native Mesh carrier")
+	}
 	if !connectivity.ValidPacketFeatures(a) {
 		return errors.New("unsupported packet features")
 	}

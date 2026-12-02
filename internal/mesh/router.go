@@ -25,6 +25,7 @@ func (e *EndpointError) Error() string { return e.Err.Error() }
 func (e *EndpointError) Unwrap() error { return e.Err }
 
 type Link struct {
+	Hops       []string
 	BaseMetric int
 	Health     *pathquality.History
 	Peer       string
@@ -41,17 +42,20 @@ type Link struct {
 	out      *qos.Queue
 }
 type Router struct {
-	mu          sync.RWMutex
-	device      packet.Endpoint
-	links       map[string]*Link
-	unrouted    atomic.Uint64
-	stopped     bool
-	qos         qos.Config
-	routes      []routeCandidate
-	preferences []Preference
-	selection   pathquality.Config
-	selected    map[string]routeChoice
-	now         func() time.Time
+	routeCache    bool
+	routeEpoch    uint64
+	cacheCounters routeCacheCounters
+	mu            sync.RWMutex
+	device        packet.Endpoint
+	links         map[string]*Link
+	unrouted      atomic.Uint64
+	stopped       bool
+	qos           qos.Config
+	routes        []routeCandidate
+	preferences   []Preference
+	selection     pathquality.Config
+	selected      map[string]routeChoice
+	now           func() time.Time
 }
 
 func New(device packet.Endpoint) *Router { r, _ := NewWithQoS(device, qos.Config{}); return r }
@@ -83,6 +87,7 @@ func (r *Router) Run(ctx context.Context) error {
 	stop := context.AfterFunc(ctx, func() { r.Close() })
 	defer stop()
 	defer r.Close()
+	var cache routeCache
 	for {
 		b, err := r.device.ReadPacket()
 		if err != nil {
@@ -90,6 +95,7 @@ func (r *Router) Run(ctx context.Context) error {
 		}
 		r.mu.RLock()
 		routes := r.routes
+		cached, epoch := r.routeCache, r.routeEpoch
 		r.mu.RUnlock()
 		f, valid := packet.ParseNativeOptions(b, true)
 		if !valid {
@@ -97,6 +103,11 @@ func (r *Router) Run(ctx context.Context) error {
 			continue
 		}
 		key := qos.Key{Source: f.Source, Destination: f.Destination, SourcePort: f.SourcePort, DestinationPort: f.DestinationPort, Protocol: f.Protocol}
+		if cached {
+			routes = cache.lookup(f.Destination, epoch, routes, time.Now(), &r.cacheCounters)
+		} else if cache.entries != nil {
+			cache = routeCache{}
+		}
 		matched := false
 		for _, route := range routes {
 			l := route.link
@@ -121,6 +132,7 @@ func (r *Router) Attach(ctx context.Context, l Link) error {
 	if l.ID == "" || l.Endpoint == nil || l.Guard == nil {
 		return errors.New("authenticated guarded Mesh link required")
 	}
+	l.Hops = append([]string(nil), l.Hops...)
 	set, err := model.ParseSourceSet(l.Prefixes)
 	if err != nil {
 		return errors.New("trusted route prefixes required")

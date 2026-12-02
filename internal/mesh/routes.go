@@ -80,6 +80,7 @@ func (r *Router) SetSelection(c pathquality.Config) error {
 // Route describes only attached, authenticated sessions. Its existence is not
 // permission to send: every selection and actual send still checks the guard.
 type Route struct {
+	Hops       []string             `json:"hops,omitempty"`
 	Prefix     string               `json:"prefix"`
 	Session    string               `json:"session"`
 	Peer       string               `json:"peer"`
@@ -183,6 +184,7 @@ func (r *Router) rebuildRoutes() {
 	}
 	r.selected = choices
 	r.routes = candidates
+	r.routeEpoch++
 }
 
 func (r *Router) Routes() []Route {
@@ -201,7 +203,7 @@ func (r *Router) Routes() []Route {
 			preference = "alternate"
 		}
 		seen[key] = true
-		result = append(result, Route{Prefix: c.prefix.String(), Session: c.link.ID, Peer: c.link.Peer, Profile: c.link.Profile, Metric: c.metric, Direction: direction, Preference: preference, Health: c.health})
+		result = append(result, Route{Hops: slices.Clone(c.link.Hops), Prefix: c.prefix.String(), Session: c.link.ID, Peer: c.link.Peer, Profile: c.link.Profile, Metric: c.metric, Direction: direction, Preference: preference, Health: c.health})
 	}
 	return result
 }

@@ -100,7 +100,9 @@ func runDomainBusinessChild() bool {
 	return false
 }
 
-func TestIsolatedMeshWireGuardBusinessAndRevocation(t *testing.T) {
+func TestIsolatedMeshWireGuardBusinessAndRevocation(t *testing.T) { testIsolatedMeshBusiness(t, false) }
+func TestIsolatedMeshTransitTCPUDPAndRevocation(t *testing.T)     { testIsolatedMeshBusiness(t, true) }
+func testIsolatedMeshBusiness(t *testing.T, routed bool) {
 	if os.Getenv("OMNILINK_ISOLATED_MESH_TEST") != "1" {
 		if err := exec.Command("unshare", "-Urnmpf", "--mount-proc", "true").Run(); err != nil {
 			t.Skip("isolated PID/mount/network namespaces unavailable")
@@ -111,7 +113,7 @@ func TestIsolatedMeshWireGuardBusinessAndRevocation(t *testing.T) {
 			}
 		}
 		exe, _ := os.Executable()
-		cmd := exec.Command("unshare", "-Urnmpf", "--mount-proc", exe, "-test.run=^TestIsolatedMeshWireGuardBusinessAndRevocation$", "-test.v")
+		cmd := exec.Command("unshare", "-Urnmpf", "--mount-proc", exe, "-test.run=^"+t.Name()+"$", "-test.v")
 		cmd.Env = append(os.Environ(), "OMNILINK_ISOLATED_MESH_TEST=1")
 		b, err := cmd.CombinedOutput()
 		if err != nil {
@@ -183,17 +185,22 @@ func TestIsolatedMeshWireGuardBusinessAndRevocation(t *testing.T) {
 	}()
 	s := &resourceState{Schema: 5, Network: "isolated-business"}
 	nodes := []*ClientManager{managerFixture(t), managerFixture(t)}
+	if routed {
+		s.Schema = 12
+		nodes = append(nodes, managerFixture(t))
+	}
+	routeKeys := map[string]string{}
 	for i, m := range nodes {
-		m.identity.NodeID = []string{"provider", "consumer"}[i]
+		m.identity.NodeID = []string{"provider", "consumer", "router"}[i]
 		m.config.NetworkSocket = socket
 		m.meshDomains = map[string]*nativeMesh{}
 	}
 	for _, domain := range []string{"red", "blue"} {
 		for i, m := range nodes {
-			a := testSourceAllocation(s.Network, m.snapshot().NodeID, []string{"10.247.0.1/32", "10.247.0.2/32"}[i], []string{"fd42:247::1/128", "fd42:247::2/128"}[i])
+			a := testSourceAllocation(s.Network, m.snapshot().NodeID, []string{"10.247.0.1/32", "10.247.0.2/32", "10.247.0.3/32"}[i], []string{"fd42:247::1/128", "fd42:247::2/128", "fd42:247::3/128"}[i])
 			a.RoutingDomain = domain
 			s.Addresses = append(s.Addresses, a)
-			c := meshConfig{AdaptiveMTU: true, Isolated: true, Enabled: true, AutoConnect: true, Network: s.Network, Ownership: model.SourceAuthorization{RoutingDomain: domain, Allocations: []model.ResourceRef{a.Ref}, Prefixes: a.Prefixes}, Addresses: a.Prefixes, Interface: "ol-mesh", Table: 24500, Profile: connectivity.NativeWireGuardProfile, Path: "direct", Networks: []string{"tcp", "udp", "icmp"}, Ports: model.PortSet{All: true}, DNS: "127.0.0.1:1053"}
+			c := meshConfig{Transit: routed && i == 2, AdaptiveMTU: true, Isolated: true, Enabled: true, AutoConnect: true, Network: s.Network, Ownership: model.SourceAuthorization{RoutingDomain: domain, Allocations: []model.ResourceRef{a.Ref}, Prefixes: a.Prefixes}, Addresses: a.Prefixes, Interface: "ol-mesh", Table: 24500, Profile: connectivity.NativeWireGuardProfile, Path: "direct", Networks: []string{"tcp", "udp", "icmp"}, Ports: model.PortSet{All: true}, DNS: "127.0.0.1:1053"}
 			n := &nativeMesh{Config: c, status: "stopped"}
 			m.meshDomains[meshDomainKey(s.Network, domain)] = n
 			service := m.meshService(c)
@@ -204,11 +211,14 @@ func TestIsolatedMeshWireGuardBusinessAndRevocation(t *testing.T) {
 			s.Services = append(s.Services, publishedService{Definition: def, Local: service})
 			m.peering.services = append(m.peering.services, service)
 		}
-		index := len(s.Services) - 2
+		index := len(s.Services) - len(nodes)
 		source := nodes[1].meshDomains[meshDomainKey(s.Network, domain)].config().Ownership
 		grant, err := createResourceGrant(s, grantRequest{ID: security.RandomID(), Service: s.Services[index].Definition.Ref, Consumer: "consumer", Sources: &source})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if routed {
+			grant.PacketPaths = [][]string{{"consumer", "router", "provider"}}
 		}
 		s.Grants = append(s.Grants, grant)
 	}
@@ -216,7 +226,7 @@ func TestIsolatedMeshWireGuardBusinessAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, m := range nodes {
-		m.acceptResourceView(s, time.Now().Add(90*time.Second))
+		m.acceptResourceView(resourceViewFor(s, m.snapshot().NodeID), time.Now().Add(90*time.Second))
 		for _, n := range m.meshRuntimes() {
 			if n == m.native {
 				continue
@@ -224,12 +234,29 @@ func TestIsolatedMeshWireGuardBusinessAndRevocation(t *testing.T) {
 			if err := m.meshBindings(n.config()); err != nil {
 				t.Fatal(err)
 			}
+			if routed && m.snapshot().NodeID == "consumer" {
+				m.bindings.mu.Lock()
+				for i := range m.bindings.disk.Bindings {
+					b := &m.bindings.disk.Bindings[i]
+					g, _ := s.grant(b.Grant)
+					if g.Sources.RoutingDomain != n.config().Ownership.RoutingDomain {
+						continue
+					}
+					b.Ref.ID = security.RandomID()
+					b.Access.PacketRoute = model.Digest(g.PacketPaths[0])
+					b.Ref.Revision = model.Digest(b.Access)
+				}
+				m.bindings.mu.Unlock()
+			}
 			workers.Add(1)
 			go func() { defer workers.Done(); m.maintainMeshRuntime(run, n) }()
 		}
 	}
 	ready := func(domain string) bool {
 		for _, m := range nodes {
+			if m.snapshot().NodeID == "router" {
+				continue
+			}
 			n := m.meshDomains[meshDomainKey(s.Network, domain)]
 			n.mu.Lock()
 			ok := n.router != nil
@@ -255,52 +282,62 @@ func TestIsolatedMeshWireGuardBusinessAndRevocation(t *testing.T) {
 	}
 	var carriers []*domainMTUCarrier
 	for _, grant := range s.Grants {
-		id := meshBindingID(s.Network, "consumer", grant.Ref)
 		nodes[1].bindings.mu.Lock()
 		var binding model.AccessBinding
 		for _, b := range nodes[1].bindings.disk.Bindings {
-			if b.Ref.ID == id {
+			if b.Grant == grant.Ref {
 				binding = b
 			}
 		}
 		nodes[1].bindings.mu.Unlock()
-		p, err := resourceRule(s, binding)
+		segments, err := packetRouteRules(s, binding)
 		if err != nil {
 			t.Fatal(err)
 		}
-		a, err := net.ListenPacket("udp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer a.Close()
-		b, err := net.ListenPacket("udp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer b.Close()
-		ka, _ := connectivity.NewKey()
-		kb, _ := connectivity.NewKey()
-		for i, raw := range []*nativeTestDatagrams{{a, b.LocalAddr()}, {b, a.LocalAddr()}} {
-			wire := &domainMTUCarrier{nativeTestDatagrams: raw}
-			wire.limit.Store(1400)
-			carriers = append(carriers, wire)
-			m := nodes[i]
-			m.peering.mu.Lock()
-			m.peering.rules[p.ID] = p
-			m.peering.mu.Unlock()
-			key, remote := ka, kb.Public()
-			if i == 1 {
-				key, remote = kb, ka.Public()
+		for _, p := range segments {
+			if routed {
+				routeKeys[p.Sources.RoutingDomain] = packetRouteKey(p)
 			}
-			setup, done := context.WithTimeout(run, 20*time.Second)
-			workers.Add(1)
-			go func() {
-				defer workers.Done()
-				defer done()
-				_ = m.serveNativeWireGuard(run, setup, done, p, i == 0, wire, key, remote, func() *connectivity.Path {
-					return &connectivity.Path{Kind: "direct", Carrier: "UDP", Security: "WireGuard"}
-				})
-			}()
+			a, err := net.ListenPacket("udp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			b, err := net.ListenPacket("udp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer b.Close()
+			ka, _ := connectivity.NewKey()
+			kb, _ := connectivity.NewKey()
+			for i, raw := range []*nativeTestDatagrams{{a, b.LocalAddr()}, {b, a.LocalAddr()}} {
+				wire := &domainMTUCarrier{nativeTestDatagrams: raw}
+				wire.limit.Store(1400)
+				carriers = append(carriers, wire)
+				var m *ClientManager
+				id := []string{p.Provider, p.Consumer}[i]
+				for _, candidate := range nodes {
+					if candidate.snapshot().NodeID == id {
+						m = candidate
+					}
+				}
+				m.peering.mu.Lock()
+				m.peering.rules[p.ID] = p
+				m.peering.mu.Unlock()
+				key, remote := ka, kb.Public()
+				if i == 1 {
+					key, remote = kb, ka.Public()
+				}
+				setup, done := context.WithTimeout(run, 20*time.Second)
+				workers.Add(1)
+				go func() {
+					defer workers.Done()
+					defer done()
+					_ = m.serveNativeWireGuard(run, setup, done, p, i == 0, wire, key, remote, func() *connectivity.Path {
+						return &connectivity.Path{Kind: "direct", Carrier: "UDP", Security: "WireGuard"}
+					})
+				}()
+			}
 		}
 	}
 	for until := time.Now().Add(20 * time.Second); ; {
@@ -311,7 +348,11 @@ func TestIsolatedMeshWireGuardBusinessAndRevocation(t *testing.T) {
 					continue
 				}
 				n.mu.Lock()
-				joined = joined && n.router != nil && n.router.Links() == 1
+				if m.snapshot().NodeID == "router" {
+					joined = joined && n.router == nil && n.transit != nil && n.transit.Ready(routeKeys[n.Config.Ownership.RoutingDomain])
+				} else {
+					joined = joined && n.router != nil && n.router.Links() == 1
+				}
 				n.mu.Unlock()
 			}
 		}
@@ -364,6 +405,29 @@ func TestIsolatedMeshWireGuardBusinessAndRevocation(t *testing.T) {
 		for _, target := range []string{"10.247.0.1", "fd42:247::1"} {
 			for _, protocol := range []string{"tcp", "udp"} {
 				if err := query(domain, target, protocol); err != nil {
+					for _, m := range nodes {
+						n := m.meshDomains[meshDomainKey(s.Network, domain)]
+						n.mu.Lock()
+						t.Log("node", m.snapshot().NodeID, n.status, n.error)
+						if n.router != nil {
+							t.Log("router", n.router.Metrics(), n.router.Routes())
+						}
+						if n.transit != nil {
+							t.Log("transit", n.transit.Snapshot(routeKeys[domain]))
+						}
+						n.mu.Unlock()
+						m.peering.mu.Lock()
+						current := []PeerRule{}
+						for _, p := range m.peering.rules {
+							if p.Sources.RoutingDomain == domain {
+								current = append(current, p)
+							}
+						}
+						m.peering.mu.Unlock()
+						for _, p := range current {
+							t.Log("current", m.snapshot().NodeID, p.Consumer, p.Provider, m.nativeCurrent(p))
+						}
+					}
 					t.Fatal(domain, target, protocol, err)
 				}
 			}
@@ -415,7 +479,7 @@ func TestIsolatedMeshWireGuardBusinessAndRevocation(t *testing.T) {
 	}
 	s.Grants[0].Enabled = false
 	for _, m := range nodes {
-		m.acceptResourceView(s, time.Now().Add(90*time.Second))
+		m.acceptResourceView(resourceViewFor(s, m.snapshot().NodeID), time.Now().Add(90*time.Second))
 	}
 	if err := query("red", "10.247.0.1", "tcp"); err == nil {
 		t.Fatal("revoked domain remained reachable")

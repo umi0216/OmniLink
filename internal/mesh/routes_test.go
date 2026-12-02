@@ -12,10 +12,20 @@ import (
 )
 
 func TestDynamicRoutesLongestPrefixMetricWithdrawalAndRevocation(t *testing.T) {
+	for _, cache := range []bool{false, true} {
+		name := "scan"
+		if cache {
+			name = "cache"
+		}
+		t.Run(name, func(t *testing.T) { testDynamicRoutes(t, cache) })
+	}
+}
+func testDynamicRoutes(t *testing.T, cache bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	host, dev := net.Pipe()
 	r := New(packet.NewStream(dev))
+	r.SetRouteCache(cache)
 	done := make(chan error, 1)
 	go func() { done <- r.Run(ctx) }()
 	defer func() { r.Close(); host.Close(); <-done }()
@@ -73,8 +83,14 @@ func TestDynamicRoutesLongestPrefixMetricWithdrawalAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	send("10.44.1.7", backup, 40003)
+	send("10.44.1.7", backup, 40003)
 	backupDenied.Store(true)
 	send("10.44.1.7", narrow, 40004) // Preferred route never overrides live authorization.
+	backupDenied.Store(false)
+	send("10.44.1.7", backup, 40003) // A cached fallback cannot hide a restored preferred candidate.
+	if cache && r.Metrics().RouteCache.Hits < 3 {
+		t.Fatal("cache was not exercised")
+	}
 	closeBackup()
 	closeNarrow()
 	send("10.44.1.7", broad, 40005) // Withdrawn sessions no longer participate.

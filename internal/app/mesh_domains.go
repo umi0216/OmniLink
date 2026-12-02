@@ -55,6 +55,10 @@ func (m *ClientManager) meshRuntimeFor(p PeerRule) (*nativeMesh, error) {
 	return n, nil
 }
 func (m *ClientManager) meshAttached(p PeerRule) bool {
+	if packetIntermediate(p, m.snapshot().NodeID) {
+		n, e := m.meshRuntimeFor(p)
+		return e == nil && n.transitHub().Ready(packetRouteKey(p))
+	}
 	n, err := m.meshRuntimeFor(p)
 	if err != nil {
 		return false

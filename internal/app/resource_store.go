@@ -124,6 +124,14 @@ func (s *resourceState) validate() error {
 		if !ok || (g.Schema != 1 && g.Schema != 2 && g.Schema != 3) || g.Ref.Network != s.Network || !validResourceRef(g.Ref) || ids[g.Ref.ID] || g.Consumer == "" || g.Provider != service.Definition.Owner || !validGrantLimits(g.Limits) {
 			return errors.New("invalid resource grant")
 		}
+		if len(g.PacketPaths) > 0 {
+			if s.Schema < 12 || service.Definition.Network == nil || g.Limits.Sessions < 2 || g.Limits.ByPayload[model.Packet] < 2 {
+				return errors.New("packet paths require native network schema 12")
+			}
+			if err := model.ValidatePacketPaths(g.PacketPaths, g.Consumer, g.Provider); err != nil {
+				return err
+			}
+		}
 		if g.Audience != "" {
 			if g.Audience != "members" || s.Schema < 8 || service.Definition.Kind != "private-http" || g.Schema != 1 || g.Scope != nil || (g.Consumer != "*" && g.Consumer != s.ViewFor) {
 				return errors.New("invalid membership grant")

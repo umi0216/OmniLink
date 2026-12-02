@@ -75,6 +75,7 @@ type ResourceLimits struct {
 	ByPayload map[Payload]int `json:"by_payload,omitempty"`
 }
 type AccessGrant struct {
+	PacketPaths  [][]string           `json:"packet_paths,omitempty"`
 	Audience     string               `json:"audience,omitempty"`
 	FrameSources *FrameAuthorization  `json:"frame_sources,omitempty"`
 	Sources      *SourceAuthorization `json:"sources,omitempty"`
@@ -95,6 +96,7 @@ type FlowScope struct {
 	DomainTarget bool     `json:"domain_target"`
 }
 type AccessSpec struct {
+	PacketRoute    string     `json:"packet_route,omitempty"`
 	PacketFeatures []string   `json:"packet_features,omitempty"`
 	DNS            *DNSAccess `json:"dns,omitempty"`
 	Networks       []string   `json:"networks,omitempty"`
