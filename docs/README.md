@@ -34,6 +34,8 @@
 - [当前实验环境部署](guides/current-experiment-deployment.md)：私有清单与保护策略。
 - [手工分开部署](guides/manual-deployment.md)：历史静态 WireGuard Gateway / Agent 模式。
 
+- [Mesh 丢包与恢复边界](guides/mesh-connectivity-troubleshooting.md)：现场复现、故障注入、已知限制和取证步骤。
+
 ## 技术验证
 
 - [提供方策略与 IPAM 验收](validation/provider-routing-ipam.md)：原生内核方向策略、回程、自动分配和故障边界。

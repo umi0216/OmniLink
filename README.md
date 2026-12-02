@@ -8,6 +8,8 @@
 
 当前功能、限制及后续顺序以[能力清单](docs/guides/capabilities.md)为准；节点服务操作使用[统一服务教程](docs/guides/resource-services.md)，控制配置使用[schema v2 指南](docs/guides/control-plane-v2.md)。下文静态 Gateway/Agent 安装命令保留兼容用途。
 
+丢包、重连及恢复时间的已知边界见 [Mesh 连通性排查](docs/guides/mesh-connectivity-troubleshooting.md)。首次升级后偶发丢包仍保留为未定位事件，不能据此认定运营商原因。
+
 ## 首次初始化
 
 新 Linux 节点支持 Shell 交互安装：`sudo bash scripts/install.sh ./bin/omnilink`。设置用户名、密码和节点名称后才启动面板；内部 Raft ID 自动生成并保持稳定。登录后可在「账号与节点」修改账号和显示名称，成员 ID 只读。详细步骤、权限及升级边界见 [首次安装与账号设置](docs/guides/initial-setup.md)。复杂拓扑继续使用既有部署脚本。

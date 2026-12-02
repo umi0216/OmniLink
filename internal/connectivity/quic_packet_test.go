@@ -10,6 +10,10 @@ import (
 )
 
 func quicPair(t *testing.T) (*PacketQUIC, *PacketQUIC, *rawPacketUDP, *rawPacketUDP) {
+	return quicPairWithCarrier(t, nil)
+}
+
+func quicPairWithCarrier(t *testing.T, wrap func(net.PacketConn) net.PacketConn) (*PacketQUIC, *PacketQUIC, *rawPacketUDP, *rawPacketUDP) {
 	t.Helper()
 	a, e := net.ListenPacket("udp4", "127.0.0.1:0")
 	if e != nil {
@@ -19,6 +23,9 @@ func quicPair(t *testing.T) (*PacketQUIC, *PacketQUIC, *rawPacketUDP, *rawPacket
 	if e != nil {
 		a.Close()
 		t.Fatal(e)
+	}
+	if wrap != nil {
+		a, b = wrap(a), wrap(b)
 	}
 	ca, cb := &rawPacketUDP{PacketConn: a, peer: b.LocalAddr()}, &rawPacketUDP{PacketConn: b, peer: a.LocalAddr()}
 	ka, e := NewQUICKey()
