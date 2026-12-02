@@ -5,7 +5,7 @@ import (
 	"stunturn/internal/cluster"
 )
 
-// Fresh installations select this ID before joining any network. Selection does
+// Fresh installations generate this ID before joining any network. Generation does
 // not enable Raft, grant membership, or replace the device's enrollment NodeID.
 // Legacy deployments retain their explicit cluster.id without a migration.
 func resolveRaftMemberID(c *NodeConfig) (string, error) {

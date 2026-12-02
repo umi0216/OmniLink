@@ -128,6 +128,14 @@ func (p *nodePlane) changeMember(ctx context.Context, request membershipRequest)
 		if request.Expected != index {
 			return op, errors.New("configuration index conflict")
 		}
+		// Reject deterministic admission conflicts before creating a resumable
+		// operation. A rejected identity must not block later membership work.
+		if request.Action == "admit" || request.Action == "endpoint" {
+			preview := p.store.snapshot()
+			if err := p.prepareAdmission(&preview, request); err != nil {
+				return op, err
+			}
+		}
 		if err := p.store.update(func(d *DiskState) error {
 			if len(d.MembershipOperations) >= 256 {
 				trimmed := false
@@ -203,71 +211,75 @@ func (p *nodePlane) changeMember(ctx context.Context, request membershipRequest)
 }
 
 func (p *nodePlane) admitMember(request membershipRequest) error {
+	return p.store.update(func(d *DiskState) error { return p.prepareAdmission(d, request) })
+}
+
+// Used on a detached snapshot for preflight and again inside the authoritative
+// update. No admission policy is skipped when applying the actual change.
+func (p *nodePlane) prepareAdmission(d *DiskState, request membershipRequest) error {
 	if request.Peer == nil || request.Peer.ID != request.Member {
 		return errors.New("matching peer identity required")
 	}
-	return p.store.update(func(d *DiskState) error {
-		peers := append([]ClusterPeer(nil), d.MemberTrust...)
-		if d.MemberTrust == nil {
-			peers = append(peers, p.cluster.Configuration().Peers...)
+	peers := append([]ClusterPeer(nil), d.MemberTrust...)
+	if d.MemberTrust == nil {
+		peers = append(peers, p.cluster.Configuration().Peers...)
+	}
+	found := false
+	for i, peer := range peers {
+		if peer.ID == request.Member {
+			if peer.PublicKey != request.Peer.PublicKey {
+				return errors.New("identity replacement requires a new member ID")
+			}
+			if request.Action == "admit" && peer != *request.Peer {
+				return errors.New("member already admitted; use endpoint update")
+			}
+			peers[i] = *request.Peer
+			found = true
 		}
-		found := false
-		for i, peer := range peers {
-			if peer.ID == request.Member {
-				if peer.PublicKey != request.Peer.PublicKey {
-					return errors.New("identity replacement requires a new member ID")
-				}
-				if request.Action == "admit" && peer != *request.Peer {
-					return errors.New("member already admitted; use endpoint update")
-				}
-				peers[i] = *request.Peer
-				found = true
+	}
+	if !found {
+		if request.Action == "endpoint" {
+			return errors.New("member is not admitted")
+		}
+		peers = append(peers, *request.Peer)
+	}
+	if err := p.cluster.ValidatePeers(peers); err != nil {
+		return err
+	}
+	controlPeers := d.ControlPeers
+	if controlPeers == nil {
+		controlPeers = append([]control.Peer(nil), p.config.Peers...)
+	}
+	roles := request.Roles
+	if len(roles) == 0 {
+		roles = []string{"controller"}
+		for _, prior := range controlPeers {
+			if prior.ID == request.Member {
+				roles = prior.Roles
 			}
 		}
-		if !found {
-			if request.Action == "endpoint" {
-				return errors.New("member is not admitted")
-			}
-			peers = append(peers, *request.Peer)
+	}
+	cp := control.Peer{ID: request.Member, URL: request.Peer.URL, Pin: request.Peer.Pin, PublicKey: request.Peer.PublicKey, Roles: roles, DiscoverURL: request.Peer.ControlURL, DiscoverPin: request.Peer.ControlPin}
+	if !cp.Has("controller") {
+		return errors.New("Raft admission requires controller role")
+	}
+	if err := control.ValidatePeers([]control.Peer{cp}); err != nil {
+		return err
+	}
+	updated := false
+	for i, peer := range controlPeers {
+		if peer.ID == cp.ID {
+			controlPeers[i] = cp
+			updated = true
 		}
-		if err := p.cluster.ValidatePeers(peers); err != nil {
-			return err
-		}
-		controlPeers := d.ControlPeers
-		if controlPeers == nil {
-			controlPeers = append([]control.Peer(nil), p.config.Peers...)
-		}
-		roles := request.Roles
-		if len(roles) == 0 {
-			roles = []string{"controller"}
-			for _, prior := range controlPeers {
-				if prior.ID == request.Member {
-					roles = prior.Roles
-				}
-			}
-		}
-		cp := control.Peer{ID: request.Member, URL: request.Peer.URL, Pin: request.Peer.Pin, PublicKey: request.Peer.PublicKey, Roles: roles, DiscoverURL: request.Peer.ControlURL, DiscoverPin: request.Peer.ControlPin}
-		if !cp.Has("controller") {
-			return errors.New("Raft admission requires controller role")
-		}
-		if err := control.ValidatePeers([]control.Peer{cp}); err != nil {
-			return err
-		}
-		updated := false
-		for i, peer := range controlPeers {
-			if peer.ID == cp.ID {
-				controlPeers[i] = cp
-				updated = true
-			}
-		}
-		if !updated {
-			controlPeers = append(controlPeers, cp)
-		}
-		d.MemberTrust = peers
-		d.ControlPeers = controlPeers
-		audit(d, "cluster."+request.Action, request.Member)
-		return nil
-	})
+	}
+	if !updated {
+		controlPeers = append(controlPeers, cp)
+	}
+	d.MemberTrust = peers
+	d.ControlPeers = controlPeers
+	audit(d, "cluster."+request.Action, request.Member)
+	return nil
 }
 func (p *nodePlane) revokeMemberTransport(id string) error {
 	return p.store.update(func(d *DiskState) error {

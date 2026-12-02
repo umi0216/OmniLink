@@ -87,6 +87,22 @@ func TestDynamicMemberAdmissionPromotionAndRetryAfterTransfer(t *testing.T) {
 	if err != nil || op.State != "complete" {
 		t.Fatal("admission", op, err)
 	}
+	// A coincidentally duplicated internal ID must not replace its admitted key.
+	operationsBefore := len(p.store.snapshot().MembershipOperations)
+	_, differentKey, _ := ed25519.GenerateKey(nil)
+	conflicting := peer
+	conflicting.PublicKey = base64.RawURLEncoding.EncodeToString(differentKey.Public().(ed25519.PublicKey))
+	if _, e := p.changeMember(ctx, membershipRequest{ID: security.RandomID(), Action: "admit", Member: peer.ID, Expected: index, Peer: &conflicting, Roles: []string{"controller"}}); e == nil {
+		t.Fatal("duplicate ID replaced admitted identity")
+	}
+	if len(p.store.snapshot().MembershipOperations) != operationsBefore {
+		t.Fatal("rejected ID created a blocking operation")
+	}
+	for _, trusted := range p.store.snapshot().MemberTrust {
+		if trusted.ID == peer.ID && trusted.PublicKey != peer.PublicKey {
+			t.Fatal("conflict changed trusted key")
+		}
+	}
 	request := membershipRequest{ID: security.RandomID(), Action: "add_nonvoter", Member: peer.ID, Expected: index}
 	op, err = p.changeMember(ctx, request)
 	if err != nil {

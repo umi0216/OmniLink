@@ -100,7 +100,7 @@ func (g *Gateway) ConsoleHandler() http.Handler {
 	mux.HandleFunc("GET /api/cluster", protected(func(w http.ResponseWriter, r *http.Request) {
 		status := map[string]any{"enabled": false}
 		if g.cluster != nil {
-			status = g.cluster.Status()
+			status = namedClusterStatus(g.cluster.Status(), g.local, g.store)
 		}
 		if g.plane != nil {
 			status["active_active"] = g.plane.active

@@ -26,7 +26,7 @@ func initFixture(t *testing.T) initialization {
 	}
 	listen := l.Addr().String()
 	l.Close()
-	return initialization{filepath.Join(root, "config", "node.json"), filepath.Join(root, "state"), listen, "my-operator", "initial-password-123", "办公节点", "office-control"}
+	return initialization{filepath.Join(root, "config", "node.json"), filepath.Join(root, "state"), listen, "my-operator", "initial-password-123", "办公节点"}
 }
 func TestInitializationRunsWithChosenAccountAndName(t *testing.T) {
 	in := initFixture(t)
@@ -100,7 +100,7 @@ func TestInitializationRunsWithChosenAccountAndName(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != 200 || !strings.Contains(string(data), in.Name) || !strings.Contains(string(data), in.RaftMemberID) {
+	if resp.StatusCode != 200 || !strings.Contains(string(data), in.Name) || !strings.Contains(string(data), c.RaftMemberID) {
 		t.Fatal(string(data))
 	}
 	for _, asset := range []string{"/shared/account.js", "/console/workspace.css"} {
@@ -115,7 +115,7 @@ func TestInitializationRunsWithChosenAccountAndName(t *testing.T) {
 	}
 }
 func TestInitializationRejectsUnsafeInputsAndOccupiedPort(t *testing.T) {
-	for _, change := range []func(*initialization){func(c *initialization) { c.RaftMemberID = "Not Valid" }, func(c *initialization) { c.Username = "bad user" }, func(c *initialization) { c.Password = "short" }, func(c *initialization) { c.Name = "bad\nnode" }, func(c *initialization) { c.Listen = "0.0.0.0:80" }} {
+	for _, change := range []func(*initialization){func(c *initialization) { c.Username = "bad user" }, func(c *initialization) { c.Password = "short" }, func(c *initialization) { c.Name = "bad\nnode" }, func(c *initialization) { c.Listen = "0.0.0.0:80" }} {
 		in := initFixture(t)
 		change(&in)
 		if err := initialize(in); err == nil {

@@ -22,13 +22,15 @@
 
 安装脚本面向新 Linux + systemd 环境，静态检查与初始化/服务运行测试不能代表所有发行版均完成整套安装测试。实际设备清单、日志及截图仅保留在忽略目录。
 
-## 自定义 Raft 成员 ID
+## 内部身份与显示名称
 
-安装向导接受自定义 ID，非法字符会要求重填；回车使用随机默认值。所选 ID 写入本机配置，普通设备入网不因此取得投票权。
+安装向导只询问账号、名称和密码，内部 ID 自动生成并写入配置。同名新节点拥有独立内部 ID；普通入网不因此取得投票权。
 
 - `internal/cli/raft_identity_test.go`：安装配置实际用于首个 Raft 投票成员启动、选举及重启；不是只检查生成 JSON。
 - `internal/app/raft_identity_test.go`：新 ID 应用、存量 ID 保留、冲突拒绝、不修改种子成员关系，以及面板只读身份边界。
-- `internal/app/membership_plane_test.go`：从安装 ID 解析配置后执行成员准入、追赶、提升、Leader 转移和重试。
+- `internal/app/membership_plane_test.go`：从安装 ID 解析配置后执行成员准入和同 ID 不同密钥冲突拒绝（不遗留阻塞后续操作的待处理记录）、追赶、提升、Leader 转移和重试。
 - `tests/browser/account-qa.mjs`：可用 `OMNILINK_QA_RAFT_ID` 核对面板显示，并确认修改名称和账号后 ID 不变。此工具只能对独立测试实例运行。
 
 当前仍由部署配置和成员管理 API 启用 Raft；没有把普通节点入网码升级为控制面准入凭证，也未增加面板一键创建 Raft 的完整向导。
+
+`internal/app/cluster_names_test.go` 与 `tests/browser/cluster-names-qa.mjs` 验证公钥关联、同名区分、短 ID 冲突扩展、缺失名称回退、重命名刷新及操作始终使用完整内部 ID。

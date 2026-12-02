@@ -404,7 +404,11 @@ func (m *ClientManager) Handler() http.Handler {
 			httpx.Reply(w, 200, map[string]any{"enabled": false})
 			return
 		}
-		httpx.Reply(w, 200, m.cluster.Status())
+		var store *StateStore
+		if m.plane != nil {
+			store = m.plane.store
+		}
+		httpx.Reply(w, 200, namedClusterStatus(m.cluster.Status(), m, store))
 	}))
 	for _, method := range []string{"GET", "POST"} {
 		mux.HandleFunc(method+" /api/ingresses", protected(m.ingressAPI))

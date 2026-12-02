@@ -73,4 +73,4 @@ python3 scripts/deployment/deploy_client.py --inventory .local/client-inventory.
 
 实现依据：[coder/websocket](https://github.com/coder/websocket)、[yamux](https://github.com/hashicorp/yamux)。
 
-Raft 成员 ID 可在首次 Shell 安装时自定义，在「账号与节点」查看。设备入网与 Raft 成员准入分别授权：普通入网不创建 Controller，不增加投票成员；后续启用控制面时使用安装时选定的 ID，见[首次安装](initial-setup.md#raft-成员-id)。
+内部 Raft 成员 ID 在首次 Shell 安装时自动生成，在「账号与节点」查看。设备入网与 Raft 成员准入分别授权：普通入网不创建 Controller，不增加投票成员；后续启用控制面时使用安装时生成的稳定 ID，见[首次安装](initial-setup.md#raft-成员-id)。
