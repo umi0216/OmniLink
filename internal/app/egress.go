@@ -81,7 +81,7 @@ func (m *ClientManager) checkFixedService(rule PeerRule, target string) error {
 	if err != nil {
 		return err
 	}
-	if service.Target != target || (service.Kind != "" && service.Kind != "tcp" && service.Kind != "private-http") || (rule.ServicePolicy != nil && rule.ServicePolicy.Target != target) {
+	if (service.Protocol == "udp") != (rule.Protocol == "udp-fixed") || service.Target != target || (service.Kind != "" && service.Kind != "tcp" && service.Kind != "private-http") || (rule.ServicePolicy != nil && rule.ServicePolicy.Target != target) {
 		return errors.New("fixed service target changed")
 	}
 	if service.HTTP != nil && service.HTTP.TLS {
@@ -121,6 +121,10 @@ func (m *ClientManager) exitPolicy(rule PeerRule) *egress.Enforcer {
 	}, Budget: pool, Scope: executionScope(rule)}
 }
 func (m *ClientManager) serveExit(ctx context.Context, c net.Conn, rule PeerRule) {
+	if rule.Protocol == "udp" {
+		egress.ServeDatagramDial(ctx, c, m.exitPolicy(rule), m.dialExitTarget)
+		return
+	}
 	egress.ServeStreamDial(ctx, c, m.exitPolicy(rule), m.dialExitTarget)
 }
 func (m *ClientManager) servePacketExit(ctx context.Context, c net.Conn, rule PeerRule) {

@@ -43,12 +43,17 @@ func bindingChoices(state *resourceState, g model.AccessGrant, consumer string) 
 			choices = append(choices, bindingChoice{ID: "mesh-quic", Label: "Mesh · 原生 QUIC", Profile: connectivity.NativeQUICProfile, Access: model.AccessSpec{Mode: "mesh", Protocol: "ip-native", Networks: g.Scope.Networks, Families: g.Scope.Families}})
 			choices = append(choices, bindingChoice{ID: "mesh-ipsec", Label: "Mesh · 原生 IPsec", Profile: connectivity.NativeIPsecProfile, Access: model.AccessSpec{Mode: "mesh", Protocol: "ip-native", Networks: g.Scope.Networks, Families: g.Scope.Families}})
 		}
+	} else if service.Local.Protocol == "udp" {
+		choices = append(choices, bindingChoice{ID: "udp", Label: "UDP 端口", Access: model.AccessSpec{Mode: "port", Protocol: "udp", Listen: "127.0.0.1:18080", Adapters: []string{connectivity.DatagramStreamAdapter}}})
 	} else if model.FixedStreamKind(service.Definition.Kind) {
 		choices = append(choices, bindingChoice{ID: "tcp", Label: "TCP 端口", Access: model.AccessSpec{Mode: "port", Protocol: "tcp", Listen: "127.0.0.1:18080"}})
 	} else {
 		families := []string{}
 		if g.Scope != nil {
 			families = append(families, g.Scope.Families...)
+		}
+		if g.Scope != nil && includesStrings(g.Scope.Networks, []string{"udp"}) {
+			choices = append(choices, bindingChoice{ID: "socks5-udp", Label: "SOCKS5 · UDP", Access: model.AccessSpec{Mode: "proxy", Protocol: "socks5-udp", Listen: "127.0.0.1:18081", Networks: []string{"udp"}, Families: families, Adapters: []string{connectivity.DatagramStreamAdapter}}})
 		}
 		for _, p := range []string{"http", "socks5"} {
 			label := "HTTP 代理"
@@ -85,6 +90,7 @@ func bindingChoices(state *resourceState, g model.AccessGrant, consumer string) 
 	if service.Definition.Kind == "egress" && service.Definition.Enabled && g.Enabled && g.Scope != nil && includesStrings(g.Scope.Networks, []string{"tcp"}) && g.Limits.ByPayload[model.Stream] > 0 {
 		// This is a form template, not a successful capability plan. The actual
 		// resolver IP, port and family are checked by the normal preview/save path.
+
 		choices = append(choices, bindingChoice{ID: "dns", Label: "DNS", Configurable: true, Reason: "需要配置解析上游并预览", Access: model.AccessSpec{Mode: "dns", Protocol: "tls", Listen: "127.0.0.1:11053", Networks: []string{"tcp"}}})
 	}
 	if service.Definition.Kind != "network" && service.Definition.Kind != "frame" {

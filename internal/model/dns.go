@@ -20,6 +20,10 @@ func AccessListenersOverlap(a, b AccessSpec) bool {
 	if a.Listen == "" || b.Listen == "" {
 		return false
 	}
+	udpA, udpB := a.Mode == "port" && a.Protocol == "udp", b.Mode == "port" && b.Protocol == "udp"
+	if a.Mode != "dns" && b.Mode != "dns" && udpA != udpB {
+		return false
+	}
 	if a.Listen == b.Listen {
 		return true
 	}

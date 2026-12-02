@@ -818,6 +818,13 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 			dial, done := context.WithTimeout(ctx, 8*time.Second)
 			var outgoing net.Conn
 			var err error
+			if rule.Protocol == "udp-fixed" && provider {
+				done()
+				active.Add(1)
+				defer active.Add(-1)
+				m.serveDatagramPort(ctx, incoming, rule, target)
+				return
+			}
 			if rule.Protocol == "ip" && provider {
 				active.Add(1)
 				defer active.Add(-1)
@@ -825,7 +832,7 @@ func (m *ClientManager) servePeer(parent context.Context, state clientIdentity, 
 				m.servePacketExit(ctx, incoming, rule)
 				return
 			}
-			if rule.Protocol == "http" || rule.Protocol == "socks5" {
+			if rule.Protocol == "http" || rule.Protocol == "socks5" || rule.Protocol == "udp" {
 				done()
 				active.Add(1)
 				defer active.Add(-1)

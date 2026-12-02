@@ -51,7 +51,8 @@ type ExitPolicy struct {
 	PublicOnly bool     `json:"public_only"`
 }
 type PortSpec struct {
-	Target string `json:"target"`
+	Protocol string `json:"protocol,omitempty"`
+	Target   string `json:"target"`
 }
 
 // The envelope is shared by all service types. Type-specific policy is not
@@ -152,6 +153,9 @@ func NormalizeLegacyService(network, owner string, s Service) (ServiceDefinition
 	if s.Kind != "private-http" && s.HTTP != nil {
 		return d, errors.New("unexpected HTTP policy")
 	}
+	if s.Protocol != "" && (s.Protocol != "udp" || s.Kind != "tcp") {
+		return d, errors.New("protocol override requires an explicit UDP port service")
+	}
 	switch s.Kind {
 	case "private-http":
 		if s.HTTP == nil || s.Target != PrivateHTTPTarget(s.ID) || len(s.Hosts) > 0 || len(s.Ports) > 0 || s.Name == "" || len(s.Name) > 100 || len(s.ID) > 64 {
@@ -185,7 +189,7 @@ func NormalizeLegacyService(network, owner string, s Service) (ServiceDefinition
 			return d, errors.New("invalid port service")
 		}
 		d.Kind = "port"
-		d.Port = &PortSpec{Target: s.Target}
+		d.Port = &PortSpec{Target: s.Target, Protocol: s.Protocol}
 	case "exit", "network-exit":
 		if s.Target != "" || len(s.Hosts) == 0 {
 			return d, errors.New("invalid exit service")

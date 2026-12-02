@@ -93,7 +93,7 @@ func validateTCPService(s TCPService) error {
 	return nil
 }
 func validatePeerRule(p PeerRule, nodes []EnrolledNode) error {
-	if p.Protocol != "" && p.Protocol != "tcp" && p.Protocol != "http" && p.Protocol != "socks5" && p.Protocol != "ip" && p.Protocol != "route" && p.Protocol != "ethernet" {
+	if p.Protocol != "" && p.Protocol != "tcp" && p.Protocol != "http" && p.Protocol != "socks5" && p.Protocol != "ip" && p.Protocol != "udp" && p.Protocol != "udp-fixed" && p.Protocol != "route" && p.Protocol != "ethernet" {
 		return errors.New("不支持的访问协议")
 	}
 	known := map[string]bool{}

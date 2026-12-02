@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"stunturn/internal/model"
+	"stunturn/internal/transport/datagram"
 	"stunturn/internal/transport/stream"
 )
 
@@ -83,6 +84,14 @@ func ServeStream(ctx context.Context, c net.Conn, policy *Enforcer) {
 }
 
 func ServeStreamDial(ctx context.Context, c net.Conn, policy *Enforcer, dial func(context.Context, string, string) (net.Conn, error)) {
+	serveTarget(ctx, c, policy, dial, "tcp")
+}
+
+// ServeDatagramDial requires a separately negotiated UDP execution plan.
+func ServeDatagramDial(ctx context.Context, c net.Conn, policy *Enforcer, dial func(context.Context, string, string) (net.Conn, error)) {
+	serveTarget(ctx, c, policy, dial, "udp")
+}
+func serveTarget(ctx context.Context, c net.Conn, policy *Enforcer, dial func(context.Context, string, string) (net.Conn, error), network string) {
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
 	_ = c.SetDeadline(time.Now().Add(12 * time.Second))
@@ -102,7 +111,7 @@ func ServeStreamDial(ctx context.Context, c net.Conn, policy *Enforcer, dial fun
 		_, _ = c.Write([]byte{2})
 		return
 	}
-	out, err := policy.Dial(ctx, "tcp", string(b), net.DefaultResolver, dial)
+	out, err := policy.Dial(ctx, network, string(b), net.DefaultResolver, dial)
 	if err != nil {
 		_, _ = c.Write([]byte{1})
 		return
@@ -112,7 +121,11 @@ func ServeStreamDial(ctx context.Context, c net.Conn, policy *Enforcer, dial fun
 		return
 	}
 	_ = c.SetDeadline(time.Time{})
-	stream.Bridge(ctx, c, out)
+	if network == "udp" {
+		datagram.Bridge(ctx, datagram.OverStream(c), out)
+	} else {
+		stream.Bridge(ctx, c, out)
+	}
 }
 
 func Request(ctx context.Context, c net.Conn, address string) (net.Conn, error) {

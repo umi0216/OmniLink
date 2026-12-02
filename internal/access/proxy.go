@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
-	"strconv"
 	"sync"
 	"time"
 
@@ -35,12 +34,12 @@ func ServeProxy(ctx context.Context, c net.Conn, protocol string, dial StreamDia
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
 	if protocol == "socks5" {
-		serveSOCKS(ctx, c, dial)
+		serveSOCKS(ctx, c, dial, nil)
 		return
 	}
 	serveHTTPProxy(ctx, c, dial)
 }
-func serveSOCKS(ctx context.Context, c net.Conn, dial StreamDial) {
+func serveSOCKS(ctx context.Context, c net.Conn, dial StreamDial, udp DatagramDial) {
 	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
 	var greeting [2]byte
 	if _, err := io.ReadFull(c, greeting[:]); err != nil || greeting[0] != 5 || greeting[1] == 0 {
@@ -68,41 +67,20 @@ func serveSOCKS(ctx context.Context, c net.Conn, dial StreamDial) {
 		return
 	}
 	response := func(code byte) { _, _ = c.Write([]byte{5, code, 0, 1, 0, 0, 0, 0, 0, 0}) }
-	if h[1] != 1 {
+	if h[1] != 1 && h[1] != 3 || h[1] == 1 && dial == nil || h[1] == 3 && udp == nil {
 		response(7)
 		return
 	}
-	host := ""
-	switch h[3] {
-	case 1, 4:
-		n := 4
-		if h[3] == 4 {
-			n = 16
-		}
-		b := make([]byte, n)
-		if _, err := io.ReadFull(c, b); err != nil {
-			return
-		}
-		host = net.IP(b).String()
-	case 3:
-		var n [1]byte
-		if _, err := io.ReadFull(c, n[:]); err != nil || n[0] == 0 {
-			return
-		}
-		b := make([]byte, n[0])
-		if _, err := io.ReadFull(c, b); err != nil {
-			return
-		}
-		host = string(b)
-	default:
+	address, err := readSOCKSAddress(c, h[3])
+	if err != nil {
 		response(8)
 		return
 	}
-	var port [2]byte
-	if _, err := io.ReadFull(c, port[:]); err != nil {
+	if h[1] == 3 {
+		serveSOCKSUDP(ctx, c, address, udp)
 		return
 	}
-	out, err := dial(ctx, net.JoinHostPort(host, strconv.Itoa(int(port[0])*256+int(port[1]))))
+	out, err := dial(ctx, address)
 	if err != nil {
 		response(2)
 		return

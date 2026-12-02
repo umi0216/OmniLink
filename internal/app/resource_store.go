@@ -89,6 +89,9 @@ func (s *resourceState) validate() error {
 	}
 	seen := map[model.ResourceRef]bool{}
 	for _, v := range s.Services {
+		if v.Local.Protocol != "" && s.Schema < 9 {
+			return errors.New("UDP port resources require schema 9")
+		}
 		if v.Local.HTTP != nil && s.Schema < 8 {
 			return errors.New("private HTTP requires schema 8")
 		}

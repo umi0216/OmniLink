@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const resourceVersion = 8
+const resourceVersion = 9
 
 func (p *nodePlane) resourcePeerReady(ctx context.Context, id string, minimum ...int) error {
 	if id == p.config.ID {
@@ -130,6 +130,9 @@ func (g *Gateway) publishService(w http.ResponseWriter, r *http.Request) {
 		s := d.Resources
 		if s == nil {
 			return errors.New("resource state missing")
+		}
+		if in.Service.Protocol != "" && s.Schema < 9 {
+			return errors.New("activate datagram resources first")
 		}
 		if in.Service.HTTP != nil && s.Schema < 8 {
 			return errors.New("activate private proxy resources first")

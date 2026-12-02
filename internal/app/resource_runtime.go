@@ -37,7 +37,7 @@ func resourceRule(state *resourceState, b model.AccessBinding) (PeerRule, error)
 	if p.Name == "" {
 		p.Name = service.Definition.Name
 	}
-	if model.FixedStreamKind(service.Definition.Kind) {
+	if model.FixedStreamKind(service.Definition.Kind) && service.Local.Protocol != "udp" {
 		if b.Access.Mode != "port" || b.Access.Protocol != "tcp" || b.Access.NetworkPlan != "" || len(b.Access.Adapters) != 0 || len(b.Access.Networks) != 0 || len(b.Access.Families) != 0 {
 			return p, errors.New("unsupported fixed-port access")
 		}
@@ -58,7 +58,7 @@ func resourceRule(state *resourceState, b model.AccessBinding) (PeerRule, error)
 			return p, err
 		}
 		c := plan.Pipeline
-		if grant.Scope == nil || !includesStrings(grant.Scope.Networks, c.Networks) || !includesStrings(grant.Scope.Families, c.Families) || c.DomainTarget && !grant.Scope.DomainTarget {
+		if service.Definition.Kind != "port" && (grant.Scope == nil || !includesStrings(grant.Scope.Networks, c.Networks) || !includesStrings(grant.Scope.Families, c.Families) || c.DomainTarget && !grant.Scope.DomainTarget) {
 			return p, errors.New("access exceeds grant scope")
 		}
 		p.Protocol = wire

@@ -410,11 +410,11 @@ func validBindingShape(b model.AccessBinding) error {
 			return errors.New("DNS access requires native authorized streams")
 		}
 	case "port":
-		if a.Protocol != "tcp" || len(a.Networks)+len(a.Families)+len(a.Adapters) != 0 {
+		if !(a.Protocol == "tcp" && len(a.Adapters) == 0 || a.Protocol == "udp" && len(a.Adapters) == 1 && a.Adapters[0] == connectivity.DatagramStreamAdapter) || len(a.Networks)+len(a.Families) != 0 {
 			return errors.New("invalid port access")
 		}
 	case "proxy":
-		if a.Protocol != "http" && a.Protocol != "socks5" {
+		if a.Protocol != "http" && a.Protocol != "socks5" && a.Protocol != "socks5-udp" {
 			return errors.New("invalid proxy protocol")
 		}
 	case "packet-listener":

@@ -14,6 +14,7 @@ import (
 	"stunturn/internal/httpx"
 	"stunturn/internal/model"
 	"stunturn/internal/transport/budget"
+	"stunturn/internal/transport/datagram"
 	"stunturn/internal/transport/packet"
 	"stunturn/internal/transport/stream"
 )
@@ -41,13 +42,16 @@ type accessTransport struct {
 }
 
 func (m *ClientManager) newAccessSession(rule PeerRule, tunnel *connectivity.WireGuard) *access.Session {
+	if rule.Protocol == "udp-fixed" {
+		return m.newDatagramPortAccess(rule, tunnel)
+	}
 	return m.newAccessWithTransport(rule, accessTransport{OpenStream: func(ctx context.Context) (net.Conn, error) {
 		return tunnel.Net.DialContextTCPAddrPort(ctx, netip.AddrPortFrom(connectivity.GatewayIP, connectivity.TunnelPort))
 	}})
 }
 func (m *ClientManager) newAccessWithTransport(rule PeerRule, transport accessTransport) *access.Session {
 	policy := m.accessPolicy(rule)
-	pool := budget.New(model.ResourceLimits{Sessions: 128, ByPayload: map[model.Payload]int{model.Stream: 128, model.Packet: 32}})
+	pool := budget.New(model.ResourceLimits{Sessions: 128, ByPayload: map[model.Payload]int{model.Stream: 128, model.Packet: 32, model.Datagram: 64}})
 	check := func(network, address string) error { return policy.Check(network, address, netip.Addr{}) }
 	open := transport.OpenStream
 	dialTarget := transport.DialTarget
@@ -68,13 +72,18 @@ func (m *ClientManager) newAccessWithTransport(rule PeerRule, transport accessTr
 		session.ObserveDNS = m.domainObserver(rule)
 	}
 	session.DialFlow = func(ctx context.Context, network, address string) (net.Conn, error) {
-		if network != "tcp" {
+		udp := network == "udp" && rule.Execution != nil && rule.Execution.Pipeline != nil && rule.Execution.Pipeline.Encoding == "target-datagram-v1"
+		if network != "tcp" && !udp {
 			return nil, errors.New("target stream supports TCP only")
 		}
 		if err := check(network, address); err != nil {
 			return nil, err
 		}
-		release, err := pool.Acquire(model.Stream)
+		payload := model.Stream
+		if udp {
+			payload = model.Datagram
+		}
+		release, err := pool.Acquire(payload)
 		if err != nil {
 			return nil, err
 		}
@@ -94,6 +103,9 @@ func (m *ClientManager) newAccessWithTransport(rule PeerRule, transport accessTr
 		if err = check(network, address); err != nil {
 			out.Close()
 			return nil, err
+		}
+		if udp {
+			out = datagram.OverStream(out)
 		}
 		ok = true
 		return stream.Guard(ctx, out, func() error { return check(network, address) }, release), nil

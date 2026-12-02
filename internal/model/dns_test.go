@@ -33,3 +33,19 @@ func TestDNSOwnsBothLoopbackListenerFamilies(t *testing.T) {
 		t.Fatal("different ports collide")
 	}
 }
+
+func TestUDPPortListenerDoesNotReserveTCP(t *testing.T) {
+	udp := AccessSpec{Mode: "port", Protocol: "udp", Listen: "127.0.0.1:18080"}
+	tcp := AccessSpec{Mode: "port", Protocol: "tcp", Listen: udp.Listen}
+	if AccessListenersOverlap(udp, tcp) || AccessListenersOverlap(tcp, udp) {
+		t.Fatal("UDP reserved TCP")
+	}
+	dns := AccessSpec{Mode: "dns", Listen: "[::1]:18080"}
+	if !AccessListenersOverlap(udp, dns) || !AccessListenersOverlap(dns, udp) {
+		t.Fatal("DNS UDP conflict missed")
+	}
+	socks := AccessSpec{Mode: "proxy", Protocol: "socks5-udp", Listen: udp.Listen}
+	if AccessListenersOverlap(udp, socks) || !AccessListenersOverlap(tcp, socks) {
+		t.Fatal("SOCKS UDP control listener is TCP")
+	}
+}

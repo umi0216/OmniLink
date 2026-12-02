@@ -12,7 +12,7 @@ const accessFeature = "access-bindings-v1"
 
 func legacyServicePlan(s model.Service, protocol string) (connectivity.CapabilityPlan, error) {
 	d, err := model.NormalizeLegacyService("", "", s)
-	if err != nil || !s.Enabled {
+	if err != nil || !s.Enabled || s.Protocol != "" {
 		return connectivity.CapabilityPlan{}, errors.New("service unavailable")
 	}
 	req, cap, err := connectivity.LegacyCapability(protocol)

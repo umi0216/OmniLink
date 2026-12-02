@@ -56,6 +56,23 @@ func AccessCapability(s model.ServiceDefinition, a model.AccessSpec) (string, Re
 	if a.Mode != "dns" && a.DNS != nil {
 		return "", Requirement{}, ExecutionCapability{}, errors.New("DNS settings require DNS access")
 	}
+	if s.Enabled && s.Kind == "port" && s.Port != nil && s.Port.Protocol == "udp" {
+		c := DatagramPortCapability()
+		req := Requirement{Input: Datagram, Networks: []string{"udp"}, AllowedAdapters: append([]string(nil), a.Adapters...)}
+		target, e := netip.ParseAddrPort(s.Port.Target)
+		if e != nil {
+			return "", req, c, e
+		}
+		family := "ipv4"
+		if target.Addr().Is6() {
+			family = "ipv6"
+		}
+		req.Families = []string{family}
+		if a.Mode != "port" || a.Protocol != "udp" || len(a.Networks) != 0 || len(a.Families) != 0 || a.NetworkPlan != "" || !slices.Equal(a.Adapters, []string{DatagramStreamAdapter}) {
+			return "", req, c, errors.New("UDP port requires explicit datagram adapter")
+		}
+		return "udp-fixed", req, c, nil
+	}
 	if s.Kind == "network" {
 		return nativeAccessCapability(s, a)
 	}
@@ -100,6 +117,11 @@ func AccessCapability(s model.ServiceDefinition, a model.AccessSpec) (string, Re
 		// TLS SNI do not become permission to connect to arbitrary domain targets.
 		return "http", req, cap, nil
 	case "proxy":
+		if a.Protocol == "socks5-udp" && slices.Equal(req.Networks, []string{"udp"}) && slices.Equal(a.Adapters, []string{DatagramStreamAdapter}) {
+			req.Input = Datagram
+			req.DomainTarget = true
+			return "udp", req, DatagramCapability(), nil
+		}
 		if (a.Protocol != "http" && a.Protocol != "socks5") || !slices.Equal(req.Networks, []string{"tcp"}) || len(a.Adapters) != 0 {
 			return fail()
 		}
