@@ -428,7 +428,7 @@ func (m *ClientManager) Handler() http.Handler {
 		mux.HandleFunc(method+" /api/panel", protected(m.panelAPI))
 		mux.HandleFunc(method+" /api/panel/{id}", protected(m.panelAPI))
 	}
-	mux.HandleFunc("GET /api/system", protected(systemStatus))
+	mux.HandleFunc("GET /api/system", protected(m.systemStatus))
 	mux.HandleFunc("GET /api/services", protected(m.localServices))
 	mux.HandleFunc("POST /api/services", protected(m.localServices))
 	mux.HandleFunc("DELETE /api/services/{id}", protected(m.localServices))

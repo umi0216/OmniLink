@@ -79,7 +79,18 @@ func query(parent context.Context, name string, args ...string) Result {
 	}
 	return Result{Available: true, Data: append(json.RawMessage{}, stdout.Bytes()...)}
 }
-func Read(ctx context.Context) Snapshot {
+
+// ReadFirewall executes one fixed, bounded, read-only command. It accepts no
+// caller-supplied executable, arguments, namespace or file path.
+func ReadFirewall(ctx context.Context) Result {
+	return query(ctx, "nft", "-j", "list", "ruleset")
+}
+
+func Read(ctx context.Context) Snapshot { return ReadWithFirewall(ctx, ReadFirewall) }
+
+// ReadWithFirewall lets the unprivileged application obtain the privileged
+// firewall snapshot through its authenticated local network helper.
+func ReadWithFirewall(ctx context.Context, firewall func(context.Context) Result) Snapshot {
 	s := Snapshot{At: time.Now().UTC(), Interfaces: []Interface{}, ReadOnly: true}
 	if st, e := os.Stat("/dev/net/tun"); e == nil {
 		s.TUNDevice = st.Mode()&os.ModeDevice != 0
@@ -114,6 +125,6 @@ func Read(ctx context.Context) Snapshot {
 	s.Routes6 = query(ctx, "ip", "-j", "-6", "route", "show", "table", "all")
 	s.Rules4 = query(ctx, "ip", "-j", "-4", "rule", "show")
 	s.Rules6 = query(ctx, "ip", "-j", "-6", "rule", "show")
-	s.Firewall = query(ctx, "nft", "-j", "list", "ruleset")
+	s.Firewall = firewall(ctx)
 	return s
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"stunturn/internal/httpx"
+	"stunturn/internal/platform/system"
 )
 
 type TransactionRef struct {
@@ -17,6 +18,14 @@ type TransactionRef struct {
 // application separately enforces its administrator session and CSRF checks.
 func Handler(m *Transactions) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /firewall", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "" || r.ContentLength != 0 {
+			http.Error(w, "firewall snapshot accepts no parameters", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		httpx.Reply(w, http.StatusOK, system.ReadFirewall(r.Context()))
+	})
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
 		httpx.Reply(w, 200, map[string]any{"available": true, "capabilities": m.Capabilities(r.Context()), "transactions": m.List()})
 	})
