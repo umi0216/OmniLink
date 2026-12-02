@@ -202,6 +202,8 @@ ssh 公网用户@公网服务器 '/opt/stun-turn/bin/stun-turn -version'
 
 A 发布 TCP 服务并授权给 B，B 在「使用服务」创建本机回环入口。支持节点间 WireGuard / ICE 直连、TURN 中继和 WireGuard 加密的 HTTPS 兜底，可查看实际业务路径并撤销授权。使用步骤与当前边界见 [节点间服务互访教程](docs/guides/peer-services.md)。
 
+系统管理支持独立的[本机防火墙](docs/guides/server-firewall.md)：节点入站、出站、转发规则与试运行回退；不会自动改动其他程序的规则。
+
 系统管理支持受管 VLAN/地址、区域规则、IPv4 NAT、DHCPv4 与过滤规则导入导出，见[本机网络与日志](docs/guides/host-network.md)。独立助手的 TUN/TAP、指定 IPv4/IPv6 路由/PBR 与确认回滚，见[受管网络](docs/guides/network-manager.md)。默认路由及后续协议扩展进度见[实施账本](docs/architecture/network-mesh-roadmap.md)。
 
 IPv6 包接入须显式授权并协商 v3，当前为 MTU 1280 的 TCP/UDP 用户态执行器，详见[双栈配置](docs/guides/dual-stack.md)；原生网络服务采用独立执行器，见[原生 Mesh](docs/guides/native-mesh.md)。

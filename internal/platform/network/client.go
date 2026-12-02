@@ -16,7 +16,7 @@ func Forward(ctx context.Context, socket, method, action string, body io.Reader)
 	if !filepath.IsAbs(socket) {
 		return 0, nil, errors.New("network helper socket is not configured")
 	}
-	allowed := method == "GET" && (action == "status" || action == "firewall") || method == "POST" && (action == "select" || action == "lease" || action == "plan" || action == "apply" || action == "confirm" || action == "recover")
+	allowed := method == "GET" && (action == "status" || action == "firewall" || action == "server-firewall") || method == "POST" && (action == "select" || action == "lease" || action == "plan" || action == "apply" || action == "confirm" || action == "recover" || action == "server-firewall/plan" || action == "server-firewall/apply" || action == "server-firewall/confirm" || action == "server-firewall/rollback" || action == "server-firewall/restore")
 	if !allowed {
 		return 0, nil, errors.New("unsupported network action")
 	}

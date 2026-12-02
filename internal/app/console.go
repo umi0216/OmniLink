@@ -192,6 +192,8 @@ func (g *Gateway) ConsoleHandler() http.Handler {
 	mux.HandleFunc("GET /api/state", protected(g.consoleState))
 	mux.HandleFunc("GET /api/metrics", protected(g.performance))
 	mux.HandleFunc("GET /api/system", protected(g.systemStatus))
+	mux.HandleFunc("GET /api/server-firewall", protected(g.serverFirewallAPI))
+	mux.HandleFunc("POST /api/server-firewall/{operation}", protected(g.serverFirewallAPI))
 	mux.HandleFunc("GET /api/logs", protected(observability.Handler))
 	mux.HandleFunc("GET /api/system/network", protected(g.networkAPI))
 	mux.HandleFunc("POST /api/system/network/{operation}", protected(g.networkAPI))

@@ -18,18 +18,20 @@ import (
 )
 
 type HelperConfig struct {
-	AllowHostNetworks   bool   `json:"allow_host_networks,omitempty"`
-	IPsecSocket         string `json:"ipsec_socket,omitempty"`
-	AllowDNSCapture     bool   `json:"allow_dns_capture,omitempty"`
-	AllowDefaultCapture bool   `json:"allow_default_capture,omitempty"`
-	AllowSiteNAT        bool   `json:"allow_site_nat,omitempty"`
-	AllowSiteRouting    bool   `json:"allow_site_routing,omitempty"`
-	AllowKernelGuard    bool   `json:"allow_kernel_guard,omitempty"`
-	ServiceUID          int    `json:"service_uid"`
-	ServiceGID          int    `json:"service_gid"`
-	Socket              string `json:"socket"`
-	StateDirectory      string `json:"state_directory"`
-	ConfirmSeconds      int    `json:"confirm_seconds"`
+	AllowServerFirewall    bool   `json:"allow_server_firewall,omitempty"`
+	FirewallConfirmSeconds int    `json:"firewall_confirm_seconds,omitempty"`
+	AllowHostNetworks      bool   `json:"allow_host_networks,omitempty"`
+	IPsecSocket            string `json:"ipsec_socket,omitempty"`
+	AllowDNSCapture        bool   `json:"allow_dns_capture,omitempty"`
+	AllowDefaultCapture    bool   `json:"allow_default_capture,omitempty"`
+	AllowSiteNAT           bool   `json:"allow_site_nat,omitempty"`
+	AllowSiteRouting       bool   `json:"allow_site_routing,omitempty"`
+	AllowKernelGuard       bool   `json:"allow_kernel_guard,omitempty"`
+	ServiceUID             int    `json:"service_uid"`
+	ServiceGID             int    `json:"service_gid"`
+	Socket                 string `json:"socket"`
+	StateDirectory         string `json:"state_directory"`
+	ConfirmSeconds         int    `json:"confirm_seconds"`
 }
 type credentialListener struct {
 	*net.UnixListener
@@ -108,6 +110,63 @@ func RunHelper(ctx context.Context, c HelperConfig) error {
 	if err = manager.RestoreSafety(ctx); err != nil {
 		return fmt.Errorf("restore network safety: %w", err)
 	}
+
+	var serverFirewall *ServerFirewallManager
+	serverDirectory := filepath.Join(c.StateDirectory, "server-firewall")
+	_, existingPolicy := os.Stat(filepath.Join(serverDirectory, "state.json"))
+	if c.AllowServerFirewall || existingPolicy == nil {
+		seconds := c.FirewallConfirmSeconds
+		if seconds == 0 {
+			seconds = 120
+		}
+		if seconds < 30 || seconds > 600 {
+			return errors.New("host firewall confirmation must be 30–600 seconds")
+		}
+		firewallDriver, e := newLinuxServerFirewall()
+		if e != nil {
+			return e
+		}
+		serverFirewall, e = OpenServerFirewall(serverDirectory, firewallDriver, time.Duration(seconds)*time.Second)
+		if e != nil {
+			return e
+		}
+		defer serverFirewall.Close()
+		// Preserve an external modification, but keep management available to report it.
+		if e = serverFirewall.Reconcile(ctx, true); e != nil {
+			slog.Error("host firewall recovery needs attention", "error", e)
+		}
+	}
+	// Independent watchdog: LAN reconciliation cannot delay host-policy rollback.
+	firewallContext, stopFirewall := context.WithCancel(ctx)
+	firewallDone := make(chan struct{})
+	go func() {
+		defer close(firewallDone)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-firewallContext.Done():
+				return
+			case <-ticker.C:
+				if serverFirewall != nil {
+					bounded, cancel := context.WithTimeout(firewallContext, 10*time.Second)
+					_ = serverFirewall.Expire(bounded, false)
+					cancel()
+				}
+			}
+		}
+	}()
+	defer func() {
+		stopFirewall()
+		<-firewallDone
+		if serverFirewall != nil {
+			cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if e := serverFirewall.Expire(cleanup, true); e != nil {
+				slog.Error("host firewall trial cleanup failed", "error", e)
+			}
+		}
+	}()
 	dir := filepath.Dir(c.Socket)
 	if err = os.Mkdir(dir, 0750); err == nil {
 		if err = os.Chown(dir, 0, c.ServiceGID); err != nil {
@@ -167,7 +226,7 @@ func RunHelper(ctx context.Context, c HelperConfig) error {
 	if err = notifyNetworkReady(); err != nil {
 		return err
 	}
-	handler, closeProxy := ipsecProxy(ctx, c.IPsecSocket, Handler(manager))
+	handler, closeProxy := ipsecProxy(ctx, c.IPsecSocket, ServerFirewallHandler(serverFirewall, c.AllowServerFirewall, Handler(manager)))
 	defer closeProxy()
 	server := httpx.Server("", handler)
 	server.ReadTimeout = 30 * time.Second
