@@ -45,10 +45,14 @@ func TransportChecksum(b []byte, headerLength int) uint16 {
 		pseudo[9] = b[9]
 		binary.BigEndian.PutUint16(pseudo[10:12], uint16(len(b)-20))
 		header = pseudo[:12]
-	case headerLength == 40 && len(b) >= 40:
+	case headerLength >= 40 && len(b) >= headerLength:
+		f, ok := ipv6Upper(b, true, false)
+		if !ok || f.HeaderLength != headerLength {
+			return 1
+		}
 		copy(pseudo[:32], b[8:40])
-		pseudo[39] = b[6]
-		binary.BigEndian.PutUint32(pseudo[32:36], uint32(len(b)-40))
+		pseudo[39] = f.Protocol
+		binary.BigEndian.PutUint32(pseudo[32:36], uint32(len(b)-headerLength))
 		header = pseudo[:]
 	default:
 		return 1
@@ -84,6 +88,13 @@ func ParseFlow(b []byte) (Flow, bool) {
 	default:
 		return f, false
 	}
+	return parseTransport(b, f)
+}
+
+func parseTransport(b []byte, f Flow) (Flow, bool) {
+	if f.HeaderLength+8 > len(b) {
+		return f, false
+	}
 	t := b[f.HeaderLength:]
 	zeroUDP := false
 	switch f.Protocol {
@@ -97,7 +108,7 @@ func ParseFlow(b []byte) (Flow, bool) {
 			return f, false
 		}
 		zeroUDP = binary.BigEndian.Uint16(t[6:8]) == 0
-		if f.HeaderLength == 40 && zeroUDP {
+		if f.Source.Is6() && zeroUDP {
 			return f, false
 		}
 	default:

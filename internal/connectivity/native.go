@@ -7,11 +7,25 @@ import (
 )
 
 const EndpointICMPFeedback = "endpoint-icmp-feedback-v1"
+const IPv6BoundedOptions = "ipv6-bounded-options-v1"
+
+func knownPacketFeature(f string) bool { return f == EndpointICMPFeedback || f == IPv6BoundedOptions }
+func ValidPacketFeatures(a model.AccessSpec) bool {
+	if len(a.PacketFeatures) > 2 || len(a.PacketFeatures) > 0 && a.Mode != "mesh" {
+		return false
+	}
+	for i, f := range a.PacketFeatures {
+		if !knownPacketFeature(f) || slices.Contains(a.PacketFeatures[:i], f) {
+			return false
+		}
+	}
+	return true
+}
 
 const NativePacketAdapter = "native-ip-over-stream-v1"
 
 func NativePacketCapability() ExecutionCapability {
-	return ExecutionCapability{Profile: "omnilink-wireguard-v1", Version: 1, Encoding: "native-ip-v1", Input: Packet, Carrier: Stream, Support: Adapted, Adapters: []string{NativePacketAdapter}, AddressMode: "preserve", SourcePolicy: "source-set-v1", Networks: []string{"tcp", "udp", "icmp"}, Families: []string{"ipv4", "ipv6"}, Features: []string{EndpointICMPFeedback}, Limitations: []string{"kernel-ip-routing", "source-preserving", "authority-source-and-target-required", "reliable-stream-carrier", "mtu-1280", "icmp-echo-only", "no-fragments", "no-ip-options", "no-ipv6-extensions"}}
+	return ExecutionCapability{Profile: "omnilink-wireguard-v1", Version: 1, Encoding: "native-ip-v1", Input: Packet, Carrier: Stream, Support: Adapted, Adapters: []string{NativePacketAdapter}, AddressMode: "preserve", SourcePolicy: "source-set-v1", Networks: []string{"tcp", "udp", "icmp"}, Families: []string{"ipv4", "ipv6"}, Features: []string{EndpointICMPFeedback, IPv6BoundedOptions}, Limitations: []string{"kernel-ip-routing", "source-preserving", "authority-source-and-target-required", "reliable-stream-carrier", "mtu-1280", "icmp-echo-only", "no-fragments", "no-ip-options", "no-ipv6-extensions"}}
 }
 func nativeAccessCapability(s model.ServiceDefinition, a model.AccessSpec) (string, Requirement, ExecutionCapability, error) {
 	c := NativePacketCapability()

@@ -51,6 +51,7 @@ func TestNativeMeshKernelNamespace(t *testing.T) {
 	guard, _ := DecodeGuard(r.Resources[1])
 	outgoing := guard
 	outgoing.Interface = ""
+	outgoing.IPv6Options = true
 	outgoing.Networks = []string{"tcp", "udp", "icmp"}
 	incoming := outgoing
 	incoming.Direction = "provider"
@@ -137,6 +138,18 @@ func TestNativeMeshKernelNamespace(t *testing.T) {
 		c.Close()
 		// Echo reaches a real kernel IP endpoint and returns via owned PBR.
 		b := nativeEcho(pair[1], pair[0])
+		if b[0]>>4 == 6 {
+			withOptions := make([]byte, len(b)+8)
+			copy(withOptions, b[:40])
+			withOptions[6] = 60
+			copy(withOptions[40:48], []byte{58, 0, 1, 4, 0, 0, 0, 0})
+			copy(withOptions[48:], b[40:])
+			binary.BigEndian.PutUint16(withOptions[4:6], uint16(len(withOptions)-40))
+			b = withOptions
+			if _, ok := packet.ParseNativeOptions(b, true); !ok {
+				t.Fatal("option fixture invalid")
+			}
+		}
 		if e = dev.WritePacket(b); e != nil {
 			t.Fatal(e)
 		}

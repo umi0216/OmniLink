@@ -113,3 +113,41 @@ func nativeFeedbackIPv6Request() []byte {
 func TestNativeFeedbackControlFault(t *testing.T) {
 	testNativeControlFault(t, connectivity.NativeWireGuardProfile, true)
 }
+
+func TestMeshOptionsBindingAndRollingAdvertisement(t *testing.T) {
+	s, _ := nativeFixture(t)
+	m := managerFixture(t)
+	m.identity.NodeID = "consumer"
+	m.config.NetworkSocket = "/test/unused"
+	m.acceptResourceView(s, time.Now().Add(time.Minute))
+	c := meshConfig{Enabled: true, AutoConnect: true, IPv6Options: true, ErrorFeedback: true, Network: s.Network, Ownership: *s.Grants[0].Sources, Addresses: s.Addresses[1].Prefixes, Interface: "ol-mesh", Table: 24000, Profile: connectivity.NativeWireGuardProfile, Path: "auto", Networks: []string{"tcp", "udp", "icmp"}, Ports: model.PortSet{All: true}}
+	m.native.Config = c
+	if err := m.meshBindings(c); err != nil {
+		t.Fatal(err)
+	}
+	b := m.bindingReport()[0]
+	if !slices.Contains(b.Access.PacketFeatures, connectivity.IPv6BoundedOptions) {
+		t.Fatal("option intent lost")
+	}
+	p, err := resourceRule(s, b)
+	if err != nil || !slices.Contains(p.Execution.Pipeline.Features, connectivity.IPv6BoundedOptions) {
+		t.Fatal("options not negotiated", err)
+	}
+	caps := m.peerReport().ExecutionCapabilities
+	if len(caps) > 32 {
+		t.Fatal("capability budget exceeded")
+	}
+	baseline, extended := false, false
+	for _, cap := range caps {
+		if cap.Profile == connectivity.NativeWireGuardProfile {
+			if slices.Contains(cap.Features, connectivity.IPv6BoundedOptions) {
+				extended = true
+			} else {
+				baseline = true
+			}
+		}
+	}
+	if !baseline || !extended {
+		t.Fatal("rolling upgrade advertisements missing")
+	}
+}

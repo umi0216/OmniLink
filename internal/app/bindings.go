@@ -392,7 +392,7 @@ func validBindingShape(b model.AccessBinding) error {
 		return errors.New("所选通信承载需要 HTTPS 流路径")
 	}
 	a := b.Access
-	if len(a.PacketFeatures) > 0 && (a.Mode != "mesh" || len(a.PacketFeatures) != 1 || a.PacketFeatures[0] != connectivity.EndpointICMPFeedback) {
+	if !connectivity.ValidPacketFeatures(a) {
 		return errors.New("unsupported packet features")
 	}
 	if a.Mode != "dns" && a.DNS != nil {

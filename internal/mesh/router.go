@@ -91,7 +91,7 @@ func (r *Router) Run(ctx context.Context) error {
 		r.mu.RLock()
 		routes := r.routes
 		r.mu.RUnlock()
-		f, valid := packet.ParseNative(b)
+		f, valid := packet.ParseNativeOptions(b, true)
 		if !valid {
 			r.unrouted.Add(1)
 			continue

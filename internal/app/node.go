@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"stunturn/internal/observability"
 
 	"stunturn/internal/connectivity"
@@ -89,6 +90,19 @@ func (m *ClientManager) peerReport() peerReport {
 	if m.ipsecAvailable.Load() {
 		r.ExecutionCapabilities = append(r.ExecutionCapabilities, connectivity.NativeIPsecCapability())
 	}
+	// Older readers reject an entire capability containing an unknown feature.
+	// Retain an explicit baseline advertisement during rolling upgrades. Plans
+	// which request options still require the extended capability at both ends.
+	var compatible []connectivity.ExecutionCapability
+	for _, c := range r.ExecutionCapabilities {
+		if slices.Contains(c.Features, connectivity.IPv6BoundedOptions) {
+			base := c
+			base.Features = slices.DeleteFunc(slices.Clone(c.Features), func(f string) bool { return f == connectivity.IPv6BoundedOptions })
+			compatible = append(compatible, base)
+		}
+		compatible = append(compatible, c)
+	}
+	r.ExecutionCapabilities = compatible
 	filtered := []TCPService{}
 	for _, s := range r.Services {
 		if m.serviceEnabled(s) {

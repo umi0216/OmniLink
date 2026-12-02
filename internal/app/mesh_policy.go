@@ -71,7 +71,7 @@ func (m *ClientManager) meshPolicySnapshot(c meshConfig) ([]PeerRule, time.Time,
 		if !declared {
 			continue
 		}
-		b := model.AccessBinding{Schema: 1, Ref: model.ResourceRef{Network: c.Network, ID: resourceRefID(c.Network, "mesh-kernel-policy", model.Digest(g.Ref)), Revision: model.Digest(g.Ref)}, Grant: g.Ref, Consumer: g.Consumer, Enabled: true, Profile: "omnilink-wireguard-v1", PathPolicy: "auto", Access: model.AccessSpec{PacketFeatures: []string{connectivity.EndpointICMPFeedback}, Mode: "mesh", Protocol: "ip-native", Networks: g.Scope.Networks, Families: g.Scope.Families, Adapters: []string{connectivity.NativePacketAdapter}}}
+		b := model.AccessBinding{Schema: 1, Ref: model.ResourceRef{Network: c.Network, ID: resourceRefID(c.Network, "mesh-kernel-policy", model.Digest(g.Ref)), Revision: model.Digest(g.Ref)}, Grant: g.Ref, Consumer: g.Consumer, Enabled: true, Profile: "omnilink-wireguard-v1", PathPolicy: "auto", Access: model.AccessSpec{PacketFeatures: []string{connectivity.EndpointICMPFeedback, connectivity.IPv6BoundedOptions}, Mode: "mesh", Protocol: "ip-native", Networks: g.Scope.Networks, Families: g.Scope.Families, Adapters: []string{connectivity.NativePacketAdapter}}}
 		appendBinding(b)
 	}
 	return rules, until, nil

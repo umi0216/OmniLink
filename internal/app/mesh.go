@@ -30,6 +30,7 @@ import (
 )
 
 type meshConfig struct {
+	IPv6Options      bool                      `json:"ipv6_options,omitempty"`
 	Isolated         bool                      `json:"isolated,omitempty"`
 	LocalNode        string                    `json:"local_node,omitempty"`
 	ErrorFeedback    bool                      `json:"error_feedback,omitempty"`
@@ -334,6 +335,9 @@ func (m *ClientManager) meshBindings(c meshConfig) error {
 				if c.ErrorFeedback {
 					b.Access.PacketFeatures = []string{connectivity.EndpointICMPFeedback}
 				}
+				if c.IPv6Options {
+					b.Access.PacketFeatures = append(b.Access.PacketFeatures, connectivity.IPv6BoundedOptions)
+				}
 				if connectivity.IsNativePacketProfile(choice.Profile) {
 					b.Profile = choice.Profile
 					b.Access.Adapters = nil
@@ -427,7 +431,7 @@ func (m *ClientManager) meshRequest(c meshConfig) (network.Request, time.Time, e
 		for _, prefix := range prefixes {
 			remote[prefix] = true
 		}
-		guard.Policies = append(guard.Policies, network.GuardSpec{ErrorFeedback: slices.Contains(p.Execution.Pipeline.Features, connectivity.EndpointICMPFeedback), Direction: direction, Sources: p.Sources.Prefixes, Destinations: p.Targets.Prefixes, Networks: p.Execution.Pipeline.Networks, Ports: p.ServicePolicy.Network.Ports.Values})
+		guard.Policies = append(guard.Policies, network.GuardSpec{IPv6Options: slices.Contains(p.Execution.Pipeline.Features, connectivity.IPv6BoundedOptions), ErrorFeedback: slices.Contains(p.Execution.Pipeline.Features, connectivity.EndpointICMPFeedback), Direction: direction, Sources: p.Sources.Prefixes, Destinations: p.Targets.Prefixes, Networks: p.Execution.Pipeline.Networks, Ports: p.ServicePolicy.Network.Ports.Values})
 	}
 	// Canonical semantic order: binding IDs and connection path revisions do
 	// not change an otherwise identical kernel policy.

@@ -11,7 +11,7 @@ import (
 // Error feedback never grants router addresses implicitly. The sender must be
 // the authorized destination of a recently sent TCP/UDP packet. Transit-router
 // errors require a separate authorization model and are deliberately rejected.
-func parseNativeError(b []byte, outer Flow) (NativeFlow, bool) {
+func parseNativeError(b []byte, outer Flow, options bool) (NativeFlow, bool) {
 	body := b[outer.HeaderLength:]
 	if len(body) < 8 {
 		return NativeFlow{}, false
@@ -21,12 +21,12 @@ func parseNativeError(b []byte, outer Flow) (NativeFlow, bool) {
 	if outer.Protocol == 1 {
 		valid = (typ == 3 && code <= 15 || typ == 11 && code <= 1 || typ == 12 && code <= 2) && internetChecksum(body) == 0
 	} else {
-		valid = (typ == 1 && code <= 6 || typ == 2 && code == 0 || typ == 3 && code <= 1 || typ == 4 && code <= 2) && TransportChecksum(b, 40) == 0
+		valid = (typ == 1 && code <= 6 || typ == 2 && code == 0 || typ == 3 && code <= 1 || typ == 4 && code <= 2) && TransportChecksum(b, outer.HeaderLength) == 0
 	}
 	if !valid {
 		return NativeFlow{}, false
 	}
-	quoted, ok := quotedFlow(body[8:])
+	quoted, ok := quotedFlowOptions(body[8:], options)
 	if !ok || outer.Source != quoted.Destination || outer.Destination != quoted.Source {
 		return NativeFlow{}, false
 	}
@@ -35,7 +35,8 @@ func parseNativeError(b []byte, outer Flow) (NativeFlow, bool) {
 
 // ICMP quotes may contain only the original IP header and eight transport
 // bytes. Validate that bounded subset; never treat it as a complete IP packet.
-func quotedFlow(b []byte) (Flow, bool) {
+func quotedFlow(b []byte) (Flow, bool) { return quotedFlowOptions(b, false) }
+func quotedFlowOptions(b []byte, options bool) (Flow, bool) {
 	var f Flow
 	if len(b) < 28 {
 		return f, false
@@ -50,12 +51,9 @@ func quotedFlow(b []byte) (Flow, bool) {
 		f.Source, f.Destination = netip.AddrFrom4([4]byte(b[12:16])), netip.AddrFrom4([4]byte(b[16:20]))
 		total = int(binary.BigEndian.Uint16(b[2:4]))
 	case 6:
-		if len(b) < 48 {
-			return f, false
-		}
-		f.HeaderLength, f.Protocol = 40, b[6]
-		f.Source, f.Destination = netip.AddrFrom16([16]byte(b[8:24])), netip.AddrFrom16([16]byte(b[24:40]))
-		if f.Source.Is4In6() || f.Destination.Is4In6() {
+		var ok bool
+		f, ok = ipv6Upper(b, options, true)
+		if !ok {
 			return f, false
 		}
 		total = 40 + int(binary.BigEndian.Uint16(b[4:6]))
@@ -66,7 +64,7 @@ func quotedFlow(b []byte) (Flow, bool) {
 		return f, false
 	}
 	t := b[f.HeaderLength:]
-	if f.Protocol == 17 && (int(binary.BigEndian.Uint16(t[4:6])) != total-f.HeaderLength || f.HeaderLength == 40 && binary.BigEndian.Uint16(t[6:8]) == 0) {
+	if f.Protocol == 17 && (int(binary.BigEndian.Uint16(t[4:6])) != total-f.HeaderLength || f.Source.Is6() && binary.BigEndian.Uint16(t[6:8]) == 0) {
 		return f, false
 	}
 	f.SourcePort, f.DestinationPort = binary.BigEndian.Uint16(t[:2]), binary.BigEndian.Uint16(t[2:4])
@@ -89,14 +87,14 @@ func newFeedbackHistory() *feedbackHistory {
 // (including TCP sequence or UDP length/checksum). Hop limit and IP checksum
 // change in transit and are excluded. Payloads are not retained.
 func feedbackKey(b []byte, f Flow) [32]byte {
-	var canonical [48]byte
+	var canonical [176]byte
 	copy(canonical[:], b[:f.HeaderLength+8])
 	if f.HeaderLength == 20 {
 		canonical[1], canonical[8], canonical[10], canonical[11] = 0, 0, 0, 0
 	} else {
 		canonical[0], canonical[1], canonical[2], canonical[3], canonical[7] = 0x60, 0, 0, 0, 0
 	}
-	return sha256.Sum256(canonical[:])
+	return sha256.Sum256(canonical[:f.HeaderLength+8])
 }
 
 func (h *feedbackHistory) record(b []byte, f Flow) {

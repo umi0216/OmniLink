@@ -18,7 +18,11 @@ type NativeFlow struct {
 	Quoted       Flow
 }
 
-func ParseNative(b []byte) (NativeFlow, bool) {
+func ParseNative(b []byte) (NativeFlow, bool) { return ParseNativeOptions(b, false) }
+
+// Options parsing is exposed for routing classification; session authorization
+// must still require the negotiated feature before accepting such a packet.
+func ParseNativeOptions(b []byte, options bool) (NativeFlow, bool) {
 	if len(b) > IPv6MTU {
 		return NativeFlow{}, false
 	}
@@ -40,18 +44,27 @@ func ParseNative(b []byte) (NativeFlow, bool) {
 		}
 		f = Flow{Source: netip.AddrFrom4([4]byte(b[12:16])), Destination: netip.AddrFrom4([4]byte(b[16:20])), HeaderLength: 20, Protocol: 1}
 	case 6:
-		if len(b) < 48 || b[6] != 58 || int(binary.BigEndian.Uint16(b[4:6])) != len(b)-40 {
+		var ok bool
+		f, ok = ipv6Upper(b, options, false)
+		if !ok {
 			return NativeFlow{}, false
 		}
-		f = Flow{Source: netip.AddrFrom16([16]byte(b[8:24])), Destination: netip.AddrFrom16([16]byte(b[24:40])), HeaderLength: 40, Protocol: 58}
-		if f.Source.Is4In6() || f.Destination.Is4In6() {
-			return NativeFlow{}, false
+		if f.Protocol == 6 || f.Protocol == 17 {
+			f, ok = parseTransport(b, f)
+			if !ok {
+				return NativeFlow{}, false
+			}
+			n := "tcp"
+			if f.Protocol == 17 {
+				n = "udp"
+			}
+			return NativeFlow{Flow: f, Network: n}, true
 		}
 	default:
 		return NativeFlow{}, false
 	}
 	body := b[f.HeaderLength:]
-	if result, ok := parseNativeError(b, f); ok {
+	if result, ok := parseNativeError(b, f, options); ok {
 		return result, true
 	}
 	reply := false
@@ -64,7 +77,7 @@ func ParseNative(b []byte) (NativeFlow, bool) {
 		}
 		reply = body[0] == 0
 	} else {
-		if body[0] != 128 && body[0] != 129 || TransportChecksum(b, 40) != 0 {
+		if body[0] != 128 && body[0] != 129 || TransportChecksum(b, f.HeaderLength) != 0 {
 			return NativeFlow{}, false
 		}
 		reply = body[0] == 129
@@ -79,6 +92,7 @@ type echoKey struct {
 	id, sequence   uint16
 }
 type NativeGuard struct {
+	options  bool
 	check    func(NativeFlow) error
 	flows    *EgressGuard
 	mu       sync.Mutex
@@ -93,8 +107,14 @@ func NewNativeGuard(check func(NativeFlow) error) *NativeGuard {
 // Feedback is enabled only by a capability negotiated by both peers. Legacy
 // peers keep their echo-only semantics even when the local parser is upgraded.
 func NewNativeGuardWithFeedback(check func(NativeFlow) error) *NativeGuard {
+	return NewNativeGuardOptions(check, true, false)
+}
+func NewNativeGuardOptions(check func(NativeFlow) error, feedback, options bool) *NativeGuard {
 	g := NewNativeGuard(check)
-	g.feedback = newFeedbackHistory()
+	g.options = options
+	if feedback {
+		g.feedback = newFeedbackHistory()
+	}
 	return g
 }
 
@@ -111,8 +131,11 @@ func (g *NativeGuard) Check(b []byte, request bool) bool {
 }
 
 func (g *NativeGuard) inspect(b []byte, request, commit bool) bool {
-	f, ok := ParseNative(b)
-	if !ok || g == nil || g.check == nil {
+	if g == nil || g.check == nil {
+		return false
+	}
+	f, ok := ParseNativeOptions(b, g.options)
+	if !ok {
 		return false
 	}
 	if f.Error {

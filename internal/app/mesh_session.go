@@ -19,11 +19,7 @@ import (
 func (m *ClientManager) nativeGuard(p PeerRule) *packet.NativeGuard {
 	sources, _ := model.ParseSourceSet(p.Sources.Prefixes)
 	targets, _ := model.ParseSourceSet(p.Targets.Prefixes)
-	newGuard := packet.NewNativeGuard
-	if slices.Contains(p.Execution.Pipeline.Features, connectivity.EndpointICMPFeedback) {
-		newGuard = packet.NewNativeGuardWithFeedback
-	}
-	return newGuard(func(f packet.NativeFlow) error {
+	return packet.NewNativeGuardOptions(func(f packet.NativeFlow) error {
 		if err := m.nativeCurrent(p); err != nil {
 			return err
 		}
@@ -38,7 +34,7 @@ func (m *ClientManager) nativeGuard(p PeerRule) *packet.NativeGuard {
 			return errors.New("native target port denied")
 		}
 		return nil
-	})
+	}, slices.Contains(p.Execution.Pipeline.Features, connectivity.EndpointICMPFeedback), slices.Contains(p.Execution.Pipeline.Features, connectivity.IPv6BoundedOptions))
 }
 func (m *ClientManager) nativeBudget(p PeerRule) (func(), error) {
 	return m.payloadBudget(p, model.Packet)

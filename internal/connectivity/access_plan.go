@@ -53,7 +53,7 @@ func validSet(values, allowed []string) bool {
 // AccessCapability plans against service semantics, independently of its legacy
 // source kind. The caller must still negotiate both authenticated manifests.
 func AccessCapability(s model.ServiceDefinition, a model.AccessSpec) (string, Requirement, ExecutionCapability, error) {
-	if len(a.PacketFeatures) > 0 && (a.Mode != "mesh" || len(a.PacketFeatures) != 1 || a.PacketFeatures[0] != EndpointICMPFeedback) {
+	if !ValidPacketFeatures(a) {
 		return "", Requirement{}, ExecutionCapability{}, errors.New("unsupported packet features")
 	}
 	if a.Mode != "dns" && a.DNS != nil {

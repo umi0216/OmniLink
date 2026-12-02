@@ -13,6 +13,7 @@ import (
 // editor. The application derives it from a current Grant and explicit routes.
 // Return traffic additionally requires a matching conntrack reply.
 type GuardSpec struct {
+	IPv6Options   bool         `json:"ipv6_options,omitempty"`
 	ErrorFeedback bool         `json:"error_feedback,omitempty"`
 	Frame         *FrameGate   `json:"frame,omitempty"`
 	Capture       *CaptureSpec `json:"capture,omitempty"`
@@ -49,14 +50,14 @@ func GuardPolicies(s GuardSpec) []GuardSpec {
 	return out
 }
 func ValidateGuard(s GuardSpec) error {
-	if s.ErrorFeedback && (s.Capture != nil || s.PublicOnly) {
+	if (s.ErrorFeedback || s.IPv6Options) && (s.Capture != nil || s.PublicOnly || s.Frame != nil) {
 		return errors.New("error feedback requires a source-preserving Mesh scope")
 	}
 	if s.Frame != nil {
 		return validateFrameGate(s)
 	}
 	if len(s.Policies) > 0 {
-		if s.ErrorFeedback || s.Capture != nil || s.PublicOnly || s.Interface == "" || len(s.Policies) > 64 || s.Direction != "" || len(s.Sources)+len(s.Destinations)+len(s.Networks)+len(s.Ports) != 0 {
+		if s.IPv6Options || s.ErrorFeedback || s.Capture != nil || s.PublicOnly || s.Interface == "" || len(s.Policies) > 64 || s.Direction != "" || len(s.Sources)+len(s.Destinations)+len(s.Networks)+len(s.Ports) != 0 {
 			return errors.New("invalid aggregate guard")
 		}
 		for _, p := range s.Policies {

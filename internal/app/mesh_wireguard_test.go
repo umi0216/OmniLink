@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"net"
 	"net/http"
 	"testing"
@@ -66,6 +67,9 @@ func testNativePacketBusinessPacketsRevocationAndSharedRouter(t *testing.T, prof
 	s, b := nativeFixture(t)
 	if len(feedback) > 0 && feedback[0] {
 		b.Access.PacketFeatures = []string{connectivity.EndpointICMPFeedback}
+	}
+	if len(feedback) > 1 && feedback[1] {
+		b.Access.PacketFeatures = append(b.Access.PacketFeatures, connectivity.IPv6BoundedOptions)
 	}
 	b.Profile = profile
 	b.Access.Adapters = nil
@@ -262,6 +266,30 @@ func testNativePacketBusinessPacketsRevocationAndSharedRouter(t *testing.T, prof
 			}
 		}
 	}
+	if len(feedback) > 1 && feedback[1] {
+		original := nativeOptionsPacket(nativeFeedbackIPv6Request())
+		response := append([]byte(nil), original...)
+		copy(response[8:24], original[24:40])
+		copy(response[24:40], original[8:24])
+		copy(response[48:50], original[50:52])
+		copy(response[50:52], original[48:50])
+		response[54], response[55] = 0, 0
+		binary.BigEndian.PutUint16(response[54:56], packet.TransportChecksum(response, 48))
+		for _, transfer := range []struct {
+			from, to int
+			b        []byte
+		}{{1, 0, original}, {0, 1, response}} {
+			hosts[transfer.from].SetWriteDeadline(time.Now().Add(2 * time.Second))
+			hosts[transfer.to].SetReadDeadline(time.Now().Add(2 * time.Second))
+			if err := packet.Write(hosts[transfer.from], transfer.b); err != nil {
+				t.Fatal(err)
+			}
+			got, err := packet.Read(hosts[transfer.to])
+			if err != nil || !bytes.Equal(got, transfer.b) {
+				t.Fatal("IPv6 options changed or lost", profile, err)
+			}
+		}
+	}
 	if signaling {
 		for _, m := range ms {
 			m.peering.mu.Lock()
@@ -358,4 +386,20 @@ func testNativePacketAutomaticBindingAndLocalCapability(t *testing.T, profile st
 	if len(m.bindings.disk.Bindings) != 0 {
 		t.Fatal("auto mode recreated revoked permission")
 	}
+}
+
+func nativeOptionsPacket(b []byte) []byte {
+	out := make([]byte, len(b)+8)
+	copy(out, b[:40])
+	out[6] = 60
+	copy(out[40:48], []byte{b[6], 0, 1, 4, 0, 0, 0, 0})
+	copy(out[48:], b[40:])
+	binary.BigEndian.PutUint16(out[4:6], uint16(len(out)-40))
+	return out
+}
+func TestNativeWireGuardIPv6OptionsBusinessAndRevocation(t *testing.T) {
+	testNativePacketBusinessPacketsRevocationAndSharedRouter(t, connectivity.NativeWireGuardProfile, false, false, true)
+}
+func TestNativeQUICIPv6OptionsBusinessAndRevocation(t *testing.T) {
+	testNativePacketBusinessPacketsRevocationAndSharedRouter(t, connectivity.NativeQUICProfile, false, false, true)
 }
