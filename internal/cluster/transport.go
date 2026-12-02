@@ -80,7 +80,7 @@ func newClusterStreams(ctx context.Context, c Config, key ed25519.PrivateKey) (*
 	self := false
 	voters := 0
 	for _, p := range c.Peers {
-		if !memberPattern.MatchString(p.ID) || seen[p.ID] {
+		if ValidateMemberID(p.ID) != nil || seen[p.ID] {
 			return nil, errors.New("invalid cluster member ID")
 		}
 		seen[p.ID] = true
@@ -389,3 +389,12 @@ func (s *clusterStreams) Dial(address raft.ServerAddress, timeout time.Duration)
 }
 
 var memberPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+
+// ValidateMemberID is shared by installation and consensus admission. An ID is
+// a stable identity, not a display name or a deployment role.
+func ValidateMemberID(id string) error {
+	if !memberPattern.MatchString(id) {
+		return errors.New("Raft 成员 ID 须为 1–63 位，以小写字母开头，仅含小写字母、数字和连字符")
+	}
+	return nil
+}

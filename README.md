@@ -10,7 +10,7 @@
 
 ## 首次初始化
 
-新 Linux 节点支持 Shell 交互安装：`sudo bash scripts/install.sh ./bin/omnilink`。设置用户名、密码与节点名称后才启动面板；登录后可在「账号与节点」修改。详细步骤、权限及升级边界见 [首次安装与账号设置](docs/guides/initial-setup.md)。复杂拓扑继续使用既有部署脚本。
+新 Linux 节点支持 Shell 交互安装：`sudo bash scripts/install.sh ./bin/omnilink`。设置用户名、密码、节点名称及自定义 Raft 成员 ID 后才启动面板；登录后可在「账号与节点」修改账号和显示名称，成员 ID 只读。详细步骤、权限及升级边界见 [首次安装与账号设置](docs/guides/initial-setup.md)。复杂拓扑继续使用既有部署脚本。
 
 ## 开发与目录
 

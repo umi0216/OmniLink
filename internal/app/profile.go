@@ -50,7 +50,7 @@ func (g *Gateway) renameEnrolledNode(w http.ResponseWriter, r *http.Request) {
 func (m *ClientManager) profileAPI(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" {
 		s := m.snapshot()
-		httpx.Reply(w, 200, map[string]string{"name": s.Name, "node_id": s.NodeID})
+		httpx.Reply(w, 200, map[string]any{"name": s.Name, "node_id": s.NodeID, "raft_member_id": m.raftMemberID, "raft_enabled": m.cluster != nil})
 		return
 	}
 	var in nodeProfile

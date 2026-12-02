@@ -59,7 +59,11 @@ func TestDynamicMemberAdmissionPromotionAndRetryAfterTransfer(t *testing.T) {
 		t.Fatal(err)
 	}
 	peers := append(p.cluster.Configuration().Peers, peer)
-	n, err := newNodeCluster(ctx, ClusterConfig{ID: peer.ID, Network: p.config.Network, Directory: filepath.Join(dir, "raft"), Peers: peers, LeaderPreference: []string{}}, key, store)
+	prepared := NodeConfig{RaftMemberID: peer.ID, Cluster: &ClusterConfig{Network: p.config.Network, Directory: filepath.Join(dir, "raft"), Peers: peers, LeaderPreference: []string{}}}
+	if _, err = resolveRaftMemberID(&prepared); err != nil {
+		t.Fatal(err)
+	}
+	n, err := newNodeCluster(ctx, *prepared.Cluster, key, store)
 	if err != nil {
 		t.Fatal(err)
 	}

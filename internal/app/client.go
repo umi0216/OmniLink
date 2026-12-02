@@ -65,6 +65,7 @@ type clientIdentity struct {
 	Token        string                `json:"token,omitempty"`
 }
 type ClientManager struct {
+	raftMemberID       string // immutable local configuration; never assigned by ordinary enrollment
 	issueCSR           func(context.Context, certificates.Source, string, string) (string, error)
 	gateway            *Gateway
 	panelListen        string

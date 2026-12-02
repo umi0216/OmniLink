@@ -81,6 +81,8 @@
 
 支持 `admit`、`endpoint`、`add_nonvoter`、`promote`、`demote`、`remove`。`admit` 和 `endpoint` 另带 `peer`，结构同 `cluster.peers` 的单条记录；`roles` 指定内部授权。相同请求 ID 必须使用相同内容。返回结果不确定时，先查操作记录，再重试原请求；不能换 ID 盲目重发。
 
+新安装节点可在 Shell 初始化时设置 `raft_member_id`。启用 Raft 时，未填写的 `cluster.id` 会使用该值；两者都填写时必须一致。已有部署继续沿用 `cluster.id`，不自动改名。此命名设置不替代下面的成员准入和共识变更。
+
 新增 Controller 的步骤：
 
 1. 在新设备生成独立身份，准备相同网络 ID、现有种子信任、TLS 和空 Raft 目录，`bootstrap: false`。不要复制其他节点私钥。

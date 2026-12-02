@@ -22,6 +22,7 @@ import (
 // NodeConfig combines a persistent local node with optional coordination.
 // Legacy role/config formats remain supported during migration.
 type NodeConfig struct {
+	RaftMemberID              string         `json:"raft_member_id,omitempty"`
 	CoordinatorTLSCertificate string         `json:"coordinator_tls_certificate,omitempty"`
 	CoordinatorTLSPrivateKey  string         `json:"coordinator_tls_private_key,omitempty"`
 	Roles                     []string       `json:"roles,omitempty"`
@@ -137,6 +138,10 @@ func RunNode(ctx context.Context, c NodeConfig) error {
 		}
 	}
 
+	memberID, err := resolveRaftMemberID(&c)
+	if err != nil {
+		return err
+	}
 	var roles node.Roles
 	if c.Roles != nil {
 		if c.SchemaVersion != 2 {
@@ -180,6 +185,7 @@ func RunNode(ctx context.Context, c NodeConfig) error {
 		slog.Warn("local log persistence unavailable", "error", err)
 	}
 	m.roles = roles
+	m.raftMemberID = memberID
 	var g *Gateway
 	if c.Coordinator != nil {
 		g, err = NewGateway(*c.Coordinator)

@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -25,10 +26,11 @@ import (
 
 	"golang.org/x/term"
 	"stunturn/internal/app"
+	"stunturn/internal/cluster"
 	"stunturn/internal/security"
 )
 
-type initialization struct{ Config, StateDir, Listen, Username, Password, Name string }
+type initialization struct{ Config, StateDir, Listen, Username, Password, Name, RaftMemberID string }
 
 func initCommand(args []string) error {
 	flags := flag.NewFlagSet("init", flag.ContinueOnError)
@@ -103,6 +105,22 @@ func initCommand(args []string) error {
 	if err = security.ValidateNodeName(name); err != nil {
 		return err
 	}
+	var idEntropy [8]byte
+	if _, err = rand.Read(idEntropy[:]); err != nil {
+		return err
+	}
+	fmt.Fprintln(tty, "Raft ID 仅在参与控制面时使用；小写字母开头，可含数字和连字符。")
+	var memberID string
+	for {
+		memberID, err = prompt("Raft 成员 ID", "node-"+hex.EncodeToString(idEntropy[:]))
+		if err != nil {
+			return err
+		}
+		if err = cluster.ValidateMemberID(memberID); err == nil {
+			break
+		}
+		fmt.Fprintln(tty, err)
+	}
 	fmt.Fprint(tty, "密码（至少 12 字节，不回显）: ")
 	password, err := term.ReadPassword(fd)
 	fmt.Fprintln(tty)
@@ -118,7 +136,7 @@ func initCommand(args []string) error {
 	if string(password) != string(confirmation) {
 		return errors.New("两次密码不一致，未初始化")
 	}
-	if err = initialize(initialization{*config, *state, *listen, username, string(password), name}); err != nil {
+	if err = initialize(initialization{*config, *state, *listen, username, string(password), name, memberID}); err != nil {
 		return err
 	}
 	fmt.Fprintf(tty, "初始化完成。启动 OmniLink 服务后访问 HTTPS 面板，监听 %s。\n", *listen)
@@ -129,6 +147,9 @@ func initCommand(args []string) error {
 // Publish the config last. An interrupted initialization can never expose a
 // default-password panel. Existing configurations and state are never replaced.
 func initialize(in initialization) (err error) {
+	if err = cluster.ValidateMemberID(in.RaftMemberID); err != nil {
+		return err
+	}
 	if err = security.ValidateUsername(in.Username); err != nil {
 		return err
 	}
@@ -249,7 +270,7 @@ func initialize(in initialization) (err error) {
 	if err = writeJSON(statePath, map[string]any{"identity_key": identity, "name": in.Name}); err != nil {
 		return err
 	}
-	c := app.NodeConfig{SchemaVersion: 2, Roles: []string{"agent", "gateway"}, Local: app.ClientConfig{Listen: in.Listen, StatePath: statePath, Certificate: crtPath, PrivateKey: keyPath, Username: in.Username, AccountPath: accountPath, PasswordSalt: salt, PasswordHash: hash}}
+	c := app.NodeConfig{RaftMemberID: in.RaftMemberID, SchemaVersion: 2, Roles: []string{"agent", "gateway"}, Local: app.ClientConfig{Listen: in.Listen, StatePath: statePath, Certificate: crtPath, PrivateKey: keyPath, Username: in.Username, AccountPath: accountPath, PasswordSalt: salt, PasswordHash: hash}}
 	if err = writeJSON(in.Config, c); err != nil {
 		return err
 	}
