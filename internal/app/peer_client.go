@@ -338,10 +338,9 @@ func (m *ClientManager) runPeer(ctx context.Context, state clientIdentity, clien
 	lastError := ""
 	var relayUntil time.Time
 	var retry pathquality.Backoff
-	var rendezvousFailures uint64
 	for ctx.Err() == nil {
 		if state.ActiveActive {
-			state = m.selectPeerCoordinator(ctx, state, rule.ID, rendezvousFailures)
+			state = m.selectPeerCoordinator(ctx, state, rule.ID)
 			if next, err := security.PinnedClient(state.GatewayURL, state.Pin); err == nil {
 				client = next
 			}
@@ -351,12 +350,6 @@ func (m *ClientManager) runPeer(ctx context.Context, state clientIdentity, clien
 		tracePeer(attempt, "attempt_started", nil)
 		err := m.servePeer(attempt, state, client, headers, rule, target, time.Now().Before(relayUntil))
 		tracePeer(attempt, "attempt_ended", err, "context_canceled", ctx.Err() != nil)
-		var negotiation *peerRendezvousError
-		if errors.As(err, &negotiation) {
-			rendezvousFailures++
-		} else {
-			rendezvousFailures = 0
-		}
 		if routeHealth(attempt).Snapshot(time.Now(), pathquality.Config{}.Normalized()).Ready {
 			retry.Reset()
 		}

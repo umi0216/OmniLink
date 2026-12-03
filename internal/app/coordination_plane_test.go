@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,7 +25,7 @@ import (
 func activePair(t *testing.T) (context.Context, []*Gateway, []*httptest.Server) {
 	return activePairOptions(t, false, false)
 }
-func activePairOptions(t *testing.T, discovery, blockRendezvous bool) (context.Context, []*Gateway, []*httptest.Server) {
+func activePairOptions(t *testing.T, discovery, blockRendezvous bool, intercept ...func(http.ResponseWriter, *http.Request) bool) (context.Context, []*Gateway, []*httptest.Server) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -41,6 +42,11 @@ func activePairOptions(t *testing.T, discovery, blockRendezvous bool) (context.C
 			t.Fatal(err)
 		}
 		s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for _, handle := range intercept {
+				if handle(w, r) {
+					return
+				}
+			}
 			if blockRendezvous && r.URL.Path == control.InternalPrefix+"peer" {
 				http.Error(w, "injected unreachable internal rendezvous", http.StatusServiceUnavailable)
 				return
@@ -98,13 +104,26 @@ func activePairOptions(t *testing.T, discovery, blockRendezvous bool) (context.C
 }
 
 func TestActiveCrossCoordinatorPeerAndAuthority(t *testing.T) {
-	testCrossCoordinatorPeer(t, false)
+	testCrossCoordinatorPeer(t, false, false)
 }
 func TestPeerRendezvousSurvivesUnavailableInternalForward(t *testing.T) {
-	testCrossCoordinatorPeer(t, true)
+	testCrossCoordinatorPeer(t, true, false)
 }
-func testCrossCoordinatorPeer(t *testing.T, blocked bool) {
-	ctx, gs, servers := activePairOptions(t, blocked, blocked)
+func TestPeerRendezvousRecoversAfterAsymmetricAdmissionRetry(t *testing.T) {
+	testCrossCoordinatorPeer(t, true, true)
+}
+func testCrossCoordinatorPeer(t *testing.T, blocked, transientReject bool) {
+	var rejected atomic.Bool
+	ctx, gs, servers := activePairOptions(t, blocked, blocked, func(w http.ResponseWriter, r *http.Request) bool {
+		// Startup may admit one participant before the other's report or
+		// authorization view is ready. Only one side increments its retry
+		// count; that must not move it away from a reachable rendezvous.
+		if transientReject && strings.HasPrefix(r.URL.Path, "/node-api/peer/") && rejected.CompareAndSwap(false, true) {
+			http.Error(w, "injected startup admission rejection", http.StatusForbidden)
+			return true
+		}
+		return false
+	})
 	clients := []*ClientManager{managerFixture(t), managerFixture(t)}
 	for i, m := range clients {
 		m.config.CoordinatorConnections = 1
@@ -180,6 +199,9 @@ func testCrossCoordinatorPeer(t *testing.T, blocked bool) {
 	}
 	if !ready {
 		t.Fatal("cross-coordinator path unavailable", source.peering.report().Statuses, dest.peering.report().Statuses)
+	}
+	if transientReject && !rejected.Load() {
+		t.Fatal("startup admission fault was not exercised")
 	}
 	conn, err := net.Dial("tcp", address)
 	if err != nil {

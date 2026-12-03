@@ -67,46 +67,55 @@ func (g *Gateway) peerRule(id string) (PeerRule, bool) {
 	return PeerRule{}, false
 }
 func (g *Gateway) exported(p PeerRule) bool {
+	return g.peerExportReason(p) == ""
+}
+
+// Empty means the live service declaration is usable. These reasons are for
+// local diagnostics only; they neither grant access nor expose policy to callers.
+func (g *Gateway) peerExportReason(p PeerRule) string {
 	g.peering.mu.Lock()
 	defer g.peering.mu.Unlock()
 	if time.Since(g.peering.seen[p.Provider]) > 20*time.Second {
-		return false
+		return "provider_report_stale"
 	}
 	if g.plane != nil && g.plane.active && time.Since(g.peering.local[p.Provider]) >= 20*time.Second && len(g.plane.nodeSources(p.Provider)) == 0 {
-		return false
+		return "provider_presence_unavailable"
 	}
 	if p.Transit != nil {
 		root, path, e := packetRouteRoot(p)
 		if e != nil {
-			return false
+			return "transit_route_invalid"
 		}
 		for _, node := range path {
 			if time.Since(g.peering.seen[node]) > 20*time.Second || !packetTransitOffered(g.peering.catalog[node], p, node) {
-				return false
+				return "transit_report_unavailable"
 			}
 		}
 		for _, s := range g.peering.catalog[root.Provider].Services {
 			if s.ID == root.Service && s.Enabled && model.Digest(s.Network) == model.Digest(root.ServicePolicy.Network) {
-				return true
+				return ""
 			}
 		}
-		return false
+		return "transit_root_service_unavailable"
 	}
 	for _, s := range g.peering.catalog[p.Provider].Services {
 		if _, err := serviceExecution(s, p); s.ID == p.Service && err == nil {
 			if p.Access != nil {
-				return hasFeature(g.peering.catalog[p.Provider], accessFeature) && hasFeature(g.peering.catalog[p.Consumer], accessFeature)
+				if hasFeature(g.peering.catalog[p.Provider], accessFeature) && hasFeature(g.peering.catalog[p.Consumer], accessFeature) {
+					return ""
+				}
+				return "access_capability_unavailable"
 			}
 			if s.Kind == "network-exit" && (!hasFeature(g.peering.catalog[p.Provider], "network-exit-v1") || !hasFeature(g.peering.catalog[p.Consumer], "network-exit-v1")) {
-				return false
+				return "network_exit_capability_unavailable"
 			}
 			if s.Kind == "exit" && (!hasFeature(g.peering.catalog[p.Provider], "application-exit-v1") || !hasFeature(g.peering.catalog[p.Consumer], "application-exit-v1")) {
-				return false
+				return "application_exit_capability_unavailable"
 			}
-			return true
+			return ""
 		}
 	}
-	return false
+	return "service_declaration_unavailable"
 }
 func (g *Gateway) peerState(w http.ResponseWriter, r *http.Request) {
 	g.peering.mu.Lock()
@@ -372,8 +381,26 @@ func (g *Gateway) connectPeer(w http.ResponseWriter, r *http.Request) {
 	g.enrollMu.Lock()
 	node, ok := g.enrolledIdentity(r)
 	rule, exists := g.peerRule(r.PathValue("id"))
-	if !ok || !exists || !rule.Enabled || (node.ID != rule.Provider && node.ID != rule.Consumer) || r.URL.Query().Get("revision") != rule.Revision || !g.exported(rule) {
+	reason := ""
+	switch {
+	case !ok:
+		reason = "identity_invalid"
+	case !exists:
+		reason = "rule_unavailable"
+	case !rule.Enabled:
+		reason = "rule_disabled"
+	case node.ID != rule.Provider && node.ID != rule.Consumer:
+		reason = "participant_denied"
+	case r.URL.Query().Get("revision") != rule.Revision:
+		reason = "revision_mismatch"
+	default:
+		reason = g.peerExportReason(rule)
+	}
+	if reason != "" {
 		g.enrollMu.Unlock()
+		if ok {
+			slog.Info("peer admission rejected", "node", node.ID, "rule", rule.ID, "reason", reason)
+		}
 		httpx.Error(w, 403, errors.New("此节点未获得当前服务授权"))
 		return
 	}
